@@ -36,6 +36,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import com.miui.home.home
+import com.miui.home.theme.ios.IosWallpaperBackdropHost
+import com.miui.home.theme.ios.LocalIosAppearance
 import com.miui.home.widget.WidgetMaterial
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -111,13 +113,15 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
             LocalDrawerBarInk provides drawerInk,
         ) {
             if (wallpaper) {
+                val homeState by context.home.state.collectAsStateWithLifecycle()
+                val iosActive = homeState?.iosAppearance == true
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
                 val wallpaperImage = wallpaperSample(fullSize = true)
                 val image = wallpaperImage?.bitmap
                 val sampled = if (image == null) null else rememberLayerBackdrop { drawWallpaper(image) }
                 val panel = rememberLayerBackdrop { if (image != null) drawWallpaper(image) }
                 CompositionLocalProvider(LocalPanelBackdrop provides panel, LocalGlassBackdrop provides sampled,
-                    LocalWorkspaceMaterial provides material) {
+                    LocalWorkspaceMaterial provides material, LocalIosAppearance provides iosActive) {
                     Scaffold(containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0)) {
                         if (sampled != null && image != null) {
                             Spacer(Modifier.fillMaxSize().layerBackdrop(sampled))
@@ -144,7 +148,17 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                                 scaleY = scaleX
                             }.drawBehind { drawWallpaper(image) })
                         }
-                        Box(Modifier.fillMaxSize().layerBackdrop(panel)) { content() }
+                        if (iosActive) {
+                            IosWallpaperBackdropHost(
+                                wallpaperImage = image,
+                                isDark = dark,
+                                wallpaperScale = { context.home.wallpaperMotion.scale },
+                            ) {
+                                Box(Modifier.fillMaxSize().layerBackdrop(panel)) { content() }
+                            }
+                        } else {
+                            Box(Modifier.fillMaxSize().layerBackdrop(panel)) { content() }
+                        }
                     }
                 }
             } else content()

@@ -51,6 +51,7 @@ import com.miui.home.recents.Overview
 import com.miui.home.recents.OverviewMotion
 import com.miui.home.recents.DockHints
 import com.miui.home.model.*
+import com.miui.home.theme.ios.IosEditOverlayBar
 import com.miui.home.widget.currentTime
 import com.miui.home.widget.currentWeather
 import kotlinx.coroutines.delay
@@ -172,7 +173,7 @@ private fun WorkspaceSurface(
     val duration = (320 * state.durationScale).roundToInt()
     val folder = space.items.firstOrNull { it.id == ui.folderId && it.isFolder }
     var presentedFolder by remember { mutableStateOf<Item?>(null) }
-    val folderMotion = remember { FolderMotion() }
+    val folderMotion = remember(metrics.ios) { FolderMotion(ios = metrics.ios) }
     LaunchedEffect(folder?.id) {
         if (folder != null) {
             presentedFolder = folder
@@ -627,12 +628,18 @@ private fun WorkspaceSurface(
                 }
             }
         }
-        EditLayer(showEditPanel && ui.panel != Panel.PAGES, metrics, state.durationScale) {
-            EditControls(ui, state, catalog) { id ->
-                if (ui.folderId != null) return@EditControls
-                val index = if (id == space.nextScreen) space.screens.size else space.screens.indexOf(id)
-                if (index >= 0 && index + offset < pager.pageCount) {
-                    scope.launch { pager.animateScrollToPage(index + offset, animationSpec = spring(.93f, 350f)) }
+        if (metrics.ios) {
+            if (ui.editing && ui.panel != Panel.PAGES && ui.panel != Panel.WIDGETS && showingFolder == null) {
+                IosEditOverlayBar(ui)
+            }
+        } else {
+            EditLayer(showEditPanel && ui.panel != Panel.PAGES, metrics, state.durationScale) {
+                EditControls(ui, state, catalog) { id ->
+                    if (ui.folderId != null) return@EditControls
+                    val index = if (id == space.nextScreen) space.screens.size else space.screens.indexOf(id)
+                    if (index >= 0 && index + offset < pager.pageCount) {
+                        scope.launch { pager.animateScrollToPage(index + offset, animationSpec = spring(.93f, 350f)) }
+                    }
                 }
             }
         }

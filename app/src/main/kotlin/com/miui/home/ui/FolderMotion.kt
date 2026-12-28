@@ -16,7 +16,7 @@ import kotlin.math.sin
 
 /** Preview, grid, title and wallpaper run on one clock, with independent responses. */
 @Stable
-internal class FolderMotion {
+internal class FolderMotion(ios: Boolean = false) {
     private class Track(val opening: SpringMotion, val closing: SpringMotion) {
         var value by mutableFloatStateOf(0f)
             private set
@@ -36,10 +36,11 @@ internal class FolderMotion {
         }
     }
 
-    private val returning = SpringMotion(1.0, .28)
-    private val grid = Array(11) { Track(SpringMotion(1.0, .28 + it * .02), returning) }
-    private val blur = Track(SpringMotion(1.0, .40), SpringMotion(1.0, .40))
-    private val glass = Track(SpringMotion(1.0, .32), returning)
+    // iOS 27.2 SBHFolderOpenSettings / SBHFolderCloseSettings: mass=1.0, stiffness=341.51, damping=36.96 -> ζ=1.0, response=0.34 s
+    private val returning = SpringMotion(1.0, if (ios) .34 else .28)
+    private val grid = Array(11) { Track(SpringMotion(1.0, if (ios) .34 else .28 + it * .02), returning) }
+    private val blur = Track(SpringMotion(1.0, .40), SpringMotion(1.0, if (ios) .34 else .40))
+    private val glass = Track(SpringMotion(1.0, if (ios) .34 else .32), returning)
     private val tracks = grid.toList() + blur + glass
     private var elapsed by mutableFloatStateOf(0f)
     private var open by mutableStateOf(false)

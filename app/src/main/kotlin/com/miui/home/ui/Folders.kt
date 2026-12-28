@@ -56,6 +56,7 @@ import com.kyant.shapes.RoundedRectangle
 import com.miui.home.R
 import com.miui.home.launcher.badgeKey
 import com.miui.home.model.*
+import com.miui.home.theme.ios.IosFolderSurface
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
@@ -231,6 +232,10 @@ internal fun FolderShade(motion: FolderMotion) {
 @Composable
 internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, catalog: Catalog, metrics: Geometry,
     motion: FolderMotion) {
+    if (metrics.ios) {
+        IosFolderSurface(ui, folder, state, catalog, metrics, motion)
+        return
+    }
     val children = rememberVisibleChildren(state, catalog, folder.id)
     val source = remember(folder.id, metrics.size) {
         val slot = if (ui.editing) null else ui.workspaceBounds(folder)

@@ -81,6 +81,10 @@ import com.miui.home.model.parsedIntent
 import com.miui.home.model.secondPackage
 import com.miui.home.model.horizontalSplit
 import com.miui.home.model.toIconBitmap
+import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
+import com.miui.home.theme.ios.IosFolderIcon
+import com.miui.home.theme.ios.IosNotificationBadge
+import com.miui.home.theme.ios.LocalIosAppearance
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -257,7 +261,8 @@ fun AppIcon(
             else -> null
         }
     }.value
-    val corner = if (large == null) size * ICON_BLOOM_RADIUS else workspaceRadius(large, size, size)
+    val ios = LocalIosAppearance.current
+    val corner = if (large == null) size * (if (ios) IOS_ICON_CORNER_RATIO else ICON_BLOOM_RADIUS) else workspaceRadius(large, size, size)
     val shape = remember(corner) { RoundedRectangle(corner) }
     Box(modifier.size(size)) {
         val image = bitmap
@@ -297,10 +302,17 @@ fun AppIcon(
                 if (covered) snap() else tween(350, easing = messageEasing),
                 label = "Badge restore",
             )
-            Badge(badge, size, Modifier.graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            })
+            if (ios) {
+                IosNotificationBadge(badge, size, Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                })
+            } else {
+                Badge(badge, size, Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                })
+            }
         }
     }
 }
@@ -471,6 +483,10 @@ fun FolderIcon(
     prediction: Boolean? = null,
     onOpen: () -> Unit
 ) {
+    if (metrics.ios) {
+        IosFolderIcon(folder, children, catalog, width, height, modifier, badges, onOpen)
+        return
+    }
     val preview = folderPreview(folder, children, catalog, prediction)
     val density = LocalDensity.current.density
     val slots = remember(folder.type, width, height, children.size, density, metrics.unit, metrics.tablet, metrics.icon) {

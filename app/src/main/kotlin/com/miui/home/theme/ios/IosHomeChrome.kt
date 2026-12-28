@@ -1,0 +1,375 @@
+package com.miui.home.theme.ios
+
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.capsule.ContinuousCapsule
+import com.kyant.capsule.ContinuousRoundedRectangle
+import com.miui.home.R
+import com.miui.home.model.HomeState
+import com.miui.home.model.Preference
+import com.miui.home.ui.Geometry
+import com.miui.home.ui.Interactions
+import com.miui.home.ui.LocalHomeInk
+import com.miui.home.ui.Panel
+import com.miui.home.ui.at
+import com.miui.home.ui.pressScale
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.ui.GlasmioPageControl
+import io.github.neoruaa.glasmio.ui.GlasmioPageControlBackgroundStyle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Floating iOS 27.2 Liquid Glass Dock platter (`SBDockView._applyGlass`,
+ * `_SBHDefaultDockMetricsWithHorizontalListInset`).
+ */
+@Composable
+internal fun IosDockPlatter(
+    metrics: Geometry,
+    modifier: Modifier = Modifier,
+) {
+    val ios = metrics.iosMetrics ?: return
+    val radiusDp = (ios.dockCornerRadius / metrics.density).dp
+    IosGlassChrome(
+        modifier = modifier.at(ios.dockRect, metrics),
+        shape = ContinuousRoundedRectangle(radiusDp),
+        material = NavigationGlassMaterial.RegularLarge,
+    )
+}
+
+/**
+ * iOS 27.2 Home Screen Search Pill & Page Indicator (`SBHSearchPillView` / `SBIconListPageControl`).
+ *
+ * Exact `SBHSearchPillView` measurements from iOS 27.2 (24B8117):
+ * - Horizontal padding: 11.5 pt
+ * - Glyph: SF Symbol `magnifyingglass`, 12 pt semibold small
+ * - Gap: 3.0 pt
+ * - Label: localized "Search", 12 pt medium/semibold, 0.7 alpha primary legibility color
+ * - Shape: ContinuousCapsule, Liquid Glass material
+ *
+ * Cross-morphs into `GlasmioPageControl` dots while swiping between pages and returns to the
+ * Search pill after settling (~1.1s), or stays as `GlasmioPageControl` when Search on Home Screen
+ * is turned off in Settings.
+ */
+@Composable
+internal fun IosSearchAndPageIndicator(
+    ui: Interactions,
+    state: HomeState,
+    metrics: Geometry,
+    pager: PagerState,
+    pageOffset: Int,
+    homePageCount: Int,
+) {
+    val scope = rememberCoroutineScope()
+    var paging by remember { mutableStateOf(false) }
+    LaunchedEffect(pager.isScrollInProgress, ui.pagingDrag) {
+        if (pager.isScrollInProgress || ui.pagingDrag) {
+            paging = true
+        } else if (paging) {
+            delay(1100L)
+            paging = false
+        }
+    }
+    val showSearchPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing
+    val showDots = ui.editing || !showSearchPill || paging
+    val revealDots by animateFloatAsState(
+        targetValue = if (showDots) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+        label = "iOS page indicator morph",
+    )
+    val unit = metrics.unit / metrics.density
+    val barHeight = (30f * unit).dp
+    val y = metrics.indicatorY
+    val ink = LocalHomeInk.current
+    val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, (homePageCount - 1).coerceAtLeast(0))
+    val offsetFraction = if (pager.currentPage - pageOffset in 0 until homePageCount) {
+        pager.currentPageOffsetFraction
+    } else 0f
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(0, (y - 15f * metrics.unit).roundToInt()) }
+            .height(barHeight),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (showSearchPill && revealDots < 0.995f) {
+            val pillAlpha = (1f - revealDots).coerceIn(0f, 1f)
+            val pillScale = 1f - 0.14f * revealDots
+            IosGlassChrome(
+                modifier = Modifier
+                    .height((29f * unit).dp)
+                    .graphicsLayer {
+                        alpha = pillAlpha
+                        scaleX = pillScale
+                        scaleY = pillScale
+                    }
+                    .pressScale { ui.showSearch() },
+                shape = ContinuousCapsule,
+                material = NavigationGlassMaterial.RegularSmall,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = (11.5f * unit).dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((3f * unit).dp),
+                ) {
+                    val contentTint = ink.copy(alpha = 0.78f)
+                    SfIcon(
+                        systemName = "magnifyingglass",
+                        contentDescription = null,
+                        size = (12f * unit).dp,
+                        tint = contentTint,
+                    )
+                    Text(
+                        text = stringResource(R.string.search),
+                        color = contentTint,
+                        fontSize = (12f * unit).sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        if (showDots || revealDots > 0.005f) {
+            val dotsAlpha = revealDots.coerceIn(0f, 1f)
+            val dotsScale = 0.86f + 0.14f * revealDots
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    alpha = dotsAlpha
+                    scaleX = dotsScale
+                    scaleY = dotsScale
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                GlasmioPageControl(
+                    numberOfPages = homePageCount.coerceAtLeast(1),
+                    currentPage = currentHomePage,
+                    pageOffset = offsetFraction,
+                    onPageChange = { target ->
+                        scope.launch {
+                            val dest = (target + pageOffset).coerceIn(0, pager.pageCount - 1)
+                            pager.animateScrollToPage(dest)
+                        }
+                    },
+                    backgroundStyle = if (ui.editing) {
+                        GlasmioPageControlBackgroundStyle.Prominent
+                    } else {
+                        GlasmioPageControlBackgroundStyle.Automatic
+                    },
+                    currentPageIndicatorTintColor = ink,
+                    pageIndicatorTintColor = ink.copy(alpha = 0.36f),
+                )
+            }
+        }
+    }
+}
+
+private val JitterEasing = CubicBezierEasing(0.36f, 0f, 0.63f, 1f)
+
+/**
+ * Exact iOS 27.2 `SBIconView` edit-mode jitter (`0x1f875f6d8..0x1f875fae8`):
+ * - X translation: +/- 0.4 pt, 134 ms autoreverse
+ * - Y translation: +/- 0.4 pt, 142 ms autoreverse
+ * - Rotation: +/- 0.03 rad (~1.72 deg), 128 ms autoreverse
+ * - Timing: cubic-bezier(0.36, 0.0, 0.63, 1.0)
+ * - Ramp-down: 300 ms
+ */
+internal fun Modifier.iosJiggle(
+    active: Boolean,
+    seed: Long,
+    strength: Float = 1f,
+): Modifier = composed {
+    val ramp by animateFloatAsState(
+        targetValue = if (active) strength else 0f,
+        animationSpec = tween(durationMillis = if (active) 120 else 300),
+        label = "iOS jitter ramp",
+    )
+    if (ramp <= 0.001f) return@composed this
+    val transition = rememberInfiniteTransition(label = "iOS jitter")
+    val phase = remember(seed) { (abs(seed.hashCode()) % 100) / 100f }
+    val dir = remember(seed) { if (seed and 1L == 0L) 1f else -1f }
+    val xAnim by transition.animateFloat(
+        initialValue = -0.4f * dir,
+        targetValue = 0.4f * dir,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 134, easing = JitterEasing),
+            repeatMode = RepeatMode.Reverse,
+            initialStartOffset = androidx.compose.animation.core.StartOffset((phase * 134).roundToInt()),
+        ),
+        label = "jitterX",
+    )
+    val yAnim by transition.animateFloat(
+        initialValue = 0.4f * dir,
+        targetValue = -0.4f * dir,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 142, easing = JitterEasing),
+            repeatMode = RepeatMode.Reverse,
+            initialStartOffset = androidx.compose.animation.core.StartOffset((phase * 142).roundToInt()),
+        ),
+        label = "jitterY",
+    )
+    val rotAnim by transition.animateFloat(
+        initialValue = -1.72f * dir,
+        targetValue = 1.72f * dir,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 128, easing = JitterEasing),
+            repeatMode = RepeatMode.Reverse,
+            initialStartOffset = androidx.compose.animation.core.StartOffset((phase * 128).roundToInt()),
+        ),
+        label = "jitterRot",
+    )
+    val density = LocalDensity.current.density
+    graphicsLayer {
+        translationX = xAnim * density * ramp
+        translationY = yAnim * density * ramp
+        rotationZ = rotAnim * ramp
+    }
+}
+
+/** Top-left iOS 27.2 Liquid Glass remove (`-`) button (`sbh_applyCloseBoxGlass`). */
+@Composable
+internal fun IosEditRemoveBadge(
+    modifier: Modifier = Modifier,
+    onRemove: () -> Unit,
+) {
+    val label = stringResource(R.string.remove)
+    IosGlassChrome(
+        modifier = modifier
+            .size(24.dp)
+            .semantics { contentDescription = label },
+        shape = ContinuousCapsule,
+        material = NavigationGlassMaterial.RegularSmall,
+        onClick = onRemove,
+    ) {
+        SfIcon(
+            systemName = "minus",
+            contentDescription = null,
+            size = 11.dp,
+            tint = Color.White,
+        )
+    }
+}
+
+/**
+ * Top bar controls during iOS Home Screen edit (jiggle) mode:
+ * Leading `+` button (opens widget picker) and trailing `Done` pill button in Liquid Glass.
+ */
+@Composable
+internal fun IosEditOverlayBar(
+    ui: Interactions,
+    modifier: Modifier = Modifier,
+) {
+    val ink = LocalHomeInk.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IosGlassChrome(
+            modifier = Modifier.size(width = 58.dp, height = 30.dp),
+            shape = ContinuousCapsule,
+            material = NavigationGlassMaterial.RegularSmall,
+            onClick = { ui.panel = Panel.WIDGETS },
+        ) {
+            SfIcon(
+                systemName = "plus",
+                contentDescription = stringResource(R.string.widget),
+                size = 15.dp,
+                tint = ink,
+            )
+        }
+        IosGlassChrome(
+            modifier = Modifier.height(30.dp),
+            shape = ContinuousCapsule,
+            material = NavigationGlassMaterial.RegularSmall,
+            onClick = { ui.homePressed() },
+        ) {
+            Text(
+                text = stringResource(R.string.ios_done),
+                color = ink,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 14.dp),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** Authentic iOS red notification badge (`configureIconAccessoryConfiguration`: 26pt @ 64pt icon). */
+@Composable
+internal fun BoxScope.IosNotificationBadge(
+    count: Int,
+    iconSize: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val scale = (iconSize.value / 64f).coerceIn(0.65f, 1.15f)
+    val diameter = (24f * scale).dp
+    val offset = (8f * scale).dp
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .offset(x = offset, y = -offset)
+            .then(modifier)
+            .sizeIn(minWidth = diameter, minHeight = diameter)
+            .background(Color(0xFFFF3B30), ContinuousCapsule)
+            .padding(horizontal = (6f * scale).dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (count > 999) "999+" else count.toString(),
+            color = Color.White,
+            fontSize = (14f * scale).sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}

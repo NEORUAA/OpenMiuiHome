@@ -50,6 +50,10 @@ import com.kyant.shapes.RoundedRectangle
 import com.miui.home.R
 import com.miui.home.launcher.badgeKey
 import com.miui.home.model.*
+import com.miui.home.theme.ios.IosDockPlatter
+import com.miui.home.theme.ios.IosEditRemoveBadge
+import com.miui.home.theme.ios.IosSearchAndPageIndicator
+import com.miui.home.theme.ios.iosJiggle
 import com.miui.home.widget.*
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
@@ -134,7 +138,8 @@ fun HomePage(
                 RoundedRectangle(minOf(width, height) * .30f)))
         }
         val placement = if (item.isStack) rect.translate(-metrics.cellBounds(item).topLeft) else rect
-        val modifier = Modifier.at(placement, metrics).itemBounds(ui, item).graphicsLayer {
+        val jiggle = if (metrics.ios && ui.editing && !faded && resize == null) Modifier.iosJiggle(true, item.id) else Modifier
+        val modifier = Modifier.at(placement, metrics).then(jiggle).itemBounds(ui, item).graphicsLayer {
             val motion = ui.home.transitions.motion
             val covered = if (item.isWidget || item.isAppPair) motion.coversWidget(item.id)
                 else item.type == ItemType.APP && motion.coversIcon(entry?.packageName, item.id)
@@ -186,7 +191,17 @@ fun HomePage(
             // Keep RemoteViews and MAML controls out of the edit-mode pointer stream.
             if (item.isWidget) Box(Modifier.at(rect, metrics)
                 .clickable(interactionSource = null, indication = null) { ui.open(item) })
-            EditHandle(ui, item, rect, metrics)
+            if (metrics.ios) {
+                if (item.isWidget || item.isShortcut) {
+                    IosEditRemoveBadge(
+                        modifier = Modifier.offset {
+                            IntOffset((rect.left - 8f * metrics.density).roundToInt(), (rect.top - 8f * metrics.density).roundToInt())
+                        },
+                    ) { ui.remove(setOf(item.id)) }
+                }
+            } else {
+                EditHandle(ui, item, rect, metrics)
+            }
         }
     }
 }
@@ -376,6 +391,7 @@ internal fun EditHandle(ui: Interactions, item: Item, rect: Rect, metrics: Geome
 @Composable
 fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geometry, expandedFolder: Long?) {
     val dock = rememberVisibleChildren(state, catalog, HOTSEAT)
+    if (metrics.ios) IosDockPlatter(metrics)
     if (metrics.tablet) DesktopDock(ui, metrics, dock.size)
     if (metrics.divider || metrics.mirror != null) RelayDock(ui, catalog, metrics, dock.size)
     val badges by ui.home.badges.collectAsStateWithLifecycle()
@@ -388,7 +404,8 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
             val rect = Rect(cx - size / 2, metrics.dockY - size / 2, cx + size / 2, metrics.dockY + size / 2)
             val side = (size / metrics.density).dp
             val title = itemTitle(item, entry)
-            val modifier = Modifier.at(rect, metrics).itemBounds(ui, item)
+            val jiggle = if (metrics.ios && ui.editing && ui.draggingId != item.id) Modifier.iosJiggle(true, item.id) else Modifier
+            val modifier = Modifier.at(rect, metrics).then(jiggle).itemBounds(ui, item)
                 .graphicsLayer {
                     val covered = ui.home.transitions.motion.coversIcon(entry?.packageName, item.id)
                     alpha = if (covered || ui.draggingId == item.id || ui.menuAnchor?.id == item.id || expandedFolder == item.id) 0f else 1f
@@ -408,6 +425,11 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
 
 @Composable
 fun Indicator(ui: Interactions, state: HomeState, metrics: Geometry, pager: PagerState, pageOffset: Int) {
+    if (metrics.ios) {
+        val homeCount = state.workspace.screens.size + if (ui.showsSparePage) 1 else 0
+        IosSearchAndPageIndicator(ui, state, metrics, pager, pageOffset, homeCount)
+        return
+    }
     var paging by remember { mutableStateOf(false) }
     LaunchedEffect(pager.isScrollInProgress, ui.pagingDrag) {
         if (pager.isScrollInProgress || ui.pagingDrag) paging = true

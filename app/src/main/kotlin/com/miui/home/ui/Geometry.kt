@@ -31,6 +31,7 @@ import com.miui.home.model.HomeState
 import com.miui.home.model.Grid
 import com.miui.home.model.Item
 import com.miui.home.model.Preference
+import com.miui.home.theme.ios.IosDesktopMetrics
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
@@ -97,6 +98,10 @@ class Geometry internal constructor(
     val grid = state.workspace.grid
     val laptop = state.laptop && !secondary
     internal val tablet = !secondary && !state.simple && (laptop || padIcon != null)
+    internal val iosMetrics: IosDesktopMetrics? = if (!secondary && !tablet && !state.simple && state.iosAppearance) {
+        IosDesktopMetrics.compute(size, unit, status, navigation, grid.columns, grid.rows)
+    } else null
+    val ios: Boolean get() = iosMetrics != null
     private val half = split != null && size.width > size.height
     private val usableWidth = if (half) requireNotNull(split).bounds.width() else size.width
     private val centerX = split?.bounds?.exactCenterX() ?: size.width * .5f
@@ -116,7 +121,7 @@ class Geometry internal constructor(
     private val labelMode = state.get(Preference.NO_WORD)
     val showMemoryLabel get() = labelMode != "all"
     val simple = state.simple
-    val search = if (simple || tablet) "0" else state.get(Preference.SEARCH)
+    val search = if (simple || tablet || ios) "0" else state.get(Preference.SEARCH)
     val fullSearch = search == "1" || search == "4" && internationalBuild
     val capsule = search == "2" || search == "3"
     private val bar = if (fullSearch) 62 * unit else 0f
@@ -134,7 +139,7 @@ class Geometry internal constructor(
         val occupied = status + marginBottom + padHeader + 1.85f * iconSize
         return min((width - occupied) / layout.columns, (size.height - occupied) / layout.rows).coerceAtLeast(1f)
     }
-    val cellWidth = if (secondary) min(96f * density, (size.width - side) / drawerColumns)
+    val cellWidth = iosMetrics?.cellWidth ?: if (secondary) min(96f * density, (size.width - side) / drawerColumns)
         else if (tablet) tabletCell(usableWidth, grid, padSize)
         else floor(min((size.width - side) / grid.columns, usable / (grid.rows + 1))).coerceAtLeast(1f)
     internal val widgetDensityScale = if (tablet) tabletWidgetScale(min(size.width, size.height) / unit) else 1f
@@ -142,33 +147,34 @@ class Geometry internal constructor(
         val full = tabletCell(size.width, tabletGrid(true), fullIcon)
         (cellWidth / full).coerceAtMost(1f)
     } else 1f
-    val left = (size.width - cellWidth * grid.columns) / 2f + if (half) workspaceX else 0f
+    val left = iosMetrics?.gridLeft ?: ((size.width - cellWidth * grid.columns) / 2f + if (half) workspaceX else 0f)
     private val extra = (usable - cellWidth * (grid.rows + 1)).coerceAtLeast(0f)
-    val rowHeight = when {
+    val rowHeight = iosMetrics?.rowHeight ?: when {
         tablet || simple || grid.columns == 5 -> cellWidth
         extra > cellWidth * .086f * (grid.rows + 1) -> floor(cellWidth * 1.086f)
         else -> cellWidth + (extra * .20f / (grid.rows + 1)).roundToInt()
     }
     private val remaining = (usable - rowHeight * (grid.rows + 1)).coerceAtLeast(0f)
-    val dockHeight = if (tablet) 1.35f * padSize else rowHeight
+    val dockHeight = iosMetrics?.dockRect?.height ?: if (tablet) 1.35f * padSize else rowHeight
     private val padSpace = (usable - rowHeight * grid.rows - dockHeight).coerceAtLeast(0f)
-    val top = status + when {
+    val top = iosMetrics?.gridTop ?: (status + when {
         tablet -> padSpace * .6f
         simple -> (remaining / 2).roundToInt().toFloat()
         else -> (remaining.roundToInt() / 2).toFloat()
-    }
+    })
     private val dockScale = when {
         split == null -> 1f
         half -> .89f
         else -> .86f
     }
-    val dockY = (split?.bounds?.bottom ?: size.height) - (if (laptop) 0f else marginBottom) - dockHeight * dockScale / 2 - bar
+    val dockY = iosMetrics?.dockCenterY
+        ?: ((split?.bounds?.bottom ?: size.height) - (if (laptop) 0f else marginBottom) - dockHeight * dockScale / 2 - bar)
     internal val dockCenterX = if (split == null || half || split.stacked) centerX else {
         val appWidth = (size.width - split.bounds.width() - 8f * unit).coerceAtLeast(0f)
         val limit = size.width * (1f - dockScale) / 2f
         size.width / 2f + min(appWidth / 2f, limit) * if (split.position == 0) -1f else 1f
     }
-    val indicatorY = if (tablet) size.height - marginBottom - dockHeight - indicator / 2 - padSpace * .08f
+    val indicatorY = iosMetrics?.indicatorCenterY ?: if (tablet) size.height - marginBottom - dockHeight - indicator / 2 - padSpace * .08f
         else dockY - rowHeight / 2 - (indicator + remaining / 2) / 2
     val searchY = if (fullSearch) size.height - marginBottom - bar / 2 else indicatorY
     val searchBounds: Rect
@@ -176,13 +182,13 @@ class Geometry internal constructor(
             val margin = minOf(size.width * .16f, 30f * unit)
             return Rect(margin, searchY - 19f * unit, size.width - margin, searchY + 19f * unit)
         }
-    private val rawIcon = cellWidth * if (simple) .52f else state.iconScale
-    val icon = floor(if (tablet) min(padSize, cellWidth * .76f) else rawIcon).coerceAtLeast(1f)
+    private val rawIcon = iosMetrics?.iconSize ?: (cellWidth * if (simple) .52f else state.iconScale)
+    val icon = iosMetrics?.iconSize ?: floor(if (tablet) min(padSize, cellWidth * .76f) else rawIcon).coerceAtLeast(1f)
     internal val tabletFolderCell = 2f * padSize
-    val text = if (simple) min(cellWidth * .18f, 20f * unit)
+    val text = iosMetrics?.labelSizePx ?: if (simple) min(cellWidth * .18f, 20f * unit)
         else min(cellWidth * .135f, (if (tablet) 14f else 12f) * unit)
     val labelHeight = text * 1.33f
-    val labelGap = unit * 3f
+    val labelGap = iosMetrics?.labelGapPx ?: (unit * 3f)
     val caption = labelHeight + labelGap
     val editScale = .90f
     // Keep the first row clear of the preview toolbar. A grid with more
@@ -328,6 +334,7 @@ class Geometry internal constructor(
     private fun dockSlots(count: Int) = (dockEndIndex(count) - dockStartIndex + 1).coerceAtLeast(1)
 
     internal fun dockIcon(count: Int): Float {
+        iosMetrics?.let { return it.dockIconSize(count) }
         if (tablet) {
             val base = icon * if (laptop) .68f else dockScale
             val width = (usableWidth - 40f * unit).coerceAtLeast(1f)
@@ -341,6 +348,7 @@ class Geometry internal constructor(
     }
 
     fun dockX(index: Int, count: Int): Float {
+        iosMetrics?.let { return it.dockIconX(index, count) }
         val slots = dockSlots(count)
         val width = if (tablet) dockIcon(count) * 1.175f else min(cellWidth, (size.width - side) / slots)
         val spacing = if (tablet && divider) (dockIcon(count) * .175f + unit) / 2f else 0f
