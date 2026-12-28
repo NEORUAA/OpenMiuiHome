@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -324,52 +325,44 @@ internal fun IosWidgetStack(
             }
         }
 
-        // Trailing vertical iOS 27.2 Smart Stack indicator placed outside `captureWidget` so it is
-        // never clipped to the widget silhouette (`SBHWidgetStackViewController._updatePageControl`).
+        // Trailing vertical iOS 27.2 Smart Stack indicator: bare floating vertical dots with no
+        // glass capsule (`SBHWidgetStackViewController._updatePageControl`), placed outside
+        // `captureWidget` so it is never clipped to the widget silhouette.
         if (pageControlAlpha > 0.01f) {
             val metrics = ui.geometry
             val widgetRect = metrics.desktopBounds(stack, metrics.showLabel(stack)).translate(-cell.topLeft)
-            val pillWidthDp = 12.dp
-            val pillWidthPx = pillWidthDp.value * density
-            val pillCenterX = minOf(
-                widgetRect.right + 7f * density,
-                metrics.size.width - cell.left - pillWidthPx * 0.5f - 4f * density,
-            )
-            val dotSize = 5.dp
+            val dotSize = 5.5.dp
             val dotGap = 5.dp
             val visibleCount = members.size.coerceAtMost(8)
-            val pillHeightPx = (visibleCount * dotSize.value + (visibleCount - 1) * dotGap.value + 10f) * density
-            IosGlassChrome(
+            val columnHeightPx = (visibleCount * dotSize.value + (visibleCount - 1) * dotGap.value) * density
+            val columnWidthPx = dotSize.value * density
+            val indicatorCenterX = minOf(
+                widgetRect.right + 7f * density,
+                metrics.size.width - cell.left - columnWidthPx * 0.5f - 4f * density,
+            )
+            Column(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (pillCenterX - pillWidthPx * 0.5f).roundToInt(),
-                            (widgetRect.center.y - pillHeightPx * 0.5f).roundToInt(),
+                            (indicatorCenterX - columnWidthPx * 0.5f).roundToInt(),
+                            (widgetRect.center.y - columnHeightPx * 0.5f).roundToInt(),
                         )
                     }
-                    .width(pillWidthDp)
                     .graphicsLayer { alpha = pageControlAlpha },
-                shape = ContinuousCapsule,
-                material = NavigationGlassMaterial.Clear,
+                verticalArrangement = Arrangement.spacedBy(dotGap),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.20f), ContinuousCapsule)
-                        .padding(vertical = 5.dp, horizontal = 3.5.dp),
-                    verticalArrangement = Arrangement.spacedBy(dotGap),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    repeat(visibleCount) { idx ->
-                        val selected = idx == activeIndex.coerceIn(0, visibleCount - 1)
-                        Box(
-                            Modifier
-                                .size(dotSize)
-                                .background(
-                                    Color.White.copy(alpha = if (selected) 1f else 0.38f),
-                                    CircleShape,
-                                ),
-                        )
-                    }
+                repeat(visibleCount) { idx ->
+                    val selected = idx == activeIndex.coerceIn(0, visibleCount - 1)
+                    Box(
+                        Modifier
+                            .size(dotSize)
+                            .shadow(if (selected) 2.dp else 1.dp, CircleShape, clip = false)
+                            .background(
+                                Color.White.copy(alpha = if (selected) 1f else 0.44f),
+                                CircleShape,
+                            ),
+                    )
                 }
             }
         }

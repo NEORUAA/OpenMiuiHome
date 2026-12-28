@@ -371,10 +371,19 @@ class HomeMotion {
                             val pose = layer.pose
                             if (pose != null && pose.alpha < 1f) {
                                 val bounds = Size(pose.width, pose.height)
-                                val mask = continuousPath(bounds, pose.radius)
+                                val hasGenie = pose.genieTopScale != 1f || pose.genieBotScale != 1f ||
+                                    pose.genieTopShift != 0f || pose.genieBotShift != 0f || pose.genieHighlight > 0.001f
                                 shader.setFloatUniform("bounds", pose.width, pose.height)
+                                shader.setFloatUniform("radius", pose.radius)
+                                shader.setFloatUniform("genieScales", pose.genieTopScale, pose.genieMidScale, pose.genieBotScale)
+                                shader.setFloatUniform("genieShifts", pose.genieTopShift, pose.genieBotShift, pose.genieHighlight)
                                 scale(this.size.width / pose.width, this.size.height / pose.height, Offset.Zero) {
-                                    clipPath(mask) { drawRect(brush, size = bounds) }
+                                    if (hasGenie) {
+                                        drawRect(brush, size = bounds)
+                                    } else {
+                                        val mask = continuousPath(bounds, pose.radius)
+                                        clipPath(mask) { drawRect(brush, size = bounds) }
+                                    }
                                 }
                             }
                         }
@@ -385,18 +394,51 @@ class HomeMotion {
     }
 }
 
-// Extend the edge colour into the changing window bounds without stretching the emblem.
+// Extend the edge colour into the changing window bounds without stretching the emblem, and
+// apply iOS 27.2 Genie 3-row quadratic mesh funnel warp + droplet rim glow when active.
 private const val MORPH_ICON = """
 uniform shader icon;
 uniform float2 source;
 uniform float2 bounds;
+uniform float radius;
+uniform float3 genieScales;
+uniform float3 genieShifts;
+
+float sdRoundedRect(float2 p, float2 halfSize, float r) {
+    float rr = min(r, min(halfSize.x, halfSize.y));
+    float2 q = abs(p) - halfSize + float2(rr);
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - rr;
+}
 
 half4 main(float2 point) {
-    float2 local = point - 0.5 * bounds;
+    float v = clamp(point.y / max(1.0, bounds.y), 0.0, 1.0);
+    float invV = 1.0 - v;
+    // Quadratic Bezier across the 3 Genie mesh rows (top, mid, bottom).
+    float rowScale = max(0.25, invV * invV * genieScales.x + 2.0 * invV * v * genieScales.y + v * v * genieScales.z);
+    float rowShift = mix(genieShifts.x, genieShifts.y, v) * bounds.x;
+    float rowWidth = max(1.0, bounds.x * rowScale);
+    float localX = (point.x - 0.5 * bounds.x - rowShift) / rowScale;
+    float localY = point.y - 0.5 * bounds.y;
+    float2 local = float2(localX, localY);
+
+    float warpedMask = 1.0;
+    float rim = 0.0;
+    bool genieOn = abs(genieScales.x - 1.0) > 0.001 || abs(genieScales.z - 1.0) > 0.001 || genieShifts.z > 0.001;
+    if (genieOn) {
+        float2 warpedLocal = float2(point.x - 0.5 * bounds.x - rowShift, localY);
+        float2 warpedHalf = float2(rowWidth * 0.5, bounds.y * 0.5);
+        float d = sdRoundedRect(warpedLocal, warpedHalf, radius * rowScale);
+        warpedMask = clamp(0.5 - d, 0.0, 1.0);
+        if (warpedMask <= 0.001) return half4(0.0);
+        rim = exp(-abs(d) * 0.45) * genieShifts.z * 0.28;
+    }
+
     float side = max(1.0, min(bounds.x, bounds.y));
     float2 uv = clamp(local / side + 0.5, 0.025, 0.975);
     half4 base = icon.eval(uv * source);
     half4 fill = icon.eval(clamp(uv, 0.12, 0.88) * source);
-    return base + fill * (1.0 - base.a);
+    half4 color = base + fill * (1.0 - base.a);
+    color.rgb += half3(rim);
+    return color * half(warpedMask);
 }
 """

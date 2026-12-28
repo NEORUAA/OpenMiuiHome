@@ -1087,10 +1087,12 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             }
             val ios = app.state.value?.iosAppearance == true
             val island = statusTarget?.island == true
+            val relativeWidth = if (home && statusTarget == null) rotation?.homeScreen?.width() ?: screen.width() else screen.width()
             val relativeHeight = if (home && statusTarget == null) rotation?.homeScreen?.height() ?: screen.height() else screen.height()
-            val relativeY = to.centerY() / relativeHeight
+            val relativeX = (icon?.exactCenterX() ?: to.centerX()) / relativeWidth.coerceAtLeast(1)
+            val relativeY = (icon?.exactCenterY() ?: to.centerY()) / relativeHeight.coerceAtLeast(1)
             val spring = TransitionMotion(!home, relativeY,
-                overview = goal == Destination.OVERVIEW, island = island, ios = ios)
+                overview = goal == Destination.OVERVIEW, island = island, ios = ios, relativeX = relativeX)
             val speed = app.state.value?.durationScale ?: 1f
             val source = carried ?: stopFollowing() ?: history.snapshot() ?: WindowSample(WindowPose.frame(current, corners, 1f), 1f)
             val iconRounding = if (ios) IOS_TRANSITION_ICON_ROUNDING else ICON_ROUNDING
@@ -1170,7 +1172,9 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             relativeY: Float,
         ): Boolean {
             // SfAnimDelegate.canUseSfMode uses the local driver for rotation.
-            if (split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
+            // iOS 27 Genie warp deformation also runs on the local 120 Hz driver so SurfaceControl
+            // shear + AGSL IconOverlay funnel warp stay frame-locked.
+            if (ios || split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
             val window = leash ?: return false
             val home = desktop ?: return false
             val pkg = packageName ?: return false
@@ -1284,7 +1288,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 val islandLayer = (exchange?.elementSurface ?: element)?.takeIf { it.isValid }
                 val opacity = when {
                     exchange != null && islandLayer == null -> 1f
-                    iconLayer != null || rotation != null && !fromTask && icon != null && !docking &&
+                    iconLayer != null || !fromTask && icon != null && !docking &&
                         statusTarget == null && desktop?.isValid == true -> windowOpacity(alpha)
                     else -> alpha
                 }

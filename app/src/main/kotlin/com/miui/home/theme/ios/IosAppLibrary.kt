@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -28,9 +30,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,6 +58,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -82,7 +86,6 @@ import com.miui.home.ui.IconLabel
 import com.miui.home.ui.Interactions
 import com.miui.home.ui.drawerCategories
 import com.miui.home.ui.pressScale
-import com.miui.home.ui.setHomeBlur
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
@@ -103,15 +106,23 @@ private data class AppLibraryPod(
     val apps: List<AppEntry>,
 )
 
+private data class PodSnapshotGeometry(
+    val podRect: Rect,
+    val slotRects: Map<Int, Rect>,
+    val clusterCenter: androidx.compose.ui.geometry.Offset,
+)
+
 /**
  * Rightmost Home Screen page replicating iOS 27.2 App Library (`SBHLibraryViewController`,
- * `configureAppLibraryConfiguration`, `SBHLibraryPodOpenSettings`, `SBHLibraryPodCloseSettings`).
+ * `SBHLibraryPodIconZoomAnimator`, `SBHLibraryPodFolderView`, `SBHLibraryPodZoomSettings`):
  *
- * - Full-bleed edge-to-edge scrolling underneath both the top Search Bar and bottom navigation bar
- * - Top Search Bar backed by Glasmio's progressive edge blur (`Modifier.progressiveBlurBackdrop`)
- * - 2-column Clear Liquid Glass category pods (`Suggestions`, `Recently Added`, `DrawerCategories`)
- * - Hero zoom open & close animation from/to the exact tapped category pod bounds
- * - Respects `Preference.IOS_LIBRARY_BADGES` (`Show in App Library`)
+ * - Full-bleed edge-to-edge scrolling underneath the top progressive-blur Search Bar & nav bar
+ * - Frosted Clear Liquid Glass pods & search bar (`frostRadius = 10.dp`, translucent tint matching
+ *   `sbh_applyAppLibraryPodGlass` / `sbh_applyAppLibrarySearchGlass` over `homeScreenOverlay` blur)
+ * - Expanded category view (`SBHLibraryPodFolderView`): NO glass container box behind apps — clean
+ *   floating bold title & 4-column grid over blurred wallpaper, while background pods & search bar
+ *   scale `1.0 -> 0.80` and fade out (`_updateLibraryScaleForZoomFraction:`) and each pod icon flies
+ *   with uniform scale directly from its closed pod slot into its 4-column slot (`ζ = 1.0, k = 246.74`).
  */
 @Composable
 internal fun IosAppLibraryPage(
@@ -121,6 +132,10 @@ internal fun IosAppLibraryPage(
     metrics: Geometry,
     modifier: Modifier = Modifier,
 ) {
+    val dark = isSystemInDarkTheme()
+    val podGlassTint = if (dark) Color(0xFF242426).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.30f)
+    val searchGlassTint = if (dark) Color(0xFF242426).copy(alpha = 0.32f) else Color.White.copy(alpha = 0.28f)
+
     val badges by ui.home.badges.collectAsStateWithLifecycle()
     val showBadges = state.enabled(Preference.IOS_LIBRARY_BADGES)
     val visibleApps = remember(catalog, state.hidden) {
@@ -160,17 +175,20 @@ internal fun IosAppLibraryPage(
 
     var expandedPod by remember { mutableStateOf<AppLibraryPod?>(null) }
     var presentedPod by remember { mutableStateOf<AppLibraryPod?>(null) }
-    val podProgress = remember { Animatable(0f) }
-    val podBounds = remember { mutableStateMapOf<String, Rect>() }
+    // Central spring (`SBHLibraryPodZoomSettings._defaultCentralAnimationSettings`: ζ = 1.0, k = 157.91)
+    // and inner icon zoom spring (`_defaultInnerFolderZoomAnimationSettings`: ζ = 1.0, k = 246.74).
+    val libraryZoom = remember { Animatable(0f) }
+    val iconZoom = remember { Animatable(0f) }
+    val podGeometries = remember { mutableStateMapOf<String, PodSnapshotGeometry>() }
     LaunchedEffect(expandedPod?.id) {
         val target = expandedPod
         if (target != null) {
             presentedPod = target
-            // `SBHLibraryPodOpenSettings`: mass = 1.0, stiffness = 323.401, damping = 28.78 (ζ ≈ 0.80)
-            podProgress.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 323.4f))
+            launch { libraryZoom.animateTo(1f, spring(dampingRatio = 1f, stiffness = 157.91f)) }
+            iconZoom.animateTo(1f, spring(dampingRatio = 1f, stiffness = 246.74f))
         } else if (presentedPod != null) {
-            // `SBHLibraryPodCloseSettings`: mass = 1.0, stiffness = 298.54, damping = 29.72 (ζ ≈ 0.86)
-            podProgress.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 298.5f))
+            launch { iconZoom.animateTo(0f, spring(dampingRatio = 1f, stiffness = 246.74f)) }
+            libraryZoom.animateTo(0f, spring(dampingRatio = 1f, stiffness = 157.91f))
             presentedPod = null
         }
     }
@@ -220,14 +238,27 @@ internal fun IosAppLibraryPage(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    val zoom = libraryZoom.value.coerceIn(0f, 1f)
+    // `_updateLibraryScaleForZoomFraction:`: lerp(1.0, 0.8, z); `_updateLibraryAlphaForZoomFraction:`: 1 - z.
+    val bgLibraryScale = 1f - 0.20f * zoom
+    val bgLibraryAlpha = (1f - zoom * 1.35f).coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            // `homeScreenOverlay.materialrecipe`: black tintAlpha = 0.25
+            .background(Color.Black.copy(alpha = 0.22f)),
+    ) {
         // Full-bleed edge-to-edge scrolling body sampled by the top progressive blur header.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val blur = 18f * podProgress.value.coerceIn(0f, 1f)
-                    setHomeBlur(blur)
+                    if (presentedPod != null) {
+                        scaleX = bgLibraryScale
+                        scaleY = bgLibraryScale
+                        alpha = bgLibraryAlpha
+                    }
                 }
                 .then(
                     if (usesBackdrop) {
@@ -268,15 +299,14 @@ internal fun IosAppLibraryPage(
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(pods, key = { it.id }) { pod ->
-                            val podAlpha = if (presentedPod?.id == pod.id) {
-                                (1f - podProgress.value * 4f).coerceIn(0f, 1f)
-                            } else 1f
+                            val isSelected = presentedPod?.id == pod.id
                             IosCategoryPodCard(
                                 pod = pod,
                                 podSize = podSize,
+                                glassTint = podGlassTint,
                                 badgeFor = ::badgeFor,
-                                cardAlpha = podAlpha,
-                                onMeasured = { rect -> podBounds[pod.id] = rect },
+                                cardAlpha = if (isSelected) 0f else 1f,
+                                onMeasured = { geom -> podGeometries[pod.id] = geom },
                                 onLaunch = ::launchEntry,
                                 onExpand = { expandedPod = pod },
                             )
@@ -286,13 +316,18 @@ internal fun IosAppLibraryPage(
             }
         }
 
-        // Top floating Search Bar over Glasmio's progressive top-edge blur.
+        // Top floating Search Bar over Glasmio's progressive top-edge blur (`_updateSearchBarForZoomFraction:`).
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .graphicsLayer {
-                    alpha = (1f - podProgress.value * 2.5f).coerceIn(0f, 1f)
+                    if (presentedPod != null) {
+                        scaleX = bgLibraryScale
+                        scaleY = bgLibraryScale
+                        translationY = (1f - bgLibraryScale) * metrics.size.height * 0.25f
+                        alpha = bgLibraryAlpha
+                    }
                 },
         ) {
             if (usesBackdrop) {
@@ -314,6 +349,7 @@ internal fun IosAppLibraryPage(
                 IosAppLibrarySearchBar(
                     searching = searching,
                     field = searchField,
+                    glassTint = searchGlassTint,
                     onActivate = { searching = true },
                     onCancel = {
                         focusManager.clearFocus()
@@ -328,12 +364,17 @@ internal fun IosAppLibraryPage(
             }
         }
 
-        // Expanded category pod with iOS 27 hero zoom morph from/to the tapped pod bounds.
+        // Expanded category folder (`SBHLibraryPodFolderView` + `SBHLibraryPodIconZoomAnimator`):
+        // NO glass box background when open — apps float directly over the blurred wallpaper.
         presentedPod?.let { pod ->
             IosExpandedPodSurface(
                 pod = pod,
-                sourceBounds = podBounds[pod.id],
-                progress = podProgress.value,
+                sourceGeometry = podGeometries[pod.id],
+                podGlassTint = podGlassTint,
+                zoomProgress = zoom,
+                iconProgress = iconZoom.value.coerceIn(0f, 1f),
+                statusBarTop = statusBarTop,
+                navBarBottom = navBarBottom,
                 metrics = metrics,
                 badgeFor = ::badgeFor,
                 onLaunch = ::launchEntry,
@@ -347,6 +388,7 @@ internal fun IosAppLibraryPage(
 private fun IosAppLibrarySearchBar(
     searching: Boolean,
     field: androidx.compose.foundation.text.input.TextFieldState,
+    glassTint: Color,
     onActivate: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
@@ -367,6 +409,8 @@ private fun IosAppLibrarySearchBar(
                 .height(48.dp),
             shape = ContinuousRoundedRectangle(24.dp),
             material = NavigationGlassMaterial.Clear,
+            frostRadius = 10.dp,
+            tintColor = glassTint,
             contentAlignment = if (searching) Alignment.CenterStart else Alignment.Center,
             onClick = if (searching) null else onActivate,
         ) {
@@ -444,9 +488,10 @@ private fun IosAppLibrarySearchBar(
 private fun IosCategoryPodCard(
     pod: AppLibraryPod,
     podSize: Dp,
+    glassTint: Color,
     badgeFor: (AppEntry) -> Int,
     cardAlpha: Float,
-    onMeasured: (Rect) -> Unit,
+    onMeasured: (PodSnapshotGeometry) -> Unit,
     onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
     onExpand: () -> Unit,
 ) {
@@ -457,6 +502,16 @@ private fun IosCategoryPodCard(
     val miniGap = (cellSize * 0.09f).coerceAtLeast(3.dp)
     val miniSize = ((cellSize - miniGap) / 2f).coerceAtLeast(14.dp)
     val hasMore = pod.apps.size > 4
+    val slotRects = remember(pod.id) { mutableMapOf<Int, Rect>() }
+    var clusterCenter by remember(pod.id) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var podRect by remember(pod.id) { mutableStateOf(Rect.Zero) }
+
+    fun publish() {
+        if (!podRect.isEmpty) {
+            val center = if (clusterCenter == androidx.compose.ui.geometry.Offset.Zero) podRect.center else clusterCenter
+            onMeasured(PodSnapshotGeometry(podRect, slotRects.toMap(), center))
+        }
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -467,9 +522,14 @@ private fun IosCategoryPodCard(
         IosGlassChrome(
             modifier = Modifier
                 .size(podSize)
-                .onGloballyPositioned { coords -> onMeasured(coords.boundsInRoot()) },
+                .onGloballyPositioned { coords ->
+                    podRect = coords.boundsInRoot()
+                    publish()
+                },
             shape = ContinuousRoundedRectangle(cornerRadius),
             material = NavigationGlassMaterial.Clear,
+            frostRadius = 10.dp,
+            tintColor = glassTint,
             onClick = onExpand,
         ) {
             Column(
@@ -480,36 +540,36 @@ private fun IosCategoryPodCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(gap),
                 ) {
-                    PodAppSlot(pod.apps.getOrNull(0), cellSize, badgeFor, onLaunch)
-                    PodAppSlot(pod.apps.getOrNull(1), cellSize, badgeFor, onLaunch)
+                    PodAppSlot(pod.apps.getOrNull(0), cellSize, badgeFor, { slotRects[0] = it; publish() }, onLaunch)
+                    PodAppSlot(pod.apps.getOrNull(1), cellSize, badgeFor, { slotRects[1] = it; publish() }, onLaunch)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(gap),
                 ) {
-                    PodAppSlot(pod.apps.getOrNull(2), cellSize, badgeFor, onLaunch)
+                    PodAppSlot(pod.apps.getOrNull(2), cellSize, badgeFor, { slotRects[2] = it; publish() }, onLaunch)
                     if (hasMore) {
                         Column(
                             modifier = Modifier
                                 .size(cellSize)
+                                .onGloballyPositioned { coords ->
+                                    clusterCenter = coords.boundsInRoot().center
+                                    publish()
+                                }
                                 .pressScale(onExpand),
                             verticalArrangement = Arrangement.spacedBy(miniGap),
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(miniGap)) {
-                                pod.apps.getOrNull(3)?.let { AppIcon(it, miniSize, dynamic = false) }
-                                    ?: Spacer(Modifier.size(miniSize))
-                                pod.apps.getOrNull(4)?.let { AppIcon(it, miniSize, dynamic = false) }
-                                    ?: Spacer(Modifier.size(miniSize))
+                                PodMiniSlot(pod.apps.getOrNull(3), miniSize) { slotRects[3] = it; publish() }
+                                PodMiniSlot(pod.apps.getOrNull(4), miniSize) { slotRects[4] = it; publish() }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(miniGap)) {
-                                pod.apps.getOrNull(5)?.let { AppIcon(it, miniSize, dynamic = false) }
-                                    ?: Spacer(Modifier.size(miniSize))
-                                pod.apps.getOrNull(6)?.let { AppIcon(it, miniSize, dynamic = false) }
-                                    ?: Spacer(Modifier.size(miniSize))
+                                PodMiniSlot(pod.apps.getOrNull(5), miniSize) { slotRects[5] = it; publish() }
+                                PodMiniSlot(pod.apps.getOrNull(6), miniSize) { slotRects[6] = it; publish() }
                             }
                         }
                     } else {
-                        PodAppSlot(pod.apps.getOrNull(3), cellSize, badgeFor, onLaunch)
+                        PodAppSlot(pod.apps.getOrNull(3), cellSize, badgeFor, { slotRects[3] = it; publish() }, onLaunch)
                     }
                 }
             }
@@ -529,10 +589,26 @@ private fun IosCategoryPodCard(
 }
 
 @Composable
+private fun PodMiniSlot(entry: AppEntry?, size: Dp, onPositioned: (Rect) -> Unit) {
+    if (entry != null) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .onGloballyPositioned { onPositioned(it.boundsInRoot()) },
+        ) {
+            AppIcon(entry, size, dynamic = false)
+        }
+    } else {
+        Spacer(Modifier.size(size))
+    }
+}
+
+@Composable
 private fun PodAppSlot(
     entry: AppEntry?,
     size: Dp,
     badgeFor: (AppEntry) -> Int,
+    onPositioned: (Rect) -> Unit,
     onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
 ) {
     if (entry == null) {
@@ -545,6 +621,7 @@ private fun PodAppSlot(
             .size(size)
             .onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
+                onPositioned(b)
                 bounds = android.graphics.Rect(
                     b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
                 )
@@ -556,111 +633,176 @@ private fun PodAppSlot(
 }
 
 /**
- * Expanded iOS 27.2 App Library category folder (`SBHLibraryCategoryPodBackgroundView` /
- * `SBHLibraryPodOpenSettings`): zooms smoothly out of and back into the tapped pod card
- * into an open Clear Liquid Glass rounded container with category title above and 4-column grid.
+ * Expanded iOS 27.2 App Library category folder (`SBHLibraryPodFolderView` +
+ * `SBHLibraryPodIconZoomAnimator`):
+ * - No glass container card when open: bold category title + 4-column grid float directly over the
+ *   blurred wallpaper.
+ * - During transition, the closed pod's glass plate crossfades out (`1 - zoom * 2.2`) while its
+ *   icons fly individually with uniform scale directly from their exact pod slot coordinates into
+ *   the 4-column grid (and reverse seamlessly on close).
  */
 @Composable
 private fun IosExpandedPodSurface(
     pod: AppLibraryPod,
-    sourceBounds: Rect?,
-    progress: Float,
+    sourceGeometry: PodSnapshotGeometry?,
+    podGlassTint: Color,
+    zoomProgress: Float,
+    iconProgress: Float,
+    statusBarTop: Dp,
+    navBarBottom: Dp,
     metrics: Geometry,
     badgeFor: (AppEntry) -> Int,
     onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val clamped = progress.coerceIn(0f, 1f)
-    val screenW = metrics.size.width / metrics.density
-    val screenH = metrics.size.height / metrics.density
-    val cardWidthDp = (screenW - 44f).coerceIn(310f, 366f).dp
-    val rowCount = ((pod.apps.size + 3) / 4).coerceIn(2, 4)
-    val cardHeightDp = (rowCount * 96f + 44f).coerceIn(cardWidthDp.value * 0.92f, screenH * 0.58f).dp
-    val cellW = (cardWidthDp - 40.dp) / 4f
-    val iconDp = minOf((metrics.icon / metrics.density).dp, (cellW * 0.78f).coerceAtMost(58.dp))
-    val cardWidthPx = cardWidthDp.value * metrics.density
-    val cardHeightPx = cardHeightDp.value * metrics.density
-    val startScaleX = sourceBounds?.let { (it.width / cardWidthPx).coerceIn(0.25f, 0.9f) } ?: 0.48f
-    val startScaleY = sourceBounds?.let { (it.height / cardHeightPx).coerceIn(0.25f, 0.9f) } ?: 0.48f
-    val titleAlpha = ((clamped - 0.15f) / 0.65f).coerceIn(0f, 1f)
+    val z = zoomProgress.coerceIn(0f, 1f)
+    val p = iconProgress.coerceIn(0f, 1f)
+    val density = metrics.density
+    val screenW = metrics.size.width / density
+    val horizontalPad = 24.dp
+    val colGap = 14.dp
+    val cellW = (screenW.dp - horizontalPad * 2 - colGap * 3) / 4f
+    val iconDp = minOf((metrics.icon / density).dp, cellW.coerceAtMost(64.dp))
+    val iconPx = iconDp.value * density
+    val titleAlpha = ((p - 0.15f) / 0.70f).coerceIn(0f, 1f)
+    val sourceRect = sourceGeometry?.podRect
+    val clusterCenter = sourceGeometry?.clusterCenter ?: sourceRect?.center ?: androidx.compose.ui.geometry.Offset(
+        metrics.size.width * 0.5f, metrics.size.height * 0.5f,
+    )
+
+    // Fading closed-pod glass silhouette during open/close handoff (completely gone when z >= 0.45).
+    val podPlateAlpha = (1f - z * 2.2f).coerceIn(0f, 1f)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.18f * clamped))
             .clickable(interactionSource = null, indication = null, onClick = onDismiss),
-        contentAlignment = Alignment.Center,
     ) {
+        if (sourceRect != null && podPlateAlpha > 0.005f) {
+            val startW = sourceRect.width / density
+            val startH = sourceRect.height / density
+            val startCorner = minOf(startW, startH) * IOS_WIDGET_CORNER_RATIO
+            val curW = (startW + (screenW - startW) * z * 0.45f).dp
+            val curH = (startH + (screenW - startH) * z * 0.45f).dp
+            val curCenterX = sourceRect.center.x + (metrics.size.width * 0.5f - sourceRect.center.x) * z * 0.45f
+            val curCenterY = sourceRect.center.y + (metrics.size.height * 0.42f - sourceRect.center.y) * z * 0.45f
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        IntOffset(
+                            (curCenterX - curW.value * density * 0.5f).roundToInt(),
+                            (curCenterY - curH.value * density * 0.5f).roundToInt(),
+                        )
+                    }
+                    .size(curW, curH)
+                    .graphicsLayer { alpha = podPlateAlpha },
+            ) {
+                IosGlassChrome(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = ContinuousRoundedRectangle((startCorner * (1f - z)).coerceAtLeast(0f).dp),
+                    material = NavigationGlassMaterial.Clear,
+                    frostRadius = 10.dp,
+                    tintColor = podGlassTint,
+                ) {}
+            }
+        }
+
         Column(
             modifier = Modifier
-                .width(cardWidthDp)
-                .graphicsLayer {
-                    scaleX = startScaleX + (1f - startScaleX) * clamped
-                    scaleY = startScaleY + (1f - startScaleY) * clamped
-                    alpha = (clamped / 0.14f).coerceIn(0f, 1f)
-                    if (sourceBounds != null) {
-                        val remaining = 1f - clamped
-                        translationX = (sourceBounds.center.x - metrics.size.width * 0.5f) * remaining
-                        translationY = (sourceBounds.center.y - metrics.size.height * 0.5f) * remaining
-                    }
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .fillMaxSize()
+                .padding(top = statusBarTop + 34.dp),
         ) {
+            // Bold floating category header (`SBHLibraryPodFolderView` navigationBar — no glass box).
+            val firstOrigin = sourceGeometry?.slotRects?.get(0) ?: sourceRect
             Text(
                 text = pod.title,
                 color = Color.White,
                 fontSize = 34.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Start,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp)
-                    .padding(bottom = 14.dp)
-                    .graphicsLayer { alpha = titleAlpha },
-            )
-            IosGlassChrome(
-                modifier = Modifier
-                    .size(cardWidthDp, cardHeightDp)
-                    .clickable(interactionSource = null, indication = null) {},
-                shape = ContinuousRoundedRectangle(IOS_FOLDER_EXPANDED_RADIUS),
-                material = NavigationGlassMaterial.Clear,
-                frostRadius = 3.dp,
-            ) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    items(pod.apps, key = { it.key.key }) { entry ->
-                        var iconRect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.pressScale { onLaunch(entry, iconRect) },
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(iconDp)
-                                    .onGloballyPositioned { coords ->
-                                        val b = coords.boundsInRoot()
-                                        iconRect = android.graphics.Rect(
-                                            b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
-                                        )
-                                    },
-                            ) {
-                                AppIcon(entry = entry, size = iconDp, badge = badgeFor(entry))
-                            }
-                            Spacer(Modifier.height(5.dp))
-                            IconLabel(
-                                text = entry.title,
-                                size = metrics.text,
-                                modifier = Modifier.graphicsLayer { alpha = titleAlpha },
-                                color = Color.White,
-                            )
+                    .padding(horizontal = horizontalPad)
+                    .padding(bottom = 22.dp)
+                    .graphicsLayer {
+                        alpha = titleAlpha
+                        if (firstOrigin != null) {
+                            translationY = (1f - p) * 24f * density
                         }
+                    },
+            )
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(interactionSource = null, indication = null, onClick = onDismiss),
+                contentPadding = PaddingValues(
+                    start = horizontalPad,
+                    end = horizontalPad,
+                    top = 4.dp,
+                    bottom = navBarBottom + 36.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(colGap),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                itemsIndexed(pod.apps, key = { _, e -> e.key.key }) { index, entry ->
+                    var iconRect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+                    var targetCenter by remember(entry.key) { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+                    val originSlot = sourceGeometry?.slotRects?.get(index)
+                    val remaining = 1f - p
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val target = targetCenter
+                                if (originSlot != null && target != null) {
+                                    // Direct pod icon / mini-cluster icon flies smoothly from exact slot.
+                                    translationX = (originSlot.center.x - target.x) * remaining
+                                    translationY = (originSlot.center.y - target.y) * remaining
+                                    val startScale = (originSlot.width / iconPx).coerceIn(0.22f, 1.15f)
+                                    val s = startScale + (1f - startScale) * p
+                                    transformOrigin = TransformOrigin(0.5f, (iconPx * 0.5f) / size.height.coerceAtLeast(1f))
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = 1f
+                                } else if (target != null) {
+                                    // Overflow icons emerge radially from the mini-cluster (`_UILerp(0.1, 1.0)`).
+                                    translationX = (clusterCenter.x - target.x) * remaining
+                                    translationY = (clusterCenter.y - target.y) * remaining
+                                    val s = 0.10f + 0.90f * p
+                                    transformOrigin = TransformOrigin(0.5f, (iconPx * 0.5f) / size.height.coerceAtLeast(1f))
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = p
+                                } else {
+                                    alpha = p
+                                }
+                            }
+                            .pressScale { onLaunch(entry, iconRect) },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(iconDp)
+                                .onGloballyPositioned { coords ->
+                                    val b = coords.boundsInRoot()
+                                    if (targetCenter == null) targetCenter = b.center
+                                    iconRect = android.graphics.Rect(
+                                        b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
+                                    )
+                                },
+                        ) {
+                            AppIcon(entry = entry, size = iconDp, badge = badgeFor(entry))
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        IconLabel(
+                            text = entry.title,
+                            size = metrics.text,
+                            modifier = Modifier.graphicsLayer { alpha = p },
+                            color = Color.White,
+                        )
                     }
                 }
             }

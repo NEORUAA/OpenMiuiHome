@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,6 +78,7 @@ internal fun IosGlassChrome(
     shape: Shape = ContinuousRoundedRectangle(24.dp),
     material: NavigationGlassMaterial = NavigationGlassMaterial.Clear,
     frostRadius: Dp? = null,
+    tintColor: Color? = null,
     contentAlignment: Alignment = Alignment.Center,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit = {},
@@ -86,6 +88,8 @@ internal fun IosGlassChrome(
         shape = shape,
         material = material,
         frostRadius = frostRadius,
+        navigationSurfaceColor = tintColor,
+        navigationSurfaceAlphaMultiplier = if (tintColor != null) 1f else 1.25f,
         contentAlignment = contentAlignment,
         onClick = onClick,
         content = content,

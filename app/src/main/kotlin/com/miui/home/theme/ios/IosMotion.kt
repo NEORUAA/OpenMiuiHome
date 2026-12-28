@@ -10,25 +10,29 @@ import kotlin.math.abs
  */
 internal const val IOS_TRANSITION_ICON_ROUNDING = 0.26f
 
-internal const val IOS_OPEN_DAMPING = 1.1
-internal const val IOS_OPEN_CENTER_RESPONSE = 0.30
-internal const val IOS_OPEN_EDGE_RESPONSE = 0.34
+internal const val IOS_OPEN_DAMPING = 1.0
+internal const val IOS_OPEN_CENTER_RESPONSE = 0.24
+internal const val IOS_OPEN_EDGE_RESPONSE = 0.24
+
+internal const val IOS_GENIE_CORNER_TO_APP_DELAY = 0.06f
+internal const val IOS_GENIE_CORNER_TO_HOME_DELAY = 0.12f
+internal const val IOS_GENIE_MULTIPLIER = 0.5
 
 internal const val IOS_CRITICALLY_DAMPED_DAMPING = 1.0
 internal const val IOS_CRITICALLY_DAMPED_RESPONSE = 0.336
 
-internal const val IOS_CLOSE_LAYOUT_DAMPING = 1.0
-internal const val IOS_CLOSE_SCALE_DAMPING = 0.88
-internal const val IOS_CLOSE_SCALE_RESPONSE = 0.48
+internal const val IOS_CLOSE_LAYOUT_DAMPING = 1.1
+internal const val IOS_CLOSE_SCALE_DAMPING = 0.84
+internal const val IOS_CLOSE_SCALE_RESPONSE = 0.55
 
 internal const val IOS_OVERVIEW_DAMPING = 0.94
 internal const val IOS_OVERVIEW_RESPONSE = 0.531
 
 internal const val IOS_BACKDROP_BLUR_DAMPING = 0.95
-internal const val IOS_BACKDROP_BLUR_RESPONSE = 0.36
+internal const val IOS_BACKDROP_BLUR_RESPONSE = 0.34
 
-internal const val IOS_HOME_SCALE_DAMPING = 1.15
-internal const val IOS_HOME_SCALE_RESPONSE = 0.42
+internal const val IOS_HOME_SCALE_DAMPING = 1.0
+internal const val IOS_HOME_SCALE_RESPONSE = 0.34
 
 internal const val IOS_WALLPAPER_SCALE_DAMPING = 1.3
 internal const val IOS_WALLPAPER_SCALE_RESPONSE = 0.75
@@ -66,7 +70,7 @@ internal fun iosOpenResponse(relativeY: Double): Double {
 
 internal fun iosCloseLayoutResponse(relativeY: Double): Double {
     val y = relativeY.coerceIn(0.0, 1.0)
-    return 0.38 - 0.025 * y
+    return 0.425 - 0.05 * y
 }
 
 internal fun iosClosePositionDamping(relativeY: Double): Double {
@@ -76,12 +80,35 @@ internal fun iosClosePositionDamping(relativeY: Double): Double {
 
 internal fun iosClosePositionResponse(relativeY: Double): Double {
     val y = relativeY.coerceIn(0.0, 1.0)
-    return 0.45 + 0.05 * y
+    return 0.45 + 0.10 * y
 }
 
 internal fun iosCloseScaleResponse(relativeY: Double): Double {
     val y = relativeY.coerceIn(0.0, 1.0)
-    return 0.46 + 0.04 * y
+    return IOS_CLOSE_SCALE_RESPONSE + 0.0 * y
+}
+
+/**
+ * Exact iOS 27.2 `SBSwitcherGenieAttributes.genieAmount` (`0xa36f7c`, iPhone branch):
+ * Maps icon Y position `[0, 1]` into signed Genie amount `[-0.75, +1.0]` (negated on open).
+ */
+internal fun iosGenieAmountY(relativeY: Double, opening: Boolean): Double {
+    val ny = (relativeY.coerceIn(0.0, 1.0) * 2.0 - 1.0).coerceIn(-1.0, 1.0)
+    val signed = if (ny >= 0.0) ny else (ny + 1.0) * 0.75 - 0.75
+    return if (opening) -signed else signed
+}
+
+/**
+ * Exact iOS 27.2 `SBSwitcherGenieEffectView._performGenieWithAttributes:` per-row spring response
+ * (`0x9f1218`): applies nonlinear sqrt bias across `v in [0, 1]` so the icon-side edge and far
+ * edge travel at distinct speeds, producing the liquid Genie teardrop/funnel deformation.
+ */
+internal fun iosGenieRowResponse(baseResponse: Double, genieY: Double, v: Double, opening: Boolean): Double {
+    val clampedV = v.coerceIn(0.0, 1.0)
+    val dir = if (opening) -genieY else genieY
+    val fy = if (dir >= 0.0) kotlin.math.sqrt(clampedV) else 1.0 - kotlin.math.sqrt(1.0 - clampedV)
+    val factor = 1.0 + IOS_GENIE_MULTIPLIER * genieY * (1.0 - 2.0 * fy)
+    return (baseResponse * factor).coerceIn(0.09, 0.95)
 }
 
 internal fun iosDeckMagnification(depth: Float): Float =

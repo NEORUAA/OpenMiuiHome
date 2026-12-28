@@ -29,6 +29,8 @@ import com.miui.home.theme.ios.iosClosePositionDamping
 import com.miui.home.theme.ios.iosClosePositionResponse
 import com.miui.home.theme.ios.iosDeckMagnification
 import com.miui.home.theme.ios.iosDeckTitleAlpha
+import com.miui.home.theme.ios.iosGenieAmountY
+import com.miui.home.theme.ios.iosGenieRowResponse
 import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosStackWidgetScale
 import org.junit.Assert.assertEquals
@@ -201,26 +203,38 @@ class IosThemeTest {
 
     @Test
     fun iosTransitionAndSceneSpringsSettleCleanlyWithoutAffectingHyperOs() {
-        assertEquals(0.30, iosOpenResponse(0.5), 1e-4)
-        assertEquals(0.34, iosOpenResponse(0.0), 1e-4)
-        assertEquals(0.34, iosOpenResponse(1.0), 1e-4)
-        assertEquals(0.38, iosCloseLayoutResponse(0.0), 1e-4)
-        assertEquals(0.355, iosCloseLayoutResponse(1.0), 1e-4)
+        assertEquals(0.24, iosOpenResponse(0.5), 1e-4)
+        assertEquals(0.24, iosOpenResponse(0.0), 1e-4)
+        assertEquals(0.24, iosOpenResponse(1.0), 1e-4)
+        assertEquals(0.425, iosCloseLayoutResponse(0.0), 1e-4)
+        assertEquals(0.375, iosCloseLayoutResponse(1.0), 1e-4)
         assertEquals(0.80, iosClosePositionDamping(0.0), 1e-4)
         assertEquals(0.86, iosClosePositionDamping(1.0), 1e-4)
         assertEquals(0.45, iosClosePositionResponse(0.0), 1e-4)
-        assertEquals(0.50, iosClosePositionResponse(1.0), 1e-4)
+        assertEquals(0.55, iosClosePositionResponse(1.0), 1e-4)
 
-        val icon = WindowPose(200f, 400f, 180f, 180f, 1f, WindowCorners(0.26f), 0f)
+        // iOS 27.2 Genie warp direction & per-row spring asymmetry
+        assertEquals(-1.0, iosGenieAmountY(1.0, opening = true), 1e-4)
+        assertEquals(1.0, iosGenieAmountY(1.0, opening = false), 1e-4)
+        assertEquals(-0.75, iosGenieAmountY(0.0, opening = false), 1e-4)
+        val topRespOpen = iosGenieRowResponse(0.24, -1.0, 0.0, opening = true)
+        val botRespOpen = iosGenieRowResponse(0.24, -1.0, 1.0, opening = true)
+        assertTrue(topRespOpen < botRespOpen)
+
+        val icon = WindowPose(200f, 2100f, 180f, 180f, 1f, WindowCorners(0.26f), 0f)
         val screen = WindowPose(540f, 1200f, 1080f, 2400f, 2400f / 1080f, WindowCorners(0.08f), 1f)
-        val openIos = TransitionMotion(opening = true, relativeY = 0.2f, ios = true)
-        val openMid = openIos.travel(openIos.duration * 0.4f, WindowSample(icon, 0f), screen)
+        val openIos = TransitionMotion(opening = true, relativeY = 0.88f, ios = true, relativeX = 0.18f)
+        val openMid = openIos.travel(0.08f, WindowSample(icon, 0f), screen)
         val openEnd = openIos.travel(openIos.duration, WindowSample(icon, 0f), screen)
         assertTrue(openMid.width in icon.width..screen.width * 1.15f)
+        assertTrue(openMid.genieTopScale != openMid.genieBotScale)
+        assertTrue(openMid.skewX != 0f)
         assertEquals(screen, openEnd)
 
-        val closeIos = TransitionMotion(opening = false, relativeY = 0.9f, ios = true)
+        val closeIos = TransitionMotion(opening = false, relativeY = 0.9f, ios = true, relativeX = 0.85f)
+        val closeMid = closeIos.travel(0.14f, WindowSample(screen, 1f), icon)
         val closeEnd = closeIos.travel(closeIos.duration, WindowSample(screen, 1f), icon)
+        assertTrue(closeMid.genieTopScale != closeMid.genieBotScale)
         assertEquals(icon, closeEnd)
 
         val overviewIos = TransitionMotion(opening = true, relativeY = 0.5f, overview = true, ios = true)

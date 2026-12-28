@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -247,7 +248,15 @@ internal fun IosShortcutMenu(
         Modifier.clickable(interactionSource = null, indication = null) { ui.menu = null }
     } else Modifier
 
-    Box(Modifier.fillMaxSize().then(overlayClick)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawBehind {
+                // iOS 27 Home Screen context menus dim the desktop without blurring it.
+                drawRect(Color.Black.copy(alpha = 0.28f * alphaAnim.value.coerceIn(0f, 1f)))
+            }
+            .then(overlayClick),
+    ) {
         // Lifted anchor icon / folder / widget (label hidden per `_hideIconLabelForContextMenu`)
         when {
             item.isFolder -> {

@@ -47,7 +47,11 @@ private val pixels = Density(1f)
 internal fun workspaceRadius(item: Item, width: Dp, height: Dp): Dp {
     if (LocalIosAppearance.current) {
         val side = minOf(width, height)
-        return if (item.type == ItemType.FOLDER) side * IOS_ICON_CORNER_RATIO else side * IOS_WIDGET_CORNER_RATIO
+        return when {
+            item.type == ItemType.FOLDER -> side * IOS_ICON_CORNER_RATIO
+            item.isFolder && minOf(item.spanX, item.spanY) == 1 -> side * 0.30f
+            else -> side * IOS_WIDGET_CORNER_RATIO
+        }
     }
     val large = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val unfolded = large && (LocalContext.current as? Launcher)?.assistant?.overlap == true

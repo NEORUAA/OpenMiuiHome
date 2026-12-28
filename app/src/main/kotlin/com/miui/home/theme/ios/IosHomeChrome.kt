@@ -1,5 +1,6 @@
 package com.miui.home.theme.ios
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -138,72 +139,74 @@ internal fun IosSearchAndPageIndicator(
             .height(barHeight),
         contentAlignment = Alignment.Center,
     ) {
-        if (showSearchPill && revealDots < 0.995f) {
-            val pillAlpha = (1f - revealDots).coerceIn(0f, 1f)
-            val pillScale = 1f - 0.14f * revealDots
-            IosGlassChrome(
-                modifier = Modifier
-                    .height((29f * unit).dp)
-                    .graphicsLayer {
-                        alpha = pillAlpha
-                        scaleX = pillScale
-                        scaleY = pillScale
+        // iOS 27 shares a single Clear Liquid Glass capsule between the Search pill and page dots.
+        val pillClickable = showSearchPill && !showDots
+        IosGlassChrome(
+            modifier = Modifier
+                .height((29f * unit).dp)
+                .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 460f))
+                .then(if (pillClickable) Modifier.pressScale { ui.showSearch() } else Modifier),
+            shape = ContinuousCapsule,
+            material = NavigationGlassMaterial.Clear,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (showSearchPill && revealDots < 0.995f) {
+                    val pillAlpha = (1f - revealDots).coerceIn(0f, 1f)
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = (11.5f * unit).dp)
+                            .graphicsLayer {
+                                alpha = pillAlpha
+                                scaleX = 1f - 0.10f * revealDots
+                                scaleY = scaleX
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((3f * unit).dp),
+                    ) {
+                        val contentTint = ink.copy(alpha = 0.88f)
+                        SfIcon(
+                            systemName = "magnifyingglass",
+                            contentDescription = null,
+                            size = (12f * unit).dp,
+                            tint = contentTint,
+                        )
+                        Text(
+                            text = stringResource(R.string.search),
+                            color = contentTint,
+                            fontSize = (12f * unit).sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
                     }
-                    .pressScale { ui.showSearch() },
-                shape = ContinuousCapsule,
-                material = NavigationGlassMaterial.Clear,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = (11.5f * unit).dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((3f * unit).dp),
-                ) {
-                    val contentTint = ink.copy(alpha = 0.88f)
-                    SfIcon(
-                        systemName = "magnifyingglass",
-                        contentDescription = null,
-                        size = (12f * unit).dp,
-                        tint = contentTint,
-                    )
-                    Text(
-                        text = stringResource(R.string.search),
-                        color = contentTint,
-                        fontSize = (12f * unit).sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
                 }
-            }
-        }
-        if (showDots || revealDots > 0.005f) {
-            val dotsAlpha = revealDots.coerceIn(0f, 1f)
-            val dotsScale = 0.86f + 0.14f * revealDots
-            Box(
-                modifier = Modifier.graphicsLayer {
-                    alpha = dotsAlpha
-                    scaleX = dotsScale
-                    scaleY = dotsScale
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                GlasmioPageControl(
-                    numberOfPages = homePageCount.coerceAtLeast(1),
-                    currentPage = currentHomePage,
-                    pageOffset = offsetFraction,
-                    onPageChange = { target ->
-                        scope.launch {
-                            val dest = (target + pageOffset).coerceIn(0, pager.pageCount - 1)
-                            pager.animateScrollToPage(dest)
-                        }
-                    },
-                    backgroundStyle = if (ui.editing) {
-                        GlasmioPageControlBackgroundStyle.Prominent
-                    } else {
-                        GlasmioPageControlBackgroundStyle.Automatic
-                    },
-                    currentPageIndicatorTintColor = ink,
-                    pageIndicatorTintColor = ink.copy(alpha = 0.36f),
-                )
+                if (showDots || revealDots > 0.005f) {
+                    val dotsAlpha = revealDots.coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = (8f * unit).dp)
+                            .graphicsLayer {
+                                alpha = dotsAlpha
+                                scaleX = 0.88f + 0.12f * revealDots
+                                scaleY = scaleX
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        GlasmioPageControl(
+                            numberOfPages = homePageCount.coerceAtLeast(1),
+                            currentPage = currentHomePage,
+                            pageOffset = offsetFraction,
+                            onPageChange = { target ->
+                                scope.launch {
+                                    val dest = (target + pageOffset).coerceIn(0, pager.pageCount - 1)
+                                    pager.animateScrollToPage(dest)
+                                }
+                            },
+                            backgroundStyle = GlasmioPageControlBackgroundStyle.Minimal,
+                            currentPageIndicatorTintColor = ink,
+                            pageIndicatorTintColor = ink.copy(alpha = 0.38f),
+                        )
+                    }
+                }
             }
         }
     }

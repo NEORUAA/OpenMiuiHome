@@ -22,6 +22,14 @@ internal data class WindowPose(
     val cornerRatios: WindowCorners,
     val alpha: Float,
     val rotation: Float = 0f,
+    val skewX: Float = 0f,
+    val skewY: Float = 0f,
+    val genieTopScale: Float = 1f,
+    val genieMidScale: Float = 1f,
+    val genieBotScale: Float = 1f,
+    val genieTopShift: Float = 0f,
+    val genieBotShift: Float = 0f,
+    val genieHighlight: Float = 0f,
 ) {
     constructor(x: Float, y: Float, width: Float, height: Float, ratio: Float, rounding: Float, alpha: Float) :
         this(x, y, width, height, ratio, WindowCorners(rounding), alpha)

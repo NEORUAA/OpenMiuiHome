@@ -529,11 +529,12 @@ private fun WorkspaceSurface(
     var nativeBlur by remember { mutableStateOf(sceneBlurSupported) }
     val sceneBlur = nativeBlur && activity.primary && overlay?.active != true && wallpaper != null &&
         !ui.home.wallpaperMotion.scrolling
-    val folderFilter = sceneBlur && showingFolder != null
+    val folderFilter = sceneBlur && showingFolder != null && !metrics.ios
     val folderFallback = { if (folderFilter) 0f else folderMotion.backdrop }
     val wallpaperRadius = {
-        val menu = if (ui.menuAnchor != null) 18f else 46f
-        val overlayBlur = maxOf(60f * maxOf(folderFallback(), stackBlur()), menu * menuEffect(), 26f * libraryProgress)
+        val menu = if (ui.menuAnchor != null) (if (metrics.ios) 0f else 18f) else 46f
+        val folderBlur = (if (metrics.ios) 9f else 60f) * folderFallback()
+        val overlayBlur = maxOf(folderBlur, 60f * stackBlur(), menu * menuEffect(), 30f * libraryProgress)
         maxOf(restingBlur, overlayBlur, if (sceneBlur) 0f else 42f * backgroundBlur())
     }
     if (wallpaper != null && !ui.home.wallpaperMotion.scrolling) {
@@ -584,8 +585,9 @@ private fun WorkspaceSurface(
     }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
         Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.13f * zoom.shade)) })
         Box(Modifier.fillMaxSize().then(menuSample).graphicsLayer {
-            val foreground = if (ui.menuAnchor != null) 16f else 19f
-            setHomeBlur(maxOf(44f * folderFallback(), 49f * stackBlur(), foreground * menuEffect()))
+            val foreground = if (ui.menuAnchor != null) (if (metrics.ios) 0f else 16f) else 19f
+            val folderBlur = (if (metrics.ios) 9f else 44f) * folderFallback()
+            setHomeBlur(maxOf(folderBlur, 49f * stackBlur(), foreground * menuEffect()))
             val progress = overlay?.progress ?: 0f
             val dim = when {
                 overlap -> .8f * (progress - .5f).coerceAtLeast(0f)
@@ -664,10 +666,10 @@ private fun WorkspaceSurface(
                 SceneBlurLayer(Modifier.fillMaxSize(), { folderMotion.backdrop }, SceneFilter.Folder, metrics.unit) {
                     nativeBlur = false
                 }
-            } else FolderShade(folderMotion)
+            } else if (!metrics.ios) FolderShade(folderMotion)
             key(showingFolder.id) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
-                    setHomeBlur(19f * menuBlur)
+                    setHomeBlur(if (metrics.ios && ui.menuAnchor != null) 0f else 19f * menuBlur)
                     scaleX = zoom.scale * sceneScale()
                     scaleY = scaleX
                 }) {
