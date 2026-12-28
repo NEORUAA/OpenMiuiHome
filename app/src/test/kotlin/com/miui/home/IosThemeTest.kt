@@ -1,0 +1,233 @@
+package com.miui.home
+
+import androidx.compose.ui.unit.IntSize
+import com.miui.home.model.Cell
+import com.miui.home.model.Grid
+import com.miui.home.model.HOTSEAT
+import com.miui.home.model.HomeState
+import com.miui.home.model.Item
+import com.miui.home.model.ItemType
+import com.miui.home.model.Preference
+import com.miui.home.model.Workspace
+import com.miui.home.recents.RecentFling
+import com.miui.home.recents.RecentLayout
+import com.miui.home.recents.TransitionMotion
+import com.miui.home.recents.WallpaperSpring
+import com.miui.home.recents.WindowCorners
+import com.miui.home.recents.WindowPose
+import com.miui.home.recents.WindowSample
+import com.miui.home.recents.WorkspaceSpring
+import com.miui.home.recents.surfaceParameters
+import com.miui.home.theme.ios.IOS_DECK_CARD_SCALE
+import com.miui.home.theme.ios.IOS_DECK_CENTER_Y_RATIO
+import com.miui.home.theme.ios.IOS_DECK_HEADER_HEIGHT_DP
+import com.miui.home.theme.ios.IOS_DECK_STYLE
+import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
+import com.miui.home.theme.ios.IosDesktopMetrics
+import com.miui.home.theme.ios.iosCloseLayoutResponse
+import com.miui.home.theme.ios.iosClosePositionDamping
+import com.miui.home.theme.ios.iosClosePositionResponse
+import com.miui.home.theme.ios.iosDeckMagnification
+import com.miui.home.theme.ios.iosDeckTitleAlpha
+import com.miui.home.theme.ios.iosOpenResponse
+import com.miui.home.theme.ios.iosStackWidgetScale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+class IosThemeTest {
+
+    @Test
+    fun appearanceSwitchDefaultsToMiuixAndPreservesWorkspaceAndHyperOsPrefs() {
+        val workspace = Workspace(
+            grid = Grid(4, 7),
+            screens = listOf(1L, 2L),
+            items = listOf(
+                Item(1L, "Browser", cell = Cell(1L, 0, 0)),
+                Item(2L, "Folder", type = ItemType.FOLDER, cell = Cell(1L, 1, 0)),
+                Item(3L, "Note", cell = Cell(1L, 0, 0, container = 2L)),
+                Item(4L, "Stack", type = ItemType.STACK, cell = Cell(2L, 0, 0), spanX = 2, spanY = 2),
+                Item(5L, "Phone", cell = Cell(0L, 0, 0, container = HOTSEAT)),
+            ),
+            defaultScreen = 1L,
+        )
+        val initial = HomeState(
+            workspace = workspace,
+            preferences = mapOf(
+                Preference.RECENTS to "vertical",
+                Preference.SPEED to "fast",
+                Preference.SEARCH to "false",
+                Preference.FILL to "true",
+                Preference.LOCK to "false",
+            ),
+        )
+        assertEquals("miuix", initial.appearance)
+        assertFalse(initial.iosAppearance)
+        assertTrue(initial.enabled(Preference.IOS_SHOW_SEARCH))
+        assertFalse(initial.enabled(Preference.IOS_LIBRARY_BADGES))
+
+        assertEquals(null, initial.setting(Preference.APPEARANCE, "invalid"))
+
+        val iosState = requireNotNull(initial.setting(Preference.APPEARANCE, "ios"))
+            .let { requireNotNull(it.setting(Preference.IOS_SHOW_SEARCH, "false")) }
+            .let { requireNotNull(it.setting(Preference.IOS_LIBRARY_BADGES, "true")) }
+
+        assertEquals("ios", iosState.appearance)
+        assertTrue(iosState.iosAppearance)
+        assertFalse(iosState.enabled(Preference.IOS_SHOW_SEARCH))
+        assertTrue(iosState.enabled(Preference.IOS_LIBRARY_BADGES))
+        assertEquals(workspace, iosState.workspace)
+        assertEquals("vertical", iosState.get(Preference.RECENTS))
+        assertEquals("fast", iosState.get(Preference.SPEED))
+        assertEquals("false", iosState.get(Preference.SEARCH))
+        assertEquals("true", iosState.get(Preference.FILL))
+
+        val restored = requireNotNull(iosState.setting(Preference.APPEARANCE, "miuix"))
+        assertEquals("miuix", restored.appearance)
+        assertFalse(restored.iosAppearance)
+        assertEquals(workspace, restored.workspace)
+        assertEquals("vertical", restored.get(Preference.RECENTS))
+        assertEquals("fast", restored.get(Preference.SPEED))
+    }
+
+    @Test
+    fun iosDesktopMetricsFollowsIconBucketsAndConcentricDock() {
+        val unit = 3f
+        val compact = IosDesktopMetrics.compute(
+            size = IntSize((375 * unit).toInt(), (812 * unit).toInt()),
+            unit = unit, statusBar = (47 * unit).toInt(), navigationBar = (24 * unit).toInt(),
+            columns = 4, rows = 6, displayCornerRadiusPx = 44f * unit,
+        )
+        assertEquals(60f * unit, compact.iconSize, 0.5f)
+        assertEquals(compact.iconSize * IOS_ICON_CORNER_RATIO, compact.iconCornerRadius, 0.01f)
+
+        val standard = IosDesktopMetrics.compute(
+            size = IntSize((393 * unit).toInt(), (852 * unit).toInt()),
+            unit = unit, statusBar = (54 * unit).toInt(), navigationBar = (24 * unit).toInt(),
+            columns = 4, rows = 6, displayCornerRadiusPx = 55f * unit,
+        )
+        assertEquals(64f * unit, standard.iconSize, 0.5f)
+        val expectedConcentric = maxOf(
+            55f * unit - 12f * unit,
+            standard.iconSize * IOS_ICON_CORNER_RATIO + standard.dockInnerPadding,
+        ).coerceAtMost(standard.dockRect.height * 0.5f)
+        assertEquals(expectedConcentric, standard.dockCornerRadius, 0.01f)
+
+        val large = IosDesktopMetrics.compute(
+            size = IntSize((430 * unit).toInt(), (932 * unit).toInt()),
+            unit = unit, statusBar = (59 * unit).toInt(), navigationBar = (24 * unit).toInt(),
+            columns = 4, rows = 6, displayCornerRadiusPx = 55f * unit,
+        )
+        assertEquals(68f * unit, large.iconSize, 0.5f)
+
+        // Dock icons are symmetric around the horizontal center.
+        val x0 = standard.dockIconX(0, 4)
+        val x3 = standard.dockIconX(3, 4)
+        assertEquals(standard.dockRect.center.x, (x0 + x3) * 0.5f, 0.1f)
+        assertEquals(standard.dockRect.center.x, standard.dockIconX(0, 1), 0.01f)
+        assertTrue(standard.dockIconSize(5) <= standard.iconSize)
+    }
+
+    @Test
+    fun iosStackWidgetScaleMatchesIos27Law() {
+        val widthDp = 158f
+        val heightDp = 158f
+        assertEquals(1f, iosStackWidgetScale(widthDp, heightDp, 0f, tracking = false), 1e-4f)
+        assertEquals(1f - 6f / widthDp, iosStackWidgetScale(widthDp, heightDp, 0f, tracking = true), 1e-4f)
+        assertEquals(1f - 46f / widthDp, iosStackWidgetScale(widthDp, heightDp, heightDp, tracking = false), 1e-4f)
+        val half = iosStackWidgetScale(widthDp, heightDp, heightDp * 0.5f, tracking = false)
+        val full = iosStackWidgetScale(widthDp, heightDp, heightDp, tracking = false)
+        assertTrue(half in full..1f)
+        assertEquals(
+            half * (1f - 6f / widthDp),
+            iosStackWidgetScale(widthDp, heightDp, heightDp * 0.5f, tracking = true),
+            1e-4f,
+        )
+    }
+
+    @Test
+    fun iosDeckRecentLayoutMatchesSpringBoardDeckParameters() {
+        val unit = 3f
+        val width = 393f * unit
+        val height = 852f * unit
+        val deck = RecentLayout(IOS_DECK_STYLE, width, height, unit, buttons = true)
+        assertTrue(deck.iosDeck)
+        assertTrue(deck.stack)
+        assertFalse(deck.vertical)
+        assertEquals(IOS_DECK_CARD_SCALE, deck.scale, 1e-4f)
+        assertEquals(height * IOS_DECK_CENTER_Y_RATIO, deck.centerY, 0.5f)
+        assertEquals(IOS_DECK_HEADER_HEIGHT_DP * unit, deck.header, 0.01f)
+
+        val d0 = deck.depth(0f, 0f, 4)
+        val d1 = deck.depth(1f, 0f, 4)
+        val d2 = deck.depth(2f, 0f, 4)
+        assertEquals(0f, deck.shift(0f, 0f, d0), 0.5f)
+        assertTrue(deck.shift(1f, 0f, d1) < 0f)
+        assertTrue(deck.shift(2f, 0f, d2) < deck.shift(1f, 0f, d1))
+        assertEquals(iosDeckMagnification(d1), deck.magnification(d1), 1e-4f)
+        assertEquals(1f, deck.titleAlpha(d0, index = 0), 1e-4f)
+        assertEquals(0f, deck.titleAlpha(d1, index = 1), 1e-4f)
+        assertTrue(iosDeckTitleAlpha(-0.15f, index = 1) > 0.99f)
+        assertEquals(0f, iosDeckTitleAlpha(-0.01f, index = 0), 1e-4f)
+
+        // Default HyperOS stack layout remains unchanged.
+        val hyper = RecentLayout("stack", width, height, unit, buttons = true)
+        assertFalse(hyper.iosDeck)
+        assertTrue(hyper.stack)
+        assertEquals(.68f, hyper.scale, 1e-4f)
+        assertEquals(height * .485f, hyper.centerY, 0.5f)
+        assertEquals(37f * unit, hyper.header, 0.01f)
+
+        // Fling projection is finite and stays within valid page bounds.
+        val fling = RecentFling(deck, start = 1f, pixelsPerSecond = 2600f, lastPage = 3)
+        assertTrue(fling.target in 0f..3f)
+        assertEquals(fling.target, fling.position(fling.duration), 1e-3f)
+    }
+
+    @Test
+    fun iosTransitionAndSceneSpringsSettleCleanlyWithoutAffectingHyperOs() {
+        assertEquals(0.30, iosOpenResponse(0.5), 1e-4)
+        assertEquals(0.34, iosOpenResponse(0.0), 1e-4)
+        assertEquals(0.34, iosOpenResponse(1.0), 1e-4)
+        assertEquals(0.425, iosCloseLayoutResponse(0.0), 1e-4)
+        assertEquals(0.375, iosCloseLayoutResponse(1.0), 1e-4)
+        assertEquals(0.80, iosClosePositionDamping(0.0), 1e-4)
+        assertEquals(0.86, iosClosePositionDamping(1.0), 1e-4)
+        assertEquals(0.45, iosClosePositionResponse(0.0), 1e-4)
+        assertEquals(0.55, iosClosePositionResponse(1.0), 1e-4)
+
+        val icon = WindowPose(200f, 400f, 180f, 180f, 1f, WindowCorners(0.26f), 0f)
+        val screen = WindowPose(540f, 1200f, 1080f, 2400f, 2400f / 1080f, WindowCorners(0.08f), 1f)
+        val openIos = TransitionMotion(opening = true, relativeY = 0.2f, ios = true)
+        val openMid = openIos.travel(openIos.duration * 0.4f, WindowSample(icon, 0f), screen)
+        val openEnd = openIos.travel(openIos.duration, WindowSample(icon, 0f), screen)
+        assertTrue(openMid.width in icon.width..screen.width * 1.15f)
+        assertEquals(screen, openEnd)
+
+        val closeIos = TransitionMotion(opening = false, relativeY = 0.9f, ios = true)
+        val closeEnd = closeIos.travel(closeIos.duration, WindowSample(screen, 1f), icon)
+        assertEquals(icon, closeEnd)
+
+        val overviewIos = TransitionMotion(opening = true, relativeY = 0.5f, overview = true, ios = true)
+        assertTrue(overviewIos.size(overviewIos.duration * 0.5f) in 0f..1f)
+
+        val workspaceIos = WorkspaceSpring(0f, fromTask = false, ios = true)
+        workspaceIos.aim(away = true, overview = true)
+        repeat(120) { workspaceIos.advance(0.016f) }
+        assertEquals(0.95f, workspaceIos.scale, 0.01f)
+        assertEquals(1f, workspaceIos.blur, 0.01f)
+
+        val wallpaperIos = WallpaperSpring { true }
+        wallpaperIos.aim(0.7f, following = false)
+        repeat(180) { wallpaperIos.advance(0.016f) }
+        assertTrue(abs(wallpaperIos.position - 0.7f) < 0.01f)
+
+        val sfParams = surfaceParameters(
+            WindowSample(icon, 0f), screen, side = 180, opening = true, speed = 1f, ios = true, relativeY = 0.5f,
+        )
+        assertEquals(170, sfParams.size)
+        assertTrue(sfParams.all { it.isFinite() })
+    }
+}
