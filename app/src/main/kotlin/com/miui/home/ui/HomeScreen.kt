@@ -51,6 +51,7 @@ import com.miui.home.recents.Overview
 import com.miui.home.recents.OverviewMotion
 import com.miui.home.recents.DockHints
 import com.miui.home.model.*
+import com.miui.home.theme.ios.IosAppLibraryPage
 import com.miui.home.theme.ios.IosEditOverlayBar
 import com.miui.home.widget.currentTime
 import com.miui.home.widget.currentWeather
@@ -155,17 +156,23 @@ private fun WorkspaceSurface(
         if (predictions) service.activate()
         onDispose { if (predictions) service.release() }
     }
-    val assistant = state.enabled(Preference.ASSISTANT) && activity.primary
+    val assistant = !metrics.ios && state.enabled(Preference.ASSISTANT) && activity.primary
     val overlay = activity.assistant.takeIf { assistant && it.ready }
     // Only the local fallback occupies a page. The system pane has its own
     // drag detector and spring, and never changes the workspace page.
     val offset = if (assistant && overlay == null) 1 else 0
+    val hasAppLibrary = metrics.ios && !ui.editing && !activity.pickingGrid
+    val appLibraryPage = offset + space.screens.size
     val overlayMode = overlay?.blurMode ?: Blur.NONE
     val overlap = overlay?.overlap == true
     val translateOverlay = !overlap && overlayMode == Blur.NONE
     val direction = if (LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
     val defaultPage = offset + space.screens.indexOf(space.defaultScreen).coerceAtLeast(0)
-    val count = space.screens.size + offset + if (ui.showsSparePage) 1 else 0
+    val count = space.screens.size + offset + when {
+        ui.showsSparePage -> 1
+        hasAppLibrary -> 1
+        else -> 0
+    }
     val pager = rememberPagerState(initialPage = defaultPage) { count }
     val fling = remember(pager, metrics.unit) { WorkspaceFling(pager, metrics.unit) }
     val page = space.screens.getOrNull(pager.currentPage - offset) ?: if (pager.currentPage < offset) -1L else space.nextScreen
@@ -404,9 +411,17 @@ private fun WorkspaceSurface(
     }
     LaunchedEffect(folder, ui.folderId) { if (folder == null) ui.folderId = null }
     LaunchedEffect(state.locked) { if (state.locked && ui.editing) ui.homePressed() }
-    val showDock by remember(pager, offset) {
+    val libraryProgress by remember(pager, hasAppLibrary, appLibraryPage) {
         derivedStateOf {
-            offset == 0 || pager.currentPage != 0 || pager.isScrollInProgress || pager.currentPageOffsetFraction > 0f
+            if (!hasAppLibrary) 0f
+            else (pager.currentPage + pager.currentPageOffsetFraction - (appLibraryPage - 1)).coerceIn(0f, 1f)
+        }
+    }
+    val showDock by remember(pager, offset, hasAppLibrary, appLibraryPage) {
+        derivedStateOf {
+            val pastAssistant = offset == 0 || pager.currentPage != 0 || pager.isScrollInProgress || pager.currentPageOffsetFraction > 0f
+            val beforeLibrary = !hasAppLibrary || pager.currentPage < appLibraryPage || pager.isScrollInProgress || pager.currentPageOffsetFraction < 0f
+            pastAssistant && beforeLibrary
         }
     }
     val windowBlur = blur && BuildConfig.FLAVOR != "system"
@@ -570,10 +585,18 @@ private fun WorkspaceSurface(
                     folder == null && overlay?.active != true,
                 beyondViewportPageCount = 1,
                 flingBehavior = fling,
-                key = { index -> if (index < offset) -1L else space.screens.getOrNull(index - offset) ?: space.nextScreen }
+                key = { index ->
+                    when {
+                        index < offset -> -1L
+                        hasAppLibrary && index == appLibraryPage -> -2L
+                        else -> space.screens.getOrNull(index - offset) ?: space.nextScreen
+                    }
+                }
             ) { index ->
                 if (index < offset) {
                     AssistantPage(ui, catalog, now, weather)
+                } else if (hasAppLibrary && index == appLibraryPage) {
+                    IosAppLibraryPage(ui, state, catalog, metrics)
                 } else {
                     val id = space.screens.getOrNull(index - offset) ?: space.nextScreen
                     Box(Modifier.fillMaxSize().graphicsLayer {
@@ -594,7 +617,7 @@ private fun WorkspaceSurface(
             if (activity.primary) layer.ReturningIcons(catalog, space, iconSize, aboveDock = false)
             if (showDock && !(state.laptop && ui.showingDrawer) && !(metrics.tablet && overview.inline)) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
-                    val visible = if (offset != 0) 1f - pager.assistantProgress() else 1f
+                    val visible = (if (offset != 0) 1f - pager.assistantProgress() else 1f) * (1f - libraryProgress)
                     alpha = if (metrics.tablet && !metrics.laptop) visible * (1f - folderMotion.backdrop) else visible
                 }) {
                     if (!gridPreview && !externalDock) {
