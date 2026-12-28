@@ -123,46 +123,49 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
                 val wallpaperImage = wallpaperSample(fullSize = true)
                 val image = wallpaperImage?.bitmap
-                val sampled = if (image == null) null else rememberLayerBackdrop { drawWallpaper(image) }
-                val panel = rememberLayerBackdrop { if (image != null) drawWallpaper(image) }
+                // In iOS mode, IosWallpaperBackdropHost owns the single static wallpaper layer
+                // (`SharedStaticMipPyramid`), eliminating 3x full-screen wallpaper overdraw and
+                // avoiding miuix's full-screen `panel` double-recording of all Glasmio glass layers.
+                val sampled = if (image == null || iosActive) null else rememberLayerBackdrop { drawWallpaper(image) }
+                val panel = if (iosActive) null else rememberLayerBackdrop { if (image != null) drawWallpaper(image) }
                 CompositionLocalProvider(LocalPanelBackdrop provides panel, LocalGlassBackdrop provides sampled,
                     LocalWorkspaceMaterial provides material, LocalIosAppearance provides iosActive) {
                     Scaffold(containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0)) {
-                        if (sampled != null && image != null) {
-                            Spacer(Modifier.fillMaxSize().layerBackdrop(sampled))
-                        }
-                        if (image != null && contrast?.blurred != true) {
-                            // A static MIUI image can be newer than the system wallpaper surface.
-                            // Keep the same image through the compositor handoff.
-                            val motion = context.home.transitions.motion
-                            val wallpaperMotion = context.home.wallpaperMotion
-                            val overview = context.home.overviewMotion
-                            val cover by remember(motion, wallpaperMotion, overview, wallpaperImage.staticHome) {
-                                derivedStateOf {
-                                    (wallpaperImage.staticHome && !wallpaperMotion.scrolling) ||
-                                        motion.animating || overview.inline || overview.homePull > 0f || wallpaperMotion.needsCover
-                                }
-                            }
-                            val coverage by animateFloatAsState(if (cover) 1f else 0f,
-                                if (cover) snap() else tween(100, 70))
-                            Spacer(Modifier.fillMaxSize().graphicsLayer {
-                                // Blur can consume the first frame before the animation
-                                // coroutine starts. Its wallpaper must already be opaque.
-                                alpha = if (cover) 1f else coverage
-                                scaleX = if (alpha > 0f) wallpaperMotion.scale else 1f
-                                scaleY = scaleX
-                            }.drawBehind { drawWallpaper(image) })
-                        }
                         if (iosActive) {
                             IosWallpaperBackdropHost(
                                 wallpaperImage = image,
                                 isDark = dark,
                                 wallpaperScale = { context.home.wallpaperMotion.scale },
                             ) {
-                                Box(Modifier.fillMaxSize().layerBackdrop(panel)) { content() }
+                                content()
                             }
                         } else {
-                            Box(Modifier.fillMaxSize().layerBackdrop(panel)) { content() }
+                            if (sampled != null && image != null) {
+                                Spacer(Modifier.fillMaxSize().layerBackdrop(sampled))
+                            }
+                            if (image != null && contrast?.blurred != true) {
+                                // A static MIUI image can be newer than the system wallpaper surface.
+                                // Keep the same image through the compositor handoff.
+                                val motion = context.home.transitions.motion
+                                val wallpaperMotion = context.home.wallpaperMotion
+                                val overview = context.home.overviewMotion
+                                val cover by remember(motion, wallpaperMotion, overview, wallpaperImage.staticHome) {
+                                    derivedStateOf {
+                                        (wallpaperImage.staticHome && !wallpaperMotion.scrolling) ||
+                                            motion.animating || overview.inline || overview.homePull > 0f || wallpaperMotion.needsCover
+                                    }
+                                }
+                                val coverage by animateFloatAsState(if (cover) 1f else 0f,
+                                    if (cover) snap() else tween(100, 70))
+                                Spacer(Modifier.fillMaxSize().graphicsLayer {
+                                    // Blur can consume the first frame before the animation
+                                    // coroutine starts. Its wallpaper must already be opaque.
+                                    alpha = if (cover) 1f else coverage
+                                    scaleX = if (alpha > 0f) wallpaperMotion.scale else 1f
+                                    scaleY = scaleX
+                                }.drawBehind { drawWallpaper(image) })
+                            }
+                            Box(Modifier.fillMaxSize().layerBackdrop(requireNotNull(panel))) { content() }
                         }
                     }
                 }
@@ -286,7 +289,9 @@ internal fun WorkspaceGlass(
     content: @Composable BoxScope.() -> Unit,
 ) {
     if (LocalIosAppearance.current) {
-        val iosShape = if (shape == ContinuousCapsule) shape else ContinuousRoundedRectangle(radius)
+        val iosShape = remember(shape, radius) {
+            if (shape == ContinuousCapsule) shape else ContinuousRoundedRectangle(radius)
+        }
         IosGlassChrome(
             modifier = modifier,
             shape = iosShape,

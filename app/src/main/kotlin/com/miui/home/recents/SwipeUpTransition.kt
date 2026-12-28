@@ -1087,6 +1087,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val goal = destination ?: return
             if (goal == Destination.OVERVIEW) divider.clearNow() else divider.animate(goal == Destination.APP)
             val home = goal == Destination.HOME
+            if (!home) clearPreCapture()
             clearDock()
             if (home) {
                 val group = split

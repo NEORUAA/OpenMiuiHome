@@ -1,6 +1,6 @@
 package com.miui.home.theme.ios
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,7 +107,7 @@ internal fun IosWidgetStack(
     val members = ui.launcherState.workspace.children(stack.id)
     if (ui.stackPanel?.id == stack.id) return
     if (members.isEmpty()) return
-    val shape = ContinuousRoundedRectangle(minOf(width, height) * IOS_WIDGET_CORNER_RATIO)
+    val shape = remember(width, height) { ContinuousRoundedRectangle(minOf(width, height) * IOS_WIDGET_CORNER_RATIO) }
     if (members.size == 1) {
         Box(Modifier.at(ui.geometry.cellBounds(stack), ui.geometry)) {
             IosGlassChrome(
@@ -128,11 +131,18 @@ internal fun IosWidgetStack(
     val activeIndex = ids.indexOf(activeId).coerceAtLeast(0)
 
     val scope = rememberCoroutineScope()
-    val scrollOffset = remember(stack.id) { Animatable(0f) }
+    var scrollOffset by remember(stack.id) { mutableFloatStateOf(0f) }
+    var scrollJob by remember(stack.id) { mutableStateOf<Job?>(null) }
     var tracking by remember(stack.id) { mutableStateOf(false) }
     var pageControlVisible by remember(stack.id) { mutableStateOf(false) }
     var hideJob by remember(stack.id) { mutableStateOf<Job?>(null) }
     var flashTick by remember(stack.id) { mutableIntStateOf(0) }
+    DisposableEffect(stack.id) {
+        onDispose {
+            scrollJob?.cancel()
+            hideJob?.cancel()
+        }
+    }
 
     fun flashPageControl() {
         pageControlVisible = true
@@ -153,25 +163,28 @@ internal fun IosWidgetStack(
     val unit = ui.geometry.unit
 
     fun commitStep(step: Int, velocityY: Float) {
-        scope.launch {
+        scrollJob?.cancel()
+        scrollJob = scope.launch {
             if (step != 0) {
                 val targetY = -step * cardHeightPx
-                scrollOffset.animateTo(
+                animate(
+                    initialValue = scrollOffset,
                     targetValue = targetY,
-                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
                     initialVelocity = velocityY,
-                )
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                ) { v, _ -> scrollOffset = v }
                 val nextIndex = (activeIndex + step).mod(ids.size)
                 val nextId = ids[nextIndex]
                 activeId = nextId
-                scrollOffset.snapTo(0f)
+                scrollOffset = 0f
                 ui.home.edit { it.selectStackWidget(stack.id, nextId) }
             } else {
-                scrollOffset.animateTo(
+                animate(
+                    initialValue = scrollOffset,
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.845f, stiffness = 340f),
                     initialVelocity = velocityY,
-                )
+                    animationSpec = spring(dampingRatio = 0.845f, stiffness = 340f),
+                ) { v, _ -> scrollOffset = v }
             }
             flashPageControl()
         }
@@ -201,7 +214,8 @@ internal fun IosWidgetStack(
                             tracking = true
                             pageControlVisible = true
                             hideJob?.cancel()
-                            startY = touch.position.y - scrollOffset.value
+                            scrollJob?.cancel()
+                            startY = touch.position.y - scrollOffset
                         } else {
                             continue
                         }
@@ -209,7 +223,7 @@ internal fun IosWidgetStack(
                     tracker.addPosition(touch.uptimeMillis, touch.position)
                     touch.consume()
                     val nextOffset = (touch.position.y - startY).coerceIn(-cardHeightPx, cardHeightPx)
-                    scope.launch { scrollOffset.snapTo(nextOffset) }
+                    scrollOffset = nextOffset
                     if (!touch.pressed) {
                         val vy = tracker.calculateVelocity().y
                         val threshold = cardHeightPx * 0.34f
@@ -242,10 +256,17 @@ internal fun IosWidgetStack(
         label = "iOS stack page control alpha",
     )
 
-    val offsetPx = scrollOffset.value
-    val neighborStep = if (offsetPx < 0f) 1 else -1
+    val showNeighbor by remember(ids, activeIndex) {
+        derivedStateOf {
+            val off = scrollOffset
+            val step = if (off < 0f) 1 else -1
+            abs(off) > 0.5f && (activeIndex + step).mod(ids.size) != activeIndex
+        }
+    }
+    val neighborStep by remember(ids) {
+        derivedStateOf { if (scrollOffset < 0f) 1 else -1 }
+    }
     val neighborIndex = (activeIndex + neighborStep).mod(ids.size)
-    val showNeighbor = abs(offsetPx) > 0.5f && neighborIndex != activeIndex
     val density = ui.geometry.density
 
     val cell = ui.geometry.cellBounds(stack)
@@ -269,25 +290,27 @@ internal fun IosWidgetStack(
                 material = NavigationGlassMaterial.Clear,
             ) {
                 Box(Modifier.fillMaxSize().clip(shape)) {
-                    // Incoming adjacent widget during vertical swipe
+                    // Incoming adjacent widget during vertical swipe: reads scrollOffset only in graphicsLayer.
                     if (showNeighbor) {
                         val neighbor = members[neighborIndex]
-                        val neighborCenterOffsetPx = offsetPx + neighborStep * cardHeightPx
-                        val neighborScale = iosStackWidgetScale(
-                            widgetWidthDp = width.value,
-                            widgetHeightDp = height.value,
-                            distanceFromCenterDp = neighborCenterOffsetPx / density,
-                            tracking = tracking,
-                        )
-                        val travelFrac = (abs(offsetPx) / cardHeightPx).coerceIn(0f, 1f)
                         key(neighbor.id) {
                             Box(
                                 Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        translationY = neighborCenterOffsetPx
-                                        scaleX = neighborScale
-                                        scaleY = neighborScale
+                                        val off = scrollOffset
+                                        val step = if (off < 0f) 1 else -1
+                                        val centerOff = off + step * cardHeightPx
+                                        val s = iosStackWidgetScale(
+                                            widgetWidthDp = width.value,
+                                            widgetHeightDp = height.value,
+                                            distanceFromCenterDp = centerOff / density,
+                                            tracking = tracking,
+                                        )
+                                        val travelFrac = (abs(off) / cardHeightPx).coerceIn(0f, 1f)
+                                        translationY = centerOff
+                                        scaleX = s
+                                        scaleY = s
                                         alpha = 0.75f + 0.25f * travelFrac
                                     }
                                     .clip(shape),
@@ -297,23 +320,24 @@ internal fun IosWidgetStack(
                         }
                     }
 
-                    // Active front widget
+                    // Active front widget: reads scrollOffset only in graphicsLayer (zero recompositions on drag).
                     val current = members[activeIndex]
-                    val currentScale = iosStackWidgetScale(
-                        widgetWidthDp = width.value,
-                        widgetHeightDp = height.value,
-                        distanceFromCenterDp = offsetPx / density,
-                        tracking = tracking,
-                    )
-                    val travelFrac = (abs(offsetPx) / cardHeightPx).coerceIn(0f, 1f)
                     key(current.id) {
                         Box(
                             Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    translationY = offsetPx
-                                    scaleX = currentScale
-                                    scaleY = currentScale
+                                    val off = scrollOffset
+                                    val s = iosStackWidgetScale(
+                                        widgetWidthDp = width.value,
+                                        widgetHeightDp = height.value,
+                                        distanceFromCenterDp = off / density,
+                                        tracking = tracking,
+                                    )
+                                    val travelFrac = (abs(off) / cardHeightPx).coerceIn(0f, 1f)
+                                    translationY = off
+                                    scaleX = s
+                                    scaleY = s
                                     alpha = 1f - 0.25f * travelFrac
                                 }
                                 .clip(shape),

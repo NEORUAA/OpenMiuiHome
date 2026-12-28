@@ -90,6 +90,8 @@ internal class IosGenieTransition private constructor(
     private var elapsed = 0.0
     private var activeToken = 0
     private var onEnd: (() -> Unit)? = null
+    private var pendingRefresh: Runnable? = null
+    private val retiredBitmaps = ArrayList<Bitmap>(2)
     private var iconCornerPx = 0.0
     private var windowCornerPx = 0.0
     private var lastSampleNanos = 0L
@@ -99,30 +101,48 @@ internal class IosGenieTransition private constructor(
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            val doneCallback: (() -> Unit)?
+            var doneCallback: (() -> Unit)? = null
+            var doneToken = 0
             synchronized(lock) {
                 if (!isRunning || released) return
-                val dtRaw = if (lastFrameNanos == 0L) 0.0
-                    else ((frameTimeNanos - lastFrameNanos).coerceAtLeast(0L) / 1_000_000_000.0) / speed
-                lastFrameNanos = frameTimeNanos
-                if (dtRaw > 0.0) {
-                    val dt = dtRaw.coerceAtMost(0.05)
-                    advanceLocked(dt)
-                    elapsed += dt
-                }
-                drawLocked(frameTimeNanos, waitForPresent = false)
-                updateSampleLocked(frameTimeNanos)
-                if (isSettledLocked()) {
+                if (!surface.isValid || !meshSurfaceControl.isValid) {
                     isRunning = false
                     doneCallback = onEnd
+                    doneToken = activeToken
                     onEnd = null
                 } else {
-                    doneCallback = null
-                    Choreographer.getInstance().postFrameCallback(this)
+                    val dtRaw = if (lastFrameNanos == 0L) 0.0
+                        else ((frameTimeNanos - lastFrameNanos).coerceAtLeast(0L) / 1_000_000_000.0) / speed
+                    lastFrameNanos = frameTimeNanos
+                    if (dtRaw > 0.0) {
+                        val dt = dtRaw.coerceAtMost(0.05)
+                        advanceLocked(dt)
+                        elapsed += dt
+                    }
+                    val ok = try {
+                        drawLocked(frameTimeNanos, waitForPresent = false)
+                        true
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Aborting Genie frame on render error", t)
+                        false
+                    }
+                    updateSampleLocked(frameTimeNanos)
+                    if (!ok || isSettledLocked()) {
+                        isRunning = false
+                        doneCallback = onEnd
+                        doneToken = activeToken
+                        onEnd = null
+                    } else {
+                        Choreographer.getInstance().postFrameCallback(this)
+                    }
                 }
             }
-            if (doneCallback != null) {
-                mainHandler.post(doneCallback)
+            val callback = doneCallback
+            if (callback != null) {
+                mainHandler.post {
+                    val stillValid = synchronized(lock) { !released && activeToken == doneToken }
+                    if (stillValid) callback()
+                }
             }
         }
     }
@@ -212,12 +232,17 @@ internal class IosGenieTransition private constructor(
         // Render frame 0 on the display thread before atomically hiding the live leash -> zero flash!
         renderHandler.post {
             synchronized(lock) {
-                if (!released) {
+                if (!released && surface.isValid && meshSurfaceControl.isValid) {
                     val t0 = System.nanoTime()
                     lastFrameNanos = t0
-                    drawLocked(t0, waitForPresent = true)
-                    updateSampleLocked(t0)
-                    if (isRunning) Choreographer.getInstance().postFrameCallback(frameCallback)
+                    try {
+                        drawLocked(t0, waitForPresent = true)
+                        updateSampleLocked(t0)
+                        if (isRunning) Choreographer.getInstance().postFrameCallback(frameCallback)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Frame 0 Genie render failed", t)
+                        isRunning = false
+                    }
                 }
             }
             startLatch.countDown()
@@ -240,27 +265,33 @@ internal class IosGenieTransition private constructor(
     }
 
     private fun scheduleColdStartRefresh(delayMs: Long) {
-        captureHandler.postDelayed({
+        val task = Runnable {
             val shouldRefresh = synchronized(lock) { isRunning && !released && opening }
-            if (!shouldRefresh || !window.isValid) return@postDelayed
-            val fresh = captureTaskBitmap(window, screen, taskId = -1) ?: return@postDelayed
+            if (!shouldRefresh || !window.isValid) return@Runnable
+            val fresh = captureTaskBitmap(window, screen, taskId = -1) ?: return@Runnable
             renderHandler.post {
                 synchronized(lock) {
                     if (released || !isRunning) {
                         try { if (!fresh.isRecycled) fresh.recycle() } catch (_: Throwable) {}
                         return@post
                     }
-                    val old = appBitmap
+                    // Defer recycling `old` until after `renderer.destroy()` in `release()` so
+                    // any in-flight GPU command buffer referencing it never hits use-after-free.
+                    retiredBitmaps.add(appBitmap)
                     appBitmap = fresh
                     val appShader = BitmapShader(fresh, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
                         filterMode = BitmapShader.FILTER_MODE_LINEAR
                     }
                     shader.setInputShader("appTex", appShader)
                     shader.setFloatUniform("appSize", fresh.width.toFloat(), fresh.height.toFloat())
-                    try { if (!old.isRecycled) old.recycle() } catch (_: Throwable) {}
                 }
             }
-        }, delayMs)
+        }
+        synchronized(lock) {
+            pendingRefresh?.let { captureHandler.removeCallbacks(it) }
+            pendingRefresh = task
+        }
+        captureHandler.postDelayed(task, delayMs)
     }
 
     /**
@@ -370,14 +401,18 @@ internal class IosGenieTransition private constructor(
      */
     fun release(tx: SurfaceControl.Transaction?) {
         val alreadyReleased: Boolean
+        val cancelRefresh: Runnable?
         synchronized(lock) {
             alreadyReleased = released
             released = true
             isRunning = false
             onEnd = null
             activeToken++
+            cancelRefresh = pendingRefresh
+            pendingRefresh = null
         }
         if (alreadyReleased) return
+        if (cancelRefresh != null) captureHandler.removeCallbacks(cancelRefresh)
         val destroyed = AtomicBoolean(false)
         val destroyGpu = Runnable {
             if (!destroyed.compareAndSet(false, true)) return@Runnable
@@ -386,7 +421,13 @@ internal class IosGenieTransition private constructor(
                 try { renderer.destroy() } catch (_: Throwable) {}
                 try { surface.release() } catch (_: Throwable) {}
                 meshSurfaceControl.release()
-                try { if (!appBitmap.isRecycled) appBitmap.recycle() } catch (_: Throwable) {}
+                synchronized(lock) {
+                    try { if (!appBitmap.isRecycled) appBitmap.recycle() } catch (_: Throwable) {}
+                    for (bmp in retiredBitmaps) {
+                        try { if (!bmp.isRecycled) bmp.recycle() } catch (_: Throwable) {}
+                    }
+                    retiredBitmaps.clear()
+                }
             }
         }
         if (tx != null && meshSurfaceControl.isValid) {

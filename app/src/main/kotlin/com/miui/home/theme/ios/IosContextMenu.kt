@@ -340,7 +340,10 @@ internal fun IosShortcutMenu(
                         destructive = action.destructive,
                         backdrop = menuBackdrop,
                         trailing = action.bitmap?.let { bmp ->
-                            { Image(bmp.asImageBitmap(), null, Modifier.size(22.dp)) }
+                            {
+                                val img = remember(bmp) { bmp.asImageBitmap() }
+                                Image(img, null, Modifier.size(22.dp))
+                            }
                         },
                     )
                     if (index < actions.lastIndex && action.shortcut != null && actions[index + 1].shortcut == null) {

@@ -56,6 +56,7 @@ import com.miui.home.recents.DockHints
 import com.miui.home.model.*
 import com.miui.home.theme.ios.IosAppLibraryPage
 import com.miui.home.theme.ios.IosEditOverlayBar
+import com.miui.home.theme.ios.LocalIosWallpaperLayer
 import com.miui.home.widget.currentTime
 import com.miui.home.widget.currentWeather
 import kotlinx.coroutines.delay
@@ -522,6 +523,8 @@ private fun WorkspaceSurface(
     }
 
     val wallpaper = LocalGlassBackdrop.current
+    val iosWallpaperLayer = LocalIosWallpaperLayer.current
+    val wallpaperLayer = if (metrics.ios) iosWallpaperLayer else wallpaper?.graphicsLayer
     val wallpaperState by ui.home.wallpaperPalette.colors.collectAsStateWithLifecycle()
     // The wallpaper service keeps texBlur at 76 for its blur effect. Scene
     // animations only own the additional blur above this resting level.
@@ -537,8 +540,8 @@ private fun WorkspaceSurface(
         val overlayBlur = maxOf(folderBlur, 60f * stackBlur(), menu * menuEffect(), 30f * libraryProgress)
         maxOf(restingBlur, overlayBlur, if (sceneBlur) 0f else 42f * backgroundBlur())
     }
-    if (wallpaper != null && !ui.home.wallpaperMotion.scrolling) {
-        WallpaperSample(wallpaper, wallpaperRadius, { folderFilter && folderMotion.backdrop > 0f }) {
+    if (wallpaperLayer != null && !ui.home.wallpaperMotion.scrolling) {
+        WallpaperSample(wallpaperLayer, wallpaperRadius, { folderFilter && folderMotion.backdrop > 0f }) {
             ui.home.wallpaperMotion.scale
         }
     } else if (restingBlur > 0f || blur || stackPanel != null) {
@@ -551,11 +554,12 @@ private fun WorkspaceSurface(
         })
     }
     val iconSize = (metrics.icon / metrics.density).dp
-    val workspaceBackdrop = rememberLayerBackdrop(onDrawUnderlay = {
+    val workspaceBackdrop = if (metrics.ios) null else rememberLayerBackdrop(onDrawUnderlay = {
         wallpaper?.let { drawLayer(it.graphicsLayer) }
     })
-    val menuSample = if (ui.menuAnchor != null && wallpaper != null) Modifier.layerBackdrop(workspaceBackdrop)
-        else Modifier
+    val menuSample = if (!metrics.ios && ui.menuAnchor != null && wallpaper != null && workspaceBackdrop != null) {
+        Modifier.layerBackdrop(workspaceBackdrop)
+    } else Modifier
     val gestures = if (gridPreview) Modifier else Modifier.homeGestures(ui, pager, offset, direction, scope)
     val resize = if (metrics.tablet) {
         val snap = metrics.split?.resizing == true
@@ -741,7 +745,7 @@ private fun WorkspaceSurface(
         if (ui.panel == Panel.SEARCH_MENU) SearchBarMenu(ui, metrics)
         ui.menuAnchor?.let { item ->
             key(item.id) {
-                CompositionLocalProvider(LocalGlassBackdrop provides workspaceBackdrop.takeIf { wallpaper != null }) {
+                CompositionLocalProvider(LocalGlassBackdrop provides workspaceBackdrop?.takeIf { wallpaper != null }) {
                     ShortcutMenu(ui, item, catalog)
                 }
             }

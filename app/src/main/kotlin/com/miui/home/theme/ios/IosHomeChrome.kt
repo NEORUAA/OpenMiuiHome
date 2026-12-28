@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,9 +85,10 @@ internal fun IosDockPlatter(
 ) {
     val ios = metrics.iosMetrics ?: return
     val radiusDp = (ios.dockCornerRadius / metrics.density).dp
+    val dockShape = remember(radiusDp) { ContinuousRoundedRectangle(radiusDp) }
     IosGlassChrome(
         modifier = modifier.at(ios.dockRect, metrics),
-        shape = ContinuousRoundedRectangle(radiusDp),
+        shape = dockShape,
         material = NavigationGlassMaterial.Clear,
     )
 }
@@ -122,6 +124,7 @@ internal fun IosSearchAndPageIndicator(
     var scrubPage by remember { mutableStateOf<Int?>(null) }
     var pressing by remember { mutableStateOf(false) }
     var scrubJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(Unit) { onDispose { scrubJob?.cancel() } }
     LaunchedEffect(pager.isScrollInProgress, ui.pagingDrag, scrubbing) {
         if (pager.isScrollInProgress || ui.pagingDrag || scrubbing) {
             paging = true
@@ -152,9 +155,6 @@ internal fun IosSearchAndPageIndicator(
     val ink = LocalHomeInk.current
     val lastHomePage = (homePageCount - 1).coerceAtLeast(0)
     val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, lastHomePage)
-    val offsetFraction = if (scrubbing) 0f
-        else if (pager.currentPage - pageOffset in 0 until homePageCount) pager.currentPageOffsetFraction
-        else 0f
 
     val latestShowDots by rememberUpdatedState(showDots)
     val latestShowSearchPill by rememberUpdatedState(showSearchPill)
@@ -303,15 +303,14 @@ internal fun IosSearchAndPageIndicator(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            GlasmioPageControl(
-                                numberOfPages = homePageCount.coerceAtLeast(1),
-                                currentPage = scrubPage ?: currentHomePage,
-                                pageOffset = offsetFraction,
+                            IosPageControlDots(
+                                homePageCount = homePageCount,
+                                pageOffset = pageOffset,
+                                pager = pager,
+                                scrubPage = scrubPage,
+                                scrubbing = scrubbing,
+                                ink = ink,
                                 onPageChange = { target -> scrollToHomePage(target, haptic = true) },
-                                allowsContinuousInteraction = false,
-                                backgroundStyle = GlasmioPageControlBackgroundStyle.Minimal,
-                                currentPageIndicatorTintColor = ink,
-                                pageIndicatorTintColor = ink.copy(alpha = 0.38f),
                             )
                         }
                     }
@@ -319,6 +318,33 @@ internal fun IosSearchAndPageIndicator(
             }
         }
     }
+}
+
+@Composable
+private fun IosPageControlDots(
+    homePageCount: Int,
+    pageOffset: Int,
+    pager: PagerState,
+    scrubPage: Int?,
+    scrubbing: Boolean,
+    ink: Color,
+    onPageChange: (Int) -> Unit,
+) {
+    val lastHomePage = (homePageCount - 1).coerceAtLeast(0)
+    val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, lastHomePage)
+    val offsetFraction = if (scrubbing) 0f
+        else if (pager.currentPage - pageOffset in 0 until homePageCount) pager.currentPageOffsetFraction
+        else 0f
+    GlasmioPageControl(
+        numberOfPages = homePageCount.coerceAtLeast(1),
+        currentPage = scrubPage ?: currentHomePage,
+        pageOffset = offsetFraction,
+        onPageChange = onPageChange,
+        allowsContinuousInteraction = false,
+        backgroundStyle = GlasmioPageControlBackgroundStyle.Minimal,
+        currentPageIndicatorTintColor = ink,
+        pageIndicatorTintColor = ink.copy(alpha = 0.38f),
+    )
 }
 
 private val JitterEasing = CubicBezierEasing(0.36f, 0f, 0.63f, 1f)
@@ -335,7 +361,7 @@ internal fun Modifier.iosJiggle(
     active: Boolean,
     seed: Long,
     strength: Float = 1f,
-): Modifier = composed {
+): Modifier = if (!active) this else composed {
     val ramp by animateFloatAsState(
         targetValue = if (active) strength else 0f,
         animationSpec = tween(durationMillis = if (active) 120 else 300),
