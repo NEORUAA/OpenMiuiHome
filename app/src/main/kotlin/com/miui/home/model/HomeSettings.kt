@@ -1,6 +1,9 @@
 package com.miui.home.model
 
 object Preference {
+    const val APPEARANCE = "appearance_style"
+    const val IOS_SHOW_SEARCH = "ios_show_home_search"
+    const val IOS_LIBRARY_BADGES = "ios_badges_in_app_library"
     const val MODE = "launcher_mode"
     internal const val BEFORE_SIMPLE = "mode_before_simple"
     const val NO_WORD = "no_word_model"
@@ -41,6 +44,7 @@ object Preference {
     )
     val toolKeys = setOf(NO_WORD, FILL, LOCK, DOUBLE_TAP, GRID, UP, DOWN, ASSISTANT, MODE)
     val choices = mapOf(
+        APPEARANCE to listOf("miuix", "ios"),
         MODE to listOf("desktop", "drawer", "elderlyMan"),
         NO_WORD to listOf("off", "all", "widget_only"),
         UP to listOf("global_search", "content_center", "no_action"),
@@ -56,7 +60,8 @@ object Preference {
         LOCK to false, FILL to true, DOUBLE_TAP to false, ASSISTANT to true,
         DRAWER_CATEGORIES to true, SHOW_SUGGESTIONS to true, ADD_TO_HOME to true,
         COLOR_FILTER to false, COLOR_ANIMATION to false,
-        BADGES to true, AUTO_SEARCH to false, MEMORY to false, DOCK_ASSISTANT to true, DOCK_SEARCH to true
+        BADGES to true, AUTO_SEARCH to false, MEMORY to false, DOCK_ASSISTANT to true, DOCK_SEARCH to true,
+        IOS_SHOW_SEARCH to true, IOS_LIBRARY_BADGES to false,
     )
 }
 
@@ -65,6 +70,8 @@ data class HomeState(
     val preferences: Map<String, String> = emptyMap(),
     val savedLayouts: Map<String, Workspace> = emptyMap(),
 ) {
+    val appearance get() = get(Preference.APPEARANCE)
+    val iosAppearance get() = appearance == "ios"
     val mode get() = get(Preference.MODE)
     val drawer get() = mode == "drawer"
     val laptop get() = mode == LAPTOP

@@ -424,4 +424,22 @@
     <string name="size_decrease">−</string>
     <string name="size_increase">+</string>
     <string name="setting_off">オフ</string>
+    <string name="appearance_style">外観スタイル</string>
+    <string name="ios_home_settings_title">ホーム画面とAppライブラリ</string>
+    <string name="ios_newly_downloaded_apps">新規ダウンロードApp</string>
+    <string name="ios_add_to_home_screen">ホーム画面に追加</string>
+    <string name="ios_app_library_only">Appライブラリのみ</string>
+    <string name="ios_notification_badges">通知バッジ</string>
+    <string name="ios_show_in_app_library">Appライブラリに表示</string>
+    <string name="ios_search_section">検索</string>
+    <string name="ios_show_on_home_screen">ホーム画面に表示</string>
+    <string name="ios_app_library">Appライブラリ</string>
+    <string name="ios_app_library_suggestions">提案</string>
+    <string name="ios_app_library_recently_added">最近追加した項目</string>
+    <string name="ios_app_library_other">その他</string>
+    <string name="ios_edit_home_screen">ホーム画面を編集</string>
+    <string name="ios_remove_app">Appを削除</string>
+    <string name="ios_edit_stack">スタックを編集</string>
+    <string name="ios_remove_stack">スタックを削除</string>
+    <string name="ios_done">完了</string>
 </resources>

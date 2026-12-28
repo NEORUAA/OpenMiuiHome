@@ -424,4 +424,22 @@
     <string name="size_decrease">−</string>
     <string name="size_increase">+</string>
     <string name="setting_off">關閉</string>
+    <string name="appearance_style">外觀風格</string>
+    <string name="ios_home_settings_title">主畫面與App資料庫</string>
+    <string name="ios_newly_downloaded_apps">新下載的App</string>
+    <string name="ios_add_to_home_screen">加至主畫面</string>
+    <string name="ios_app_library_only">僅App資料庫</string>
+    <string name="ios_notification_badges">通知標記</string>
+    <string name="ios_show_in_app_library">在App資料庫中顯示</string>
+    <string name="ios_search_section">搜尋</string>
+    <string name="ios_show_on_home_screen">在主畫面上顯示</string>
+    <string name="ios_app_library">App資料庫</string>
+    <string name="ios_app_library_suggestions">建議</string>
+    <string name="ios_app_library_recently_added">最近加入</string>
+    <string name="ios_app_library_other">其他</string>
+    <string name="ios_edit_home_screen">編輯主畫面</string>
+    <string name="ios_remove_app">移除App</string>
+    <string name="ios_edit_stack">編輯疊放</string>
+    <string name="ios_remove_stack">移除疊放</string>
+    <string name="ios_done">完成</string>
 </resources>

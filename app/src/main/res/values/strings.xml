@@ -426,4 +426,24 @@
     <string name="size_decrease">−</string>
     <string name="size_increase">+</string>
     <string name="setting_off">Off</string>
+    <string name="appearance_style">Appearance style</string>
+    <string name="appearance_miuix" translatable="false">miuix</string>
+    <string name="appearance_ios" translatable="false">iOS</string>
+    <string name="ios_home_settings_title">Home Screen &amp; App Library</string>
+    <string name="ios_newly_downloaded_apps">Newly Downloaded Apps</string>
+    <string name="ios_add_to_home_screen">Add to Home Screen</string>
+    <string name="ios_app_library_only">App Library Only</string>
+    <string name="ios_notification_badges">Notification Badges</string>
+    <string name="ios_show_in_app_library">Show in App Library</string>
+    <string name="ios_search_section">Search</string>
+    <string name="ios_show_on_home_screen">Show on Home Screen</string>
+    <string name="ios_app_library">App Library</string>
+    <string name="ios_app_library_suggestions">Suggestions</string>
+    <string name="ios_app_library_recently_added">Recently Added</string>
+    <string name="ios_app_library_other">Other</string>
+    <string name="ios_edit_home_screen">Edit Home Screen</string>
+    <string name="ios_remove_app">Remove App</string>
+    <string name="ios_edit_stack">Edit Stack</string>
+    <string name="ios_remove_stack">Remove Stack</string>
+    <string name="ios_done">Done</string>
 </resources>
