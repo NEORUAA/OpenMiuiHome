@@ -18,6 +18,8 @@ import com.miui.home.theme.ios.iosCloseLayoutResponse
 import com.miui.home.theme.ios.iosClosePositionDamping
 import com.miui.home.theme.ios.iosClosePositionResponse
 import com.miui.home.theme.ios.iosCloseScaleResponse
+import com.miui.home.theme.ios.iosGenieAmountY
+import com.miui.home.theme.ios.iosGenieRowResponse
 import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.ui.ICON_BLOOM_RADIUS
 import com.miui.home.ui.surfaceIcon
@@ -66,7 +68,15 @@ internal fun surfaceParameters(
     val cornerResponse = if (ios) {
         if (opening) movementResponse else iosCloseLayoutResponse(y).toFloat()
     } else if (opening) .30f else .35f
-    val opacityResponse = if (opening) .30f else .45f
+    val opacityResponse = if (ios) (if (opening) .24f else .42f) else (if (opening) .30f else .45f)
+    // Hardware-accelerated asymmetric Genie corner responses (top vs bottom corners) in SFAnimation V3.
+    val genieY = if (ios) iosGenieAmountY(y, opening) else 0.0
+    val topCornerResp = if (ios) {
+        iosGenieRowResponse(cornerResponse.toDouble(), genieY, 0.0, opening).coerceIn(0.18, 0.44).toFloat()
+    } else cornerResponse
+    val botCornerResp = if (ios) {
+        iosGenieRowResponse(cornerResponse.toDouble(), genieY, 1.0, opening).coerceIn(0.18, 0.44).toFloat()
+    } else cornerResponse
     spring(from.x, end.x, velocity.x, movement, movementResponse, threshold)
     spring(from.y, end.y, velocity.y, movement, movementResponse, threshold)
     spring(from.width, end.width, velocity.width, dimension, dimensionResponse, threshold * 4f)
@@ -76,16 +86,16 @@ internal fun surfaceParameters(
     spring(from.radius, end.radius, 0f, cornerDamping, cornerResponse, threshold)
     // The primary radius ratio precedes TL, TR, BR, BL in X/Y pairs.
     spring(from.rounding, end.rounding, velocity.rounding, cornerDamping, cornerResponse, .001f)
-    fun corner(from: Float, to: Float, v: Float) {
-        repeat(2) { spring(from, to, v, cornerDamping, cornerResponse, .001f) }
+    fun corner(from: Float, to: Float, v: Float, resp: Float) {
+        repeat(2) { spring(from, to, v, cornerDamping, resp, .001f) }
     }
     val first = from.cornerRatios
     val last = end.cornerRatios
     val speedAtCorner = velocity.cornerRatios
-    corner(first.topLeft, last.topLeft, speedAtCorner.topLeft)
-    corner(first.topRight, last.topRight, speedAtCorner.topRight)
-    corner(first.bottomRight, last.bottomRight, speedAtCorner.bottomRight)
-    corner(first.bottomLeft, last.bottomLeft, speedAtCorner.bottomLeft)
+    corner(first.topLeft, last.topLeft, speedAtCorner.topLeft, topCornerResp)
+    corner(first.topRight, last.topRight, speedAtCorner.topRight, topCornerResp)
+    corner(first.bottomRight, last.bottomRight, speedAtCorner.bottomRight, botCornerResp)
+    corner(first.bottomLeft, last.bottomLeft, speedAtCorner.bottomLeft, botCornerResp)
 
     fun constant(value: Float) {
         params[index++] = -1f

@@ -333,21 +333,15 @@ internal class WindowSurface(private val screen: Rect) {
     fun place(tx: SurfaceControl.Transaction, leash: SurfaceControl, pose: WindowPose, centered: Boolean = false) {
         val scale = max(pose.width / screen.width(), pose.height / screen.height()).coerceAtLeast(.01f)
         crop.set(0, 0, (pose.width / scale).roundToInt().coerceAtLeast(1), (pose.height / scale).roundToInt().coerceAtLeast(1))
-        val hasMatrix = pose.rotation != 0f || pose.skewX != 0f || pose.skewY != 0f
-        if (centered || hasMatrix) crop.offsetTo((screen.width() - crop.width()) / 2, (screen.height() - crop.height()) / 2)
-        if (hasMatrix && surfaceMatrix != null) {
+        if (centered || pose.rotation != 0f) crop.offsetTo((screen.width() - crop.width()) / 2, (screen.height() - crop.height()) / 2)
+        if (pose.rotation != 0f) {
             val radians = Math.toRadians(pose.rotation.toDouble())
             val c = cos(radians).toFloat() * scale
             val s = sin(radians).toFloat() * scale
-            // Compose Genie directional shear with rotation around the cropped center.
-            val m00 = c + pose.skewX * (-s)
-            val m01 = -s + pose.skewX * c
-            val m10 = s + pose.skewY * c
-            val m11 = c + pose.skewY * (-s)
             val cx = crop.exactCenterX()
             val cy = crop.exactCenterY()
-            surfaceMatrix?.invoke(tx, leash, m00, m10, m01, m11)
-            tx.setPosition(leash, pose.x - (m00 * cx + m01 * cy), pose.y - (m10 * cx + m11 * cy))
+            surfaceMatrix?.invoke(tx, leash, c, s, -s, c)
+            tx.setPosition(leash, pose.x - c * cx + s * cy, pose.y - s * cx - c * cy)
         } else {
             tx.setPosition(leash, pose.x - pose.width / 2f - crop.left * scale, pose.y - pose.height / 2f - crop.top * scale)
                 .setScale(leash, scale, scale)
@@ -357,7 +351,6 @@ internal class WindowSurface(private val screen: Rect) {
     }
 
     fun reset(tx: SurfaceControl.Transaction, leash: SurfaceControl) {
-        surfaceMatrix?.invoke(tx, leash, 1f, 0f, 0f, 1f)
         tx.setScale(leash, 1f, 1f).setAlpha(leash, 1f)
             .setPosition(leash, screen.left.toFloat(), screen.top.toFloat()).setCrop(leash, null)
         corners.reset(tx, leash)

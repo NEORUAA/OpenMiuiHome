@@ -23,7 +23,13 @@ import com.miui.home.theme.ios.IOS_DECK_CENTER_Y_RATIO
 import com.miui.home.theme.ios.IOS_DECK_HEADER_HEIGHT_DP
 import com.miui.home.theme.ios.IOS_DECK_STYLE
 import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
+import com.miui.home.theme.ios.GenieAnimation
+import com.miui.home.theme.ios.GenieRect
+import com.miui.home.theme.ios.IOS_GENIE_CLOSING_RESPONSE
+import com.miui.home.theme.ios.IOS_GENIE_OPENING_RESPONSE
 import com.miui.home.theme.ios.IosDesktopMetrics
+import com.miui.home.theme.ios.genieHostViewportForIcon
+import com.miui.home.theme.ios.genieParametersForIcon
 import com.miui.home.theme.ios.iosCloseLayoutResponse
 import com.miui.home.theme.ios.iosClosePositionDamping
 import com.miui.home.theme.ios.iosClosePositionResponse
@@ -227,14 +233,13 @@ class IosThemeTest {
         val openMid = openIos.travel(0.08f, WindowSample(icon, 0f), screen)
         val openEnd = openIos.travel(openIos.duration, WindowSample(icon, 0f), screen)
         assertTrue(openMid.width in icon.width..screen.width * 1.15f)
-        assertTrue(openMid.genieTopScale != openMid.genieBotScale)
-        assertTrue(openMid.skewX != 0f)
+        assertTrue(openMid.cornerRatios.topLeft != openMid.cornerRatios.bottomLeft)
         assertEquals(screen, openEnd)
 
         val closeIos = TransitionMotion(opening = false, relativeY = 0.9f, ios = true, relativeX = 0.85f)
         val closeMid = closeIos.travel(0.14f, WindowSample(screen, 1f), icon)
         val closeEnd = closeIos.travel(closeIos.duration, WindowSample(screen, 1f), icon)
-        assertTrue(closeMid.genieTopScale != closeMid.genieBotScale)
+        assertTrue(closeMid.cornerRatios.topLeft != closeMid.cornerRatios.bottomLeft)
         assertEquals(icon, closeEnd)
 
         val overviewIos = TransitionMotion(opening = true, relativeY = 0.5f, overview = true, ios = true)
@@ -256,5 +261,47 @@ class IosThemeTest {
         )
         assertEquals(170, sfParams.size)
         assertTrue(sfParams.all { it.isFinite() })
+
+        // Exact 19-spring hyperGenie model: open, close, host viewport, and velocity-preserving mid-flight retarget
+        val winRect = GenieRect(0.0, 0.0, 1224.0, 2912.0)
+        val phoneRect = GenieRect(84.0, 2628.0, 199.0, 199.0)
+        val params = requireNotNull(genieParametersForIcon(phoneRect, winRect))
+        val hostMin = requireNotNull(genieHostViewportForIcon(phoneRect, winRect))
+        assertTrue("Host viewport must have full window aspect", abs(hostMin.height / hostMin.width - winRect.height / winRect.width) < 1e-4)
+
+        val anim = GenieAnimation()
+        assertTrue(anim.reset(params.copy(response = IOS_GENIE_OPENING_RESPONSE), minimized = true))
+        val startMesh = FloatArray(18)
+        anim.writeContourMesh(startMesh)
+        // Minimized contour placed inside hostMin must match the exact physical icon bounds
+        val mappedLeft = hostMin.left + startMesh[0] * hostMin.width
+        val mappedTop = hostMin.top + startMesh[1] * hostMin.height
+        val mappedW = (startMesh[4] - startMesh[0]) * hostMin.width
+        val mappedH = (startMesh[13] - startMesh[1]) * hostMin.height
+        assertEquals(phoneRect.left, mappedLeft, 0.5)
+        assertEquals(phoneRect.top, mappedTop, 0.5)
+        assertEquals(phoneRect.width, mappedW, 0.5)
+        assertEquals(phoneRect.height, mappedH, 0.5)
+
+        // Open animation: top edge races ahead of bottom edge -> true Genie funnel!
+        assertTrue(anim.retarget(params.copy(response = IOS_GENIE_OPENING_RESPONSE), minimized = false))
+        anim.advance(0.08)
+        val midMesh = FloatArray(18)
+        anim.writeContourMesh(midMesh)
+        val topSpan = midMesh[4] - midMesh[0]
+        val botSpan = midMesh[16] - midMesh[12]
+        assertTrue("Top row must expand wider than bottom row on open ($topSpan vs $botSpan)", topSpan > botSpan * 1.15f)
+
+        // Mid-flight reversal: retarget preserves ALL 19 positions & velocities continuously with zero jump!
+        val beforeValues = DoubleArray(19) { anim.scalars[it].value }
+        val beforeVels = DoubleArray(19) { anim.scalars[it].velocity }
+        assertTrue(anim.retarget(params.copy(response = IOS_GENIE_CLOSING_RESPONSE), minimized = true))
+        for (i in 0 until 19) {
+            assertEquals(beforeValues[i], anim.scalars[i].value, 1e-12)
+            assertEquals(beforeVels[i], anim.scalars[i].velocity, 1e-12)
+        }
+        // Advancing to settle returns cleanly to minimized endpoint
+        repeat(60) { anim.advance(0.016) }
+        assertTrue(anim.settled())
     }
 }

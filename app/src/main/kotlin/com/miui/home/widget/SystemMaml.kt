@@ -46,7 +46,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import com.kyant.capsule.ContinuousCapsule
+import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.RoundedRectangle
+import com.miui.home.theme.ios.LocalIosAppearance
 import com.miui.home.BuildConfig
 import com.miui.home.R
 import com.miui.home.home
@@ -656,7 +658,8 @@ internal fun SystemMamlWidget(
                         onDispose { live.recommendationMenu(false) }
                     }
                 }
-                val clip = if (live.clipCorners && clockRevision == null) Modifier.clip(RoundedRectangle(radius)) else Modifier
+                val clipShape = if (LocalIosAppearance.current) ContinuousRoundedRectangle(radius) else RoundedRectangle(radius)
+                val clip = if (live.clipCorners && clockRevision == null) Modifier.clip(clipShape) else Modifier
                 val blur = live.hasBackgroundBlur && LocalWorkspaceMaterial.current.enabled
                 if (blur) WidgetBackground(Modifier.matchParentSize(), radius)
                 if (live.photos.isNotEmpty()) {

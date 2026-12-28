@@ -527,7 +527,7 @@ private fun WorkspaceSurface(
     // animations only own the additional blur above this resting level.
     val restingBlur = if (activity.primary && wallpaperState.blurred) 76f / metrics.density else 0f
     var nativeBlur by remember { mutableStateOf(sceneBlurSupported) }
-    val sceneBlur = nativeBlur && activity.primary && overlay?.active != true && wallpaper != null &&
+    val sceneBlur = !metrics.ios && nativeBlur && activity.primary && overlay?.active != true && wallpaper != null &&
         !ui.home.wallpaperMotion.scrolling
     val folderFilter = sceneBlur && showingFolder != null && !metrics.ios
     val folderFallback = { if (folderFilter) 0f else folderMotion.backdrop }
@@ -543,6 +543,12 @@ private fun WorkspaceSurface(
         }
     } else if (restingBlur > 0f || blur || stackPanel != null) {
         WallpaperBlurLayer(0.dp, Modifier.fillMaxSize(), wallpaperRadius)
+    }
+    if (metrics.ios) {
+        Spacer(Modifier.fillMaxSize().drawBehind {
+            val shade = .22f * libraryProgress * (1f - overviewProgress.coerceIn(0f, 1f))
+            if (shade > 0f) drawRect(Color.Black.copy(alpha = shade))
+        })
     }
     val iconSize = (metrics.icon / metrics.density).dp
     val workspaceBackdrop = rememberLayerBackdrop(onDrawUnderlay = {

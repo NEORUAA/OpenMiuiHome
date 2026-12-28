@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -56,12 +57,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -90,10 +94,11 @@ import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
-import io.github.neoruaa.glasmio.glass.progressiveBlurBackdrop
+import io.github.neoruaa.glasmio.glass.createProgressiveBackdropBlurRenderEffect
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.scrollEdgeContentFade
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioSectionIndex
@@ -224,17 +229,43 @@ internal fun IosAppLibraryPage(
     val bodyBackdrop = rememberLayerBackdrop()
     val combinedTopBackdrop = rememberCombinedBackdrop(parentBackdrop, bodyBackdrop)
     val usesBackdrop = LocalGlassAppearance.current.usesBackdrop
+    val localDensity = LocalDensity.current
+    var contentSize by remember { mutableStateOf(Size.Zero) }
 
-    val topBlurAlpha by remember(searching, gridState, listState) {
+    // Scroll-edge progressive blur & content-only alpha fade: ONLY affects scrolled pods/list
+    // content passing behind the Search Bar, NEVER fading or repainting the full-screen blurred
+    // and dimmed wallpaper underneath.
+    val scrollFadeProgress by remember(searching, gridState, listState, metrics.density) {
         derivedStateOf {
-            val offset = if (searching) {
-                if (listState.firstVisibleItemIndex > 0) 1f
-                else (listState.firstVisibleItemScrollOffset / 48f).coerceIn(0f, 1f)
+            val px = if (searching) {
+                if (listState.firstVisibleItemIndex > 0) 96f
+                else listState.firstVisibleItemScrollOffset.toFloat()
             } else {
-                if (gridState.firstVisibleItemIndex > 0) 1f
-                else (gridState.firstVisibleItemScrollOffset / 48f).coerceIn(0f, 1f)
+                if (gridState.firstVisibleItemIndex > 0) 96f
+                else gridState.firstVisibleItemScrollOffset.toFloat()
             }
-            0.55f + 0.45f * offset
+            (px / (12f * metrics.density).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        }
+    }
+    val scrollContentBlurActive by remember(searching, gridState, listState) {
+        derivedStateOf {
+            if (searching) listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+            else gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+        }
+    }
+    val topProgressiveBlurEffect = remember(contentSize, statusBarTop, topBarContentHeight, localDensity) {
+        if (contentSize.width <= 0f || contentSize.height <= 0f) null
+        else with(localDensity) {
+            val startY = ((statusBarTop + 26.dp).toPx() / contentSize.height).coerceIn(0f, 0.9f)
+            val endY = ((topBarContentHeight + 2.dp).toPx() / contentSize.height).coerceIn(startY + 0.01f, 1f)
+            createProgressiveBackdropBlurRenderEffect(
+                size = contentSize,
+                maxRadius = 10.dp.toPx(),
+                startYFraction = startY,
+                endYFraction = endY,
+                startIntensity = 1f,
+                endIntensity = 0f,
+            )
         }
     }
 
@@ -243,23 +274,30 @@ internal fun IosAppLibraryPage(
     val bgLibraryScale = 1f - 0.20f * zoom
     val bgLibraryAlpha = (1f - zoom * 1.35f).coerceIn(0f, 1f)
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            // `homeScreenOverlay.materialrecipe`: black tintAlpha = 0.25
-            .background(Color.Black.copy(alpha = 0.22f)),
-    ) {
-        // Full-bleed edge-to-edge scrolling body sampled by the top progressive blur header.
+    // Full-screen wallpaper blur + dim live in WorkspaceSurface (driven smoothly by libraryProgress),
+    // so this page stays transparent around pods with zero vertical seam during horizontal swipes.
+    Box(modifier = modifier.fillMaxSize()) {
+        // Full-bleed edge-to-edge scrolling body with content-only top progressive blur & fade.
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { contentSize = Size(it.width.toFloat(), it.height.toFloat()) }
                 .graphicsLayer {
                     if (presentedPod != null) {
                         scaleX = bgLibraryScale
                         scaleY = bgLibraryScale
                         alpha = bgLibraryAlpha
                     }
+                    if (usesBackdrop && scrollContentBlurActive && topProgressiveBlurEffect != null) {
+                        renderEffect = topProgressiveBlurEffect
+                    }
                 }
+                .scrollEdgeContentFade(
+                    progress = { scrollFadeProgress },
+                    headerHeight = topBarContentHeight + 2.dp,
+                    headerTop = statusBarTop,
+                    solidBackgroundColor = Color.Unspecified,
+                )
                 .then(
                     if (usesBackdrop) {
                         Modifier.layerBackdrop(bodyBackdrop, reuseContent = true)
@@ -316,7 +354,7 @@ internal fun IosAppLibraryPage(
             }
         }
 
-        // Top floating Search Bar over Glasmio's progressive top-edge blur (`_updateSearchBarForZoomFraction:`).
+        // Floating top Search Bar (`_updateSearchBarForZoomFraction:`).
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -330,18 +368,6 @@ internal fun IosAppLibraryPage(
                     }
                 },
         ) {
-            if (usesBackdrop) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .progressiveBlurBackdrop(
-                            backdrop = combinedTopBackdrop,
-                            active = true,
-                            alpha = { topBlurAlpha },
-                            bottomEdge = false,
-                        ),
-                )
-            }
             CompositionLocalProvider(
                 LocalGlassBackdrop provides if (usesBackdrop) combinedTopBackdrop else parentBackdrop,
                 LocalBlurBackdrop provides if (usesBackdrop) combinedTopBackdrop else LocalBlurBackdrop.current,
@@ -708,102 +734,108 @@ private fun IosExpandedPodSurface(
             }
         }
 
-        Column(
+        // Vertically centered title + 4-column grid (`SBHLibraryPodFolderView` podScrollView):
+        // full-screen viewport keeps flying icons unclipped while contentPadding vertically centers
+        // compact categories and falls back to safeTop scrolling for very large categories.
+        val screenH = (metrics.size.height / density).dp
+        val safeTop = statusBarTop + 34.dp
+        val safeBottom = navBarBottom + 36.dp
+        val availableH = (screenH - safeTop - safeBottom).coerceAtLeast(0.dp)
+        val rows = ((pod.apps.size + 3) / 4).coerceAtLeast(1)
+        val rowH = iconDp + 24.dp
+        val titleBlockH = 66.dp
+        val totalContentH = titleBlockH + rowH * rows + 20.dp * (rows - 1)
+        val centeredTop = safeTop + ((availableH - totalContentH) * 0.46f).coerceAtLeast(0.dp)
+        val firstOrigin = sourceGeometry?.slotRects?.get(0) ?: sourceRect
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = statusBarTop + 34.dp),
+                .clickable(interactionSource = null, indication = null, onClick = onDismiss),
+            contentPadding = PaddingValues(
+                start = horizontalPad,
+                end = horizontalPad,
+                top = centeredTop,
+                bottom = safeBottom,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(colGap),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // Bold floating category header (`SBHLibraryPodFolderView` navigationBar — no glass box).
-            val firstOrigin = sourceGeometry?.slotRects?.get(0) ?: sourceRect
-            Text(
-                text = pod.title,
-                color = Color.White,
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = horizontalPad)
-                    .padding(bottom = 22.dp)
-                    .graphicsLayer {
-                        alpha = titleAlpha
-                        if (firstOrigin != null) {
-                            translationY = (1f - p) * 24f * density
-                        }
-                    },
-            )
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(interactionSource = null, indication = null, onClick = onDismiss),
-                contentPadding = PaddingValues(
-                    start = horizontalPad,
-                    end = horizontalPad,
-                    top = 4.dp,
-                    bottom = navBarBottom + 36.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(colGap),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                itemsIndexed(pod.apps, key = { _, e -> e.key.key }) { index, entry ->
-                    var iconRect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
-                    var targetCenter by remember(entry.key) { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
-                    val originSlot = sourceGeometry?.slotRects?.get(index)
-                    val remaining = 1f - p
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val target = targetCenter
-                                if (originSlot != null && target != null) {
-                                    // Direct pod icon / mini-cluster icon flies smoothly from exact slot.
-                                    translationX = (originSlot.center.x - target.x) * remaining
-                                    translationY = (originSlot.center.y - target.y) * remaining
-                                    val startScale = (originSlot.width / iconPx).coerceIn(0.22f, 1.15f)
-                                    val s = startScale + (1f - startScale) * p
-                                    transformOrigin = TransformOrigin(0.5f, (iconPx * 0.5f) / size.height.coerceAtLeast(1f))
-                                    scaleX = s
-                                    scaleY = s
-                                    alpha = 1f
-                                } else if (target != null) {
-                                    // Overflow icons emerge radially from the mini-cluster (`_UILerp(0.1, 1.0)`).
-                                    translationX = (clusterCenter.x - target.x) * remaining
-                                    translationY = (clusterCenter.y - target.y) * remaining
-                                    val s = 0.10f + 0.90f * p
-                                    transformOrigin = TransformOrigin(0.5f, (iconPx * 0.5f) / size.height.coerceAtLeast(1f))
-                                    scaleX = s
-                                    scaleY = s
-                                    alpha = p
-                                } else {
-                                    alpha = p
-                                }
+            item(key = "header_${pod.id}", span = { GridItemSpan(4) }) {
+                Text(
+                    text = pod.title,
+                    color = Color.White,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .graphicsLayer {
+                            alpha = titleAlpha
+                            if (firstOrigin != null) {
+                                translationY = (1f - p) * 24f * density
                             }
-                            .pressScale { onLaunch(entry, iconRect) },
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(iconDp)
-                                .onGloballyPositioned { coords ->
-                                    val b = coords.boundsInRoot()
-                                    if (targetCenter == null) targetCenter = b.center
-                                    iconRect = android.graphics.Rect(
-                                        b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
-                                    )
-                                },
-                        ) {
-                            AppIcon(entry = entry, size = iconDp, badge = badgeFor(entry))
+                        },
+                )
+            }
+            itemsIndexed(pod.apps, key = { _, e -> e.key.key }) { index, entry ->
+                var iconRect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+                var targetCenter by remember(entry.key) { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+                val originSlot = sourceGeometry?.slotRects?.get(index)
+                val remaining = 1f - p
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .graphicsLayer {
+                            val target = targetCenter
+                            if (originSlot != null && target != null) {
+                                // Direct pod icon / mini-cluster icon flies smoothly from exact slot.
+                                translationX = (originSlot.center.x - target.x) * remaining
+                                translationY = (originSlot.center.y - target.y) * remaining
+                                val startScale = (originSlot.width / iconPx).coerceIn(0.22f, 1.15f)
+                                val s = startScale + (1f - startScale) * p
+                                transformOrigin = TransformOrigin(0.5f, (iconPx * 0.5f) / size.height.coerceAtLeast(1f))
+                                scaleX = s
+                                scaleY = s
+                                alpha = 1f
+                            } else if (target != null) {
+                                // Overflow icons emerge radially from the mini-cluster (`_UILerp(0.1, 1.0)`).
+                                translationX = (clusterCenter.x - target.x) * remaining
+                                translationY = (clusterCenter.y - target.y) * remaining
+                                val s = 0.10f + 0.90f * p
+                                transformOrigin = TransformOrigin(0.5f, (iconPx * 0.5f) / size.height.coerceAtLeast(1f))
+                                scaleX = s
+                                scaleY = s
+                                alpha = p
+                            } else {
+                                alpha = p
+                            }
                         }
-                        Spacer(Modifier.height(5.dp))
-                        IconLabel(
-                            text = entry.title,
-                            size = metrics.text,
-                            modifier = Modifier.graphicsLayer { alpha = p },
-                            color = Color.White,
-                        )
+                        .pressScale { onLaunch(entry, iconRect) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(iconDp)
+                            .onGloballyPositioned { coords ->
+                                val b = coords.boundsInRoot()
+                                if (targetCenter == null) targetCenter = b.center
+                                iconRect = android.graphics.Rect(
+                                    b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
+                                )
+                            },
+                    ) {
+                        AppIcon(entry = entry, size = iconDp, badge = badgeFor(entry))
                     }
+                    Spacer(Modifier.height(5.dp))
+                    IconLabel(
+                        text = entry.title,
+                        size = metrics.text,
+                        modifier = Modifier.graphicsLayer { alpha = p },
+                        color = Color.White,
+                    )
                 }
             }
         }

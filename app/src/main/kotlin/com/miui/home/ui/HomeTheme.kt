@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -35,10 +36,14 @@ import kotlin.math.roundToInt
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import com.kyant.capsule.ContinuousCapsule
+import com.kyant.capsule.ContinuousRoundedRectangle
 import com.miui.home.home
+import com.miui.home.theme.ios.IosGlassChrome
 import com.miui.home.theme.ios.IosWallpaperBackdropHost
 import com.miui.home.theme.ios.LocalIosAppearance
 import com.miui.home.widget.WidgetMaterial
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -280,6 +285,17 @@ internal fun WorkspaceGlass(
     compactFolder: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    if (LocalIosAppearance.current) {
+        val iosShape = if (shape == ContinuousCapsule) shape else ContinuousRoundedRectangle(radius)
+        IosGlassChrome(
+            modifier = modifier,
+            shape = iosShape,
+            material = NavigationGlassMaterial.Clear,
+            contentAlignment = Alignment.TopStart,
+            content = content,
+        )
+        return
+    }
     val material = LocalWorkspaceMaterial.current
     if (!material.enabled) {
         val tint = when (classic) {

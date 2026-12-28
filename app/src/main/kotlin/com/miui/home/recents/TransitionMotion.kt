@@ -316,10 +316,9 @@ internal class TransitionMotion(
     private val overview: Boolean = false,
     private val island: Boolean = false,
     private val ios: Boolean = false,
-    relativeX: Float = 0.5f,
+    @Suppress("UNUSED_PARAMETER") relativeX: Float = 0.5f,
 ) {
     private val y = relativeY.toDouble().coerceIn(0.0, 1.0)
-    private val lateralX = ((relativeX.toDouble().coerceIn(0.0, 1.0) - 0.5) * 2.0).toFloat()
     private val response = .45 + .05 * y
     private val center = if (ios) when {
         overview -> SpringMotion(IOS_OVERVIEW_DAMPING, IOS_OVERVIEW_RESPONSE)
@@ -346,20 +345,21 @@ internal class TransitionMotion(
     private val background = if (ios) {
         SpringMotion(IOS_BACKDROP_BLUR_DAMPING, IOS_BACKDROP_BLUR_RESPONSE)
     } else SpringMotion(.95, if (opening) .30 else .45)
-    // iOS 27.2 Genie 3-row mesh springs (`SBSwitcherGenieEffectView._performGenieWithAttributes:`).
+    // iOS 27.2 Genie asymmetric leading vs trailing corner springs (`SBSwitcherGenieEffectView`).
     private val genieActive = ios && !overview && !island
     private val genieY = if (genieActive) iosGenieAmountY(y, opening) else 0.0
-    private val genieBaseResponse = if (opening) iosOpenResponse(y) else iosCloseLayoutResponse(y)
-    private val genieDamping = if (opening) IOS_OPEN_DAMPING else 0.92
-    private val genieTopSpring = if (genieActive) SpringMotion(genieDamping, iosGenieRowResponse(genieBaseResponse, genieY, 0.0, opening)) else null
-    private val genieMidSpring = if (genieActive) SpringMotion(genieDamping, iosGenieRowResponse(genieBaseResponse, genieY, 0.5, opening)) else null
-    private val genieBotSpring = if (genieActive) SpringMotion(genieDamping, iosGenieRowResponse(genieBaseResponse, genieY, 1.0, opening)) else null
+    private val genieTopCorner = if (genieActive) {
+        SpringMotion(if (opening) 1.0 else IOS_CLOSE_LAYOUT_DAMPING, iosGenieRowResponse(if (opening) iosOpenResponse(y) else iosCloseLayoutResponse(y), genieY, 0.0, opening).coerceIn(0.18, 0.44))
+    } else null
+    private val genieBotCorner = if (genieActive) {
+        SpringMotion(if (opening) 1.0 else IOS_CLOSE_LAYOUT_DAMPING, iosGenieRowResponse(if (opening) iosOpenResponse(y) else iosCloseLayoutResponse(y), genieY, 1.0, opening).coerceIn(0.18, 0.44))
+    } else null
     private val rotation get() = if (opening) openRotation else closeRotation
     val duration = when {
         overview -> if (ios) .78f else .79f
-        opening -> if (ios) .52f else .55f
+        opening -> if (ios) .48f else .55f
         island -> .82f
-        else -> if (ios) .90f else .92f
+        else -> if (ios) .88f else .92f
     }
 
     fun center(t: Float) = amount(center, t)
@@ -401,65 +401,38 @@ internal class TransitionMotion(
         val baseCorners = origin.cornerRatios.combine(to.cornerRatios, motion.cornerRatios) { start, end, v ->
             (start + (end - start) * roundingProgress + v * cornerTime).coerceIn(0f, .5f)
         }
+        val corners = if (genieActive && genieTopCorner != null && genieBotCorner != null) {
+            val topP = genieTopCorner.progress(seconds).coerceIn(0f, 1f)
+            val botP = genieBotCorner.progress(seconds).coerceIn(0f, 1f)
+            val topTime = genieTopCorner.impulse(seconds) * speed
+            val botTime = genieBotCorner.impulse(seconds) * speed
+            val resetDelay = if (opening) IOS_GENIE_CORNER_TO_APP_DELAY else IOS_GENIE_CORNER_TO_HOME_DELAY
+            val surge = if (seconds < resetDelay) {
+                sin((seconds / resetDelay).coerceIn(0f, 1f) * PI * 0.5).toFloat()
+            } else {
+                exp(-((seconds - resetDelay) / (if (opening) 0.09f else 0.13f)).toDouble()).toFloat()
+            }.coerceIn(0f, 1f) * (if (opening) 0.35f else 0.25f)
+            val droplet = (minOf(w, h) * 0.45f) / kotlin.math.hypot(w.toDouble(), h.toDouble()).toFloat().coerceAtLeast(1f)
+            fun corner(start: Float, end: Float, v: Float, p: Float, imp: Float): Float {
+                val base = (start + (end - start) * p + v * imp).coerceIn(0f, .5f)
+                return (base + (droplet - base) * surge).coerceIn(0f, .5f)
+            }
+            WindowCorners(
+                corner(origin.cornerRatios.topLeft, to.cornerRatios.topLeft, motion.cornerRatios.topLeft, topP, topTime),
+                corner(origin.cornerRatios.topRight, to.cornerRatios.topRight, motion.cornerRatios.topRight, topP, topTime),
+                corner(origin.cornerRatios.bottomRight, to.cornerRatios.bottomRight, motion.cornerRatios.bottomRight, botP, botTime),
+                corner(origin.cornerRatios.bottomLeft, to.cornerRatios.bottomLeft, motion.cornerRatios.bottomLeft, botP, botTime),
+            )
+        } else baseCorners
         val alpha = origin.alpha + (to.alpha - origin.alpha) * opacityProgress +
             motion.alpha * opacity.impulse(seconds) * speed
         val angle = if (origin.rotation == to.rotation && motion.rotation == 0f) to.rotation else {
             rotation.position(seconds, origin.rotation, to.rotation, motion.rotation * speed)
         }
-        val posX = origin.x + (to.x - origin.x) * position + motion.x * moveTime
-        val posY = origin.y + (to.y - origin.y) * position + motion.y * moveTime
-        if (!genieActive || genieTopSpring == null || genieMidSpring == null || genieBotSpring == null) {
-            return WindowPose(posX, posY, w, h, h / w, baseCorners, alpha.coerceIn(0f, 1f), angle)
-        }
-        // iOS 27.2 Genie 3-row mesh deformation + two-phase corner-radius droplet surge.
-        val pTop = genieTopSpring.progress(seconds).coerceIn(0f, 1.05f)
-        val pMid = genieMidSpring.progress(seconds).coerceIn(0f, 1.05f)
-        val pBot = genieBotSpring.progress(seconds).coerceIn(0f, 1.05f)
-        val wTop = (origin.width + (to.width - origin.width) * pTop).coerceAtLeast(1f)
-        val wMid = (origin.width + (to.width - origin.width) * pMid).coerceAtLeast(1f)
-        val wBot = (origin.width + (to.width - origin.width) * pBot).coerceAtLeast(1f)
-        val maxW = maxOf(w, wTop, wMid, wBot)
-        val topScale = (wTop / maxW).coerceIn(0.32f, 1f)
-        val midScale = (wMid / maxW).coerceIn(0.32f, 1f)
-        val botScale = (wBot / maxW).coerceIn(0.32f, 1f)
-        val xTop = origin.x + (to.x - origin.x) * pTop
-        val xBot = origin.x + (to.x - origin.x) * pBot
-        val topShift = ((xTop - posX) / maxW).coerceIn(-0.45f, 0.45f)
-        val botShift = ((xBot - posX) / maxW).coerceIn(-0.45f, 0.45f)
-        // First-order Genie shear for SurfaceControl setMatrix (pulls leading edge toward icon/screen).
-        val lagDelta = (pBot - pTop).coerceIn(-0.55f, 0.55f)
-        val skewX = (lateralX * lagDelta * 0.28f).coerceIn(-0.18f, 0.18f)
-        val skewY = (lateralX * lagDelta * 0.08f).coerceIn(-0.06f, 0.06f)
-        // Two-phase droplet corner surge (`genieCornerRadiusToAppResetDelay = 0.06s`, `ToHome = 0.12s`).
-        val resetDelay = if (opening) IOS_GENIE_CORNER_TO_APP_DELAY else IOS_GENIE_CORNER_TO_HOME_DELAY
-        val surgeEnvelope = if (seconds < resetDelay) {
-            sin((seconds / resetDelay).coerceIn(0f, 1f) * PI * 0.5).toFloat()
-        } else {
-            exp(-((seconds - resetDelay) / (if (opening) 0.10f else 0.14f)).toDouble()).toFloat()
-        }.coerceIn(0f, 1f)
-        val dropletLimit = (minOf(maxW, h) * 0.48f) / kotlin.math.hypot(maxW.toDouble(), h.toDouble()).toFloat().coerceAtLeast(1f)
-        val surgeWeight = surgeEnvelope * (if (opening) 0.65f else 0.50f) * abs(lagDelta).coerceIn(0.2f, 1f)
-        val genieCorners = baseCorners.map { r ->
-            (r + (dropletLimit - r) * surgeWeight).coerceIn(0f, 0.5f)
-        }
-        val highlight = (surgeEnvelope * 0.85f).coerceIn(0f, 1f)
         return WindowPose(
-            x = posX,
-            y = posY,
-            width = maxW,
-            height = h,
-            ratio = h / maxW,
-            cornerRatios = genieCorners,
-            alpha = alpha.coerceIn(0f, 1f),
-            rotation = angle,
-            skewX = skewX,
-            skewY = skewY,
-            genieTopScale = topScale,
-            genieMidScale = midScale,
-            genieBotScale = botScale,
-            genieTopShift = topShift,
-            genieBotShift = botShift,
-            genieHighlight = highlight,
+            origin.x + (to.x - origin.x) * position + motion.x * moveTime,
+            origin.y + (to.y - origin.y) * position + motion.y * moveTime,
+            w, h, h / w, corners, alpha.coerceIn(0f, 1f), angle,
         )
     }
 

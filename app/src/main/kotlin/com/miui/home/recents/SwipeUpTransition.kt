@@ -31,6 +31,7 @@ import com.miui.home.home
 import com.miui.home.model.isLauncherTablet
 import com.miui.home.launcher.Launcher
 import com.miui.home.theme.ios.IOS_TRANSITION_ICON_ROUNDING
+import com.miui.home.theme.ios.IosGenieTransition
 
 /** Keep the launch, drag and return on one set of surfaces until the final destination is known. */
 class SwipeUpTransition(private val service: Service, private val showOverview: () -> Unit) {
@@ -289,9 +290,12 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         private var history = WindowHistory()
         private var motionKey = Any()
         private var flight: SurfaceAnimation? = null
+        private var genie: IosGenieTransition? = null
+        private var preCapturedTaskId = -1
+        @Volatile private var preCapturedBitmap: android.graphics.Bitmap? = null
         private var rotatingIcon: IconSurface? = null
         private var parked = false
-        private val animating get() = finishAnimation != null || flight?.running == true
+        private val animating get() = finishAnimation != null || flight?.running == true || genie?.running == true
         private var fromTask = false
         private var origin: ComponentName? = null
         private var originUser = android.os.Process.myUid() / 100000
@@ -358,7 +362,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 return
             }
             if (BuildConfig.DEBUG) Log.d(TAG, "Reverse task=$taskId at width=${history.current?.pose?.width}")
-            stopAnimator()
+            stopAnimator(pauseGenie = false)
             resuming = false
             fromTask = false
             if (app.overviewMotion.inline) app.overviewMotion.close()
@@ -444,6 +448,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     RecentsNavigation.update(runner, RecentsNavigation.DRAG)
                     bar.change(GestureBar.ATTACHED)
                     bar.change(GestureBar.READY)
+                    preCaptureForGenie()
                     val shift = slideFraction
                     if (shift == null) move(dragX, dragUp, fingerY) else slide(shift)
                     if (destination != null) settle()
@@ -552,7 +557,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 receiveSlide(next, requested)
                 return
             }
-            val sample = stopFollowing() ?: history.snapshot()
+            val sample = stopFollowing() ?: genie?.currentSample() ?: history.snapshot()
             if (next != null && next.id != taskId) parkReturn()
             stopAnimator()
             if (app.transitions.returning === this) app.transitions.returning = null
@@ -568,8 +573,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 return
             }
             val same = next.id == taskId && !parked
-            releaseFlight()
             if (!same) {
+                releaseFlight()
                 if (!parked) {
                     leash?.takeIf { it.isValid }?.let { transaction?.setVisibility(it, false) }
                     app.transitions.motion.clear(motionKey)
@@ -577,6 +582,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 }
                 history = WindowHistory()
                 lastTarget = null
+            } else if (genie == null) {
+                releaseFlight()
             }
             parked = false
             val prior = rotation
@@ -593,20 +600,20 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         override fun parkReturn(ready: (() -> Unit)?): Boolean {
             if (released || finishing || parked || destination != Destination.HOME || statusTarget != null) return false
             val target = lastTarget ?: return false
-            val frame = history.snapshot() ?: return false
+            val frame = genie?.currentSample() ?: history.snapshot() ?: return false
             val tx = SurfaceControl.Transaction()
-            val compositor = flight != null
+            val compositor = flight != null || genie != null
             stopAnimator(tx)
             // Freeze now. Waiting until the UI draw to stop SF would advance
             // the old window past the frame handed to the workspace.
-            if (compositor) tx.apply()
+            if (flight != null) tx.apply()
             releaseFlight(tx)
             leash?.takeIf { it.isValid }?.let { tx.setVisibility(it, false) }
             val homeFrame = rotation?.toHome(frame) ?: frame
             val local = if (compositor) homeFrame.pose else anchor?.translated(homeFrame.pose, inverse = true) ?: homeFrame.pose
             app.transitions.motion.finishIcon(motionKey, homeFrame.copy(pose = local), rotation?.toHome(target) ?: target,
                 rotation?.homeScreen ?: screen, anchor,
-                app.state.value?.durationScale ?: 1f)
+                app.state.value?.durationScale ?: 1f, ios = app.state.value?.iosAppearance == true)
             motionKey = Any()
             parked = true
             if (app.transitions.returning === this) app.transitions.returning = null
@@ -667,8 +674,14 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
 
         fun moveWithIcon() {
             if (released || destination != Destination.HOME || statusTarget != null) return
-            val animation = flight ?: return
             val target = anchor ?: return
+            val mesh = genie
+            if (mesh != null && mesh.running) {
+                val delta = target.movement()
+                mesh.setTargetOffset(delta.x, delta.y)
+                return
+            }
+            val animation = flight ?: return
             if (!animation.running) return
             val tx = SurfaceControl.Transaction()
             runCatching {
@@ -960,8 +973,19 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
 
         fun resumeDrag(nextX: Float): Boolean {
             if (released || finishing || docking || !animating || statusTarget != null || destination != Destination.APP) return false
-            val sample = history.snapshot() ?: return false
-            stopAnimator()
+            val activeGenie = genie
+            val sample = if (activeGenie != null) {
+                main.removeCallbacks(timeout)
+                val tx = transaction
+                val handed = if (tx != null) activeGenie.handoffToLiveWindow(tx, geometry) else activeGenie.currentSample()
+                genie = null
+                activeGenie.release(null)
+                handed ?: history.snapshot()
+            } else {
+                val snap = history.snapshot()
+                stopAnimator()
+                snap
+            } ?: return false
             inherited = sample
             RecentsNavigation.update(runner, RecentsNavigation.DRAG)
             app.transitions.motion.endContinuations()
@@ -990,7 +1014,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val py = y - delta.y
             val insideCell = px >= rect.left - side * .18f && px <= rect.right + side * .18f &&
                 py >= rect.top - side * .2f && py <= rect.bottom + side * .4f
-            val pose = history.current?.pose?.let { rotation?.toHome(it) ?: it }
+            val pose = (genie?.currentSample() ?: history.current)?.pose?.let { rotation?.toHome(it) ?: it }
             val movingIcon = pose != null && pose.alpha < .35f && pose.width <= side * 2.2f &&
                 kotlin.math.abs(px - pose.x) < pose.width * .5f && kotlin.math.abs(py - pose.y) < pose.height * .5f
             return target.takeIf { insideCell || movingIcon }
@@ -1017,9 +1041,41 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             return reopen()
         }
 
+        private fun preCaptureForGenie() {
+            if (app.state.value?.iosAppearance != true || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+            if (split != null || rotation != null || anchor?.widget != null) return
+            val window = leash ?: return
+            val id = taskId
+            if (id < 0 || id == preCapturedTaskId) return
+            clearPreCapture()
+            preCapturedTaskId = id
+            IosGenieTransition.preCapture(window, screen, id) { bmp ->
+                if (released || id != preCapturedTaskId) {
+                    if (bmp != null && !bmp.isRecycled) try { bmp.recycle() } catch (_: Throwable) {}
+                } else {
+                    preCapturedBitmap = bmp
+                }
+            }
+        }
+
+        private fun takePreCapture(id: Int): android.graphics.Bitmap? {
+            if (id != preCapturedTaskId) return null
+            val bmp = preCapturedBitmap
+            preCapturedBitmap = null
+            preCapturedTaskId = -1
+            return bmp
+        }
+
+        private fun clearPreCapture() {
+            preCapturedTaskId = -1
+            val old = preCapturedBitmap
+            preCapturedBitmap = null
+            if (old != null && !old.isRecycled) try { old.recycle() } catch (_: Throwable) {}
+        }
+
         private fun reopen(): Boolean {
             if (BuildConfig.DEBUG) Log.d(TAG, "Reopening closing task $taskId")
-            stopAnimator()
+            stopAnimator(pauseGenie = false)
             resuming = true
             destination = Destination.APP
             app.transitions.returning = null
@@ -1172,9 +1228,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             relativeY: Float,
         ): Boolean {
             // SfAnimDelegate.canUseSfMode uses the local driver for rotation.
-            // iOS 27 Genie warp deformation also runs on the local 120 Hz driver so SurfaceControl
-            // shear + AGSL IconOverlay funnel warp stay frame-locked.
-            if (ios || split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
+            if (split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
             val window = leash ?: return false
             val home = desktop ?: return false
             val pkg = packageName ?: return false
@@ -1184,7 +1238,56 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 if (rotatingIcon == null) rotatingIcon = IconSurface.create(app, pkg, home, bounds, tx, anchor)
                 return false
             }
-            val animation = flight ?: SurfaceAnimation.create(app, pkg, window, home, bounds, tx, anchor) ?: return false
+            val animation = flight ?: if (ios && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && anchor?.widget == null) {
+                val existingMesh = genie
+                val key = motionKey
+                val item = anchor
+                val id = taskId
+                val opening = goal == Destination.APP
+                val onDone: () -> Unit = {
+                    if (genie != null && motionKey === key) {
+                        if (goal == Destination.HOME) {
+                            finishReturn(syncWithWorkspace = true)
+                        } else {
+                            transaction?.let { finishTx ->
+                                genie?.finishOpen(finishTx)
+                                finishTx.apply()
+                            }
+                            complete(goal)
+                        }
+                    }
+                }
+                if (existingMesh != null && existingMesh.retarget(opening, speed, onDone)) {
+                    // Same-task mid-flight reversal: ALL 19 mesh springs + host viewport + corner + alpha
+                    // continue seamlessly from their exact live positions and velocities with ZERO flash!
+                    app.transitions.motion.window(key, id, pkg, existingMesh.currentSample()?.pose ?: source.pose,
+                        if (opening) 1f else 0f, surfaceIcon = true, target = item)
+                    app.transitions.motion.driveWorkspace()
+                    main.postDelayed(timeout, (spring.duration * 1000 * speed).toLong() + 650)
+                    return true
+                }
+                val preCap = if (!opening) takePreCapture(id) else null
+                val mesh = IosGenieTransition.create(app, pkg, window, home, screen, bounds, anchor, taskId, preCap)
+                if (mesh != null) {
+                    genie = mesh
+                    return runCatching {
+                        for (wall in wallpapers) if (wall.isValid) tx.setVisibility(wall, true).setAlpha(wall, 1f)
+                        tx.setVisibility(home, true).setAlpha(home, 1f)
+                        app.transitions.motion.window(key, id, pkg, source.pose, source.blur,
+                            surfaceIcon = true, target = item)
+                        app.transitions.motion.driveWorkspace()
+                        mesh.start(tx, source, end, opening, speed, onDone)
+                        main.postDelayed(timeout, (spring.duration * 1000 * speed).toLong() + 650)
+                        true
+                    }.getOrElse {
+                        Log.w(TAG, "Falling back from GPU Genie mesh", it)
+                        releaseFlight()
+                        false
+                    }
+                }
+                SurfaceAnimation.create(app, pkg, window, home, bounds, tx, anchor)
+            } else SurfaceAnimation.create(app, pkg, window, home, bounds, tx, anchor)
+            if (animation == null) return false
             flight = animation
             val item = anchor
             val id = taskId
@@ -1222,6 +1325,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             if (tx == null) return
             rotatingIcon?.release(tx)
             rotatingIcon = null
+            genie?.release(tx)
+            genie = null
             flight?.release(tx)
             flight = null
         }
@@ -1333,9 +1438,12 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             overviewDrag = null
         }
 
-        private fun stopAnimator(tx: SurfaceControl.Transaction? = transaction) {
+        private fun stopAnimator(tx: SurfaceControl.Transaction? = transaction, pauseGenie: Boolean = true) {
             main.removeCallbacks(timeout)
             tx?.let { flight?.stop(it) }
+            // Pause Genie without hiding meshSurfaceControl so retarget / parkReturn / finishReturn
+            // keeps the frozen silhouette on screen until the replacement transaction commits.
+            if (pauseGenie) genie?.pause()
             finishAnimation?.removeAllListeners()
             finishAnimation?.removeAllUpdateListeners()
             finishAnimation?.cancel()
@@ -1345,6 +1453,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         private fun dispose() {
             if (released) return
             released = true
+            clearPreCapture()
             requestedSlide?.ready?.invoke()
             requestedSlide = null
             stopFollowing()

@@ -11,6 +11,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -30,23 +32,29 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
+import com.miui.home.HomeHaptics
 import com.miui.home.R
 import com.miui.home.model.HomeState
 import com.miui.home.model.Preference
@@ -55,11 +63,11 @@ import com.miui.home.ui.Interactions
 import com.miui.home.ui.LocalHomeInk
 import com.miui.home.ui.Panel
 import com.miui.home.ui.at
-import com.miui.home.ui.pressScale
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioPageControl
 import io.github.neoruaa.glasmio.ui.GlasmioPageControlBackgroundStyle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -107,9 +115,15 @@ internal fun IosSearchAndPageIndicator(
     homePageCount: Int,
 ) {
     val scope = rememberCoroutineScope()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val logicalSign = if (rtl) -1 else 1
     var paging by remember { mutableStateOf(false) }
-    LaunchedEffect(pager.isScrollInProgress, ui.pagingDrag) {
-        if (pager.isScrollInProgress || ui.pagingDrag) {
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubPage by remember { mutableStateOf<Int?>(null) }
+    var pressing by remember { mutableStateOf(false) }
+    var scrubJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(pager.isScrollInProgress, ui.pagingDrag, scrubbing) {
+        if (pager.isScrollInProgress || ui.pagingDrag || scrubbing) {
             paging = true
         } else if (paging) {
             delay(1100L)
@@ -117,94 +131,189 @@ internal fun IosSearchAndPageIndicator(
         }
     }
     val showSearchPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing
-    val showDots = ui.editing || !showSearchPill || paging
+    val showDots = ui.editing || !showSearchPill || paging || scrubbing
     val revealDots by animateFloatAsState(
         targetValue = if (showDots) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
         label = "iOS page indicator morph",
     )
+    val pillScale by animateFloatAsState(
+        targetValue = when {
+            scrubbing -> 1.06f
+            pressing && showSearchPill && !showDots -> 0.94f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+        label = "iOS page indicator scale",
+    )
     val unit = metrics.unit / metrics.density
-    val barHeight = (30f * unit).dp
+    val hitHeight = (44f * unit).dp
     val y = metrics.indicatorY
     val ink = LocalHomeInk.current
-    val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, (homePageCount - 1).coerceAtLeast(0))
-    val offsetFraction = if (pager.currentPage - pageOffset in 0 until homePageCount) {
-        pager.currentPageOffsetFraction
-    } else 0f
+    val lastHomePage = (homePageCount - 1).coerceAtLeast(0)
+    val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, lastHomePage)
+    val offsetFraction = if (scrubbing) 0f
+        else if (pager.currentPage - pageOffset in 0 until homePageCount) pager.currentPageOffsetFraction
+        else 0f
+
+    val latestShowDots by rememberUpdatedState(showDots)
+    val latestShowSearchPill by rememberUpdatedState(showSearchPill)
+    val latestCurrentHomePage by rememberUpdatedState(currentHomePage)
+    val latestEditing by rememberUpdatedState(ui.editing)
+
+    fun scrollToHomePage(target: Int, haptic: Boolean) {
+        val clamped = target.coerceIn(0, lastHomePage)
+        if (haptic) ui.home.haptics.play(HomeHaptics.Effect.SELECT)
+        scrubJob?.cancel()
+        scrubJob = scope.launch {
+            val dest = (clamped + pageOffset).coerceIn(0, pager.pageCount - 1)
+            pager.animateScrollToPage(dest, animationSpec = spring(dampingRatio = 0.92f, stiffness = 520f))
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .offset { IntOffset(0, (y - 15f * metrics.unit).roundToInt()) }
-            .height(barHeight),
+            .offset { IntOffset(0, (y - 22f * metrics.unit).roundToInt()) }
+            .height(hitHeight),
         contentAlignment = Alignment.Center,
     ) {
         // iOS 27 shares a single Clear Liquid Glass capsule between the Search pill and page dots.
-        val pillClickable = showSearchPill && !showDots
-        IosGlassChrome(
+        // Dragging horizontally anywhere across the capsule scrubs continuously across Home pages
+        // (even starting from the Search pill state), matching `SBIconListPageControl` / `UIPageControl`.
+        Box(
             modifier = Modifier
-                .height((29f * unit).dp)
-                .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 460f))
-                .then(if (pillClickable) Modifier.pressScale { ui.showSearch() } else Modifier),
-            shape = ContinuousCapsule,
-            material = NavigationGlassMaterial.Clear,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (showSearchPill && revealDots < 0.995f) {
-                    val pillAlpha = (1f - revealDots).coerceIn(0f, 1f)
-                    Row(
-                        modifier = Modifier
-                            .padding(horizontal = (11.5f * unit).dp)
-                            .graphicsLayer {
-                                alpha = pillAlpha
-                                scaleX = 1f - 0.10f * revealDots
-                                scaleY = scaleX
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy((3f * unit).dp),
-                    ) {
-                        val contentTint = ink.copy(alpha = 0.88f)
-                        SfIcon(
-                            systemName = "magnifyingglass",
-                            contentDescription = null,
-                            size = (12f * unit).dp,
-                            tint = contentTint,
-                        )
-                        Text(
-                            text = stringResource(R.string.search),
-                            color = contentTint,
-                            fontSize = (12f * unit).sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                if (showDots || revealDots > 0.005f) {
-                    val dotsAlpha = revealDots.coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = (8f * unit).dp)
-                            .graphicsLayer {
-                                alpha = dotsAlpha
-                                scaleX = 0.88f + 0.12f * revealDots
-                                scaleY = scaleX
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        GlasmioPageControl(
-                            numberOfPages = homePageCount.coerceAtLeast(1),
-                            currentPage = currentHomePage,
-                            pageOffset = offsetFraction,
-                            onPageChange = { target ->
-                                scope.launch {
-                                    val dest = (target + pageOffset).coerceIn(0, pager.pageCount - 1)
-                                    pager.animateScrollToPage(dest)
+                .height(hitHeight)
+                .pointerInput(homePageCount, pageOffset, logicalSign) {
+                    val pitchPx = 17.667.dp.toPx().coerceAtLeast(1f)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val startPage = latestCurrentHomePage
+                        val dotsAtDown = latestShowDots
+                        val searchAtDown = latestShowSearchPill
+                        val editingAtDown = latestEditing
+                        val canScrub = homePageCount > 1
+                        var dragged = false
+                        var requestedPage = startPage
+                        pressing = true
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (event.changes.size > 1) break
+                                val moved = change.position - down.position
+                                if (!dragged && moved.getDistance() >= viewConfiguration.touchSlop) {
+                                    if (canScrub && abs(moved.x) > abs(moved.y)) {
+                                        dragged = true
+                                        scrubbing = true
+                                        scrubPage = startPage
+                                        paging = true
+                                        change.consume()
+                                    } else {
+                                        // Vertical drag: leave unconsumed for desktop gestures (e.g. pull-down search).
+                                        break
+                                    }
                                 }
-                            },
-                            backgroundStyle = GlasmioPageControlBackgroundStyle.Minimal,
-                            currentPageIndicatorTintColor = ink,
-                            pageIndicatorTintColor = ink.copy(alpha = 0.38f),
-                        )
+                                if (dragged) {
+                                    val deltaPages = (moved.x * logicalSign / pitchPx).roundToInt()
+                                    val target = (startPage + deltaPages).coerceIn(0, lastHomePage)
+                                    if (target != requestedPage) {
+                                        requestedPage = target
+                                        scrubPage = target
+                                        scrollToHomePage(target, haptic = true)
+                                    }
+                                    change.consume()
+                                }
+                                if (!change.pressed) {
+                                    if (!dragged) {
+                                        change.consume()
+                                        when {
+                                            editingAtDown -> ui.panel = Panel.PAGES
+                                            !dotsAtDown && searchAtDown -> ui.showSearch()
+                                            dotsAtDown && canScrub -> {
+                                                val side = (change.position.x - size.width * 0.5f) * logicalSign
+                                                val step = if (side >= 0f) 1 else -1
+                                                val next = (startPage + step).coerceIn(0, lastHomePage)
+                                                if (next != startPage) scrollToHomePage(next, haptic = true)
+                                            }
+                                        }
+                                    }
+                                    break
+                                }
+                            }
+                        } finally {
+                            pressing = false
+                            scrubbing = false
+                            scrubPage = null
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            IosGlassChrome(
+                modifier = Modifier
+                    .height((29f * unit).dp)
+                    .graphicsLayer {
+                        scaleX = pillScale
+                        scaleY = pillScale
+                    }
+                    .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 460f)),
+                shape = ContinuousCapsule,
+                material = NavigationGlassMaterial.Clear,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (showSearchPill && revealDots < 0.995f) {
+                        val pillAlpha = (1f - revealDots).coerceIn(0f, 1f)
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = (11.5f * unit).dp)
+                                .graphicsLayer {
+                                    alpha = pillAlpha
+                                    scaleX = 1f - 0.10f * revealDots
+                                    scaleY = scaleX
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((3f * unit).dp),
+                        ) {
+                            val contentTint = ink.copy(alpha = 0.88f)
+                            SfIcon(
+                                systemName = "magnifyingglass",
+                                contentDescription = null,
+                                size = (12f * unit).dp,
+                                tint = contentTint,
+                            )
+                            Text(
+                                text = stringResource(R.string.search),
+                                color = contentTint,
+                                fontSize = (12f * unit).sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (showDots || revealDots > 0.005f) {
+                        val dotsAlpha = revealDots.coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = (8f * unit).dp)
+                                .graphicsLayer {
+                                    alpha = dotsAlpha
+                                    scaleX = 0.88f + 0.12f * revealDots
+                                    scaleY = scaleX
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            GlasmioPageControl(
+                                numberOfPages = homePageCount.coerceAtLeast(1),
+                                currentPage = scrubPage ?: currentHomePage,
+                                pageOffset = offsetFraction,
+                                onPageChange = { target -> scrollToHomePage(target, haptic = true) },
+                                allowsContinuousInteraction = false,
+                                backgroundStyle = GlasmioPageControlBackgroundStyle.Minimal,
+                                currentPageIndicatorTintColor = ink,
+                                pageIndicatorTintColor = ink.copy(alpha = 0.38f),
+                            )
+                        }
                     }
                 }
             }
