@@ -17,18 +17,18 @@ internal const val IOS_OPEN_EDGE_RESPONSE = 0.34
 internal const val IOS_CRITICALLY_DAMPED_DAMPING = 1.0
 internal const val IOS_CRITICALLY_DAMPED_RESPONSE = 0.336
 
-internal const val IOS_CLOSE_LAYOUT_DAMPING = 1.1
-internal const val IOS_CLOSE_SCALE_DAMPING = 0.84
-internal const val IOS_CLOSE_SCALE_RESPONSE = 0.55
+internal const val IOS_CLOSE_LAYOUT_DAMPING = 1.0
+internal const val IOS_CLOSE_SCALE_DAMPING = 0.88
+internal const val IOS_CLOSE_SCALE_RESPONSE = 0.48
 
 internal const val IOS_OVERVIEW_DAMPING = 0.94
 internal const val IOS_OVERVIEW_RESPONSE = 0.531
 
-internal const val IOS_BACKDROP_BLUR_DAMPING = 0.776
-internal const val IOS_BACKDROP_BLUR_RESPONSE = 0.574
+internal const val IOS_BACKDROP_BLUR_DAMPING = 0.95
+internal const val IOS_BACKDROP_BLUR_RESPONSE = 0.36
 
-internal const val IOS_HOME_SCALE_DAMPING = 0.88
-internal const val IOS_HOME_SCALE_RESPONSE = 0.70
+internal const val IOS_HOME_SCALE_DAMPING = 1.15
+internal const val IOS_HOME_SCALE_RESPONSE = 0.42
 
 internal const val IOS_WALLPAPER_SCALE_DAMPING = 1.3
 internal const val IOS_WALLPAPER_SCALE_RESPONSE = 0.75
@@ -66,7 +66,7 @@ internal fun iosOpenResponse(relativeY: Double): Double {
 
 internal fun iosCloseLayoutResponse(relativeY: Double): Double {
     val y = relativeY.coerceIn(0.0, 1.0)
-    return 0.425 - 0.05 * y
+    return 0.38 - 0.025 * y
 }
 
 internal fun iosClosePositionDamping(relativeY: Double): Double {
@@ -76,7 +76,12 @@ internal fun iosClosePositionDamping(relativeY: Double): Double {
 
 internal fun iosClosePositionResponse(relativeY: Double): Double {
     val y = relativeY.coerceIn(0.0, 1.0)
-    return 0.45 + 0.10 * y
+    return 0.45 + 0.05 * y
+}
+
+internal fun iosCloseScaleResponse(relativeY: Double): Double {
+    val y = relativeY.coerceIn(0.0, 1.0)
+    return 0.46 + 0.04 * y
 }
 
 internal fun iosDeckMagnification(depth: Float): Float =

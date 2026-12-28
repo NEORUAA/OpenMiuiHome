@@ -6,9 +6,16 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,9 +53,6 @@ import com.miui.home.ui.StackWidgetContent
 import com.miui.home.ui.at
 import com.miui.home.widget.Weather
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
-import io.github.neoruaa.glasmio.ui.GlasmioPageControl
-import io.github.neoruaa.glasmio.ui.GlasmioPageControlBackgroundStyle
-import io.github.neoruaa.glasmio.ui.GlasmioPageControlDirection
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -105,7 +109,7 @@ internal fun IosWidgetStack(
             IosGlassChrome(
                 modifier = modifier,
                 shape = shape,
-                material = NavigationGlassMaterial.RegularMedium,
+                material = NavigationGlassMaterial.Clear,
             ) {
                 Box(Modifier.fillMaxSize().clip(shape)) {
                     StackWidgetContent(ui, members.first(), width, height, now, weather)
@@ -146,7 +150,6 @@ internal fun IosWidgetStack(
 
     val cardHeightPx = (height.value * ui.geometry.density).coerceAtLeast(1f)
     val unit = ui.geometry.unit
-    val ink = LocalHomeInk.current
 
     fun commitStep(step: Int, velocityY: Float) {
         scope.launch {
@@ -262,7 +265,7 @@ internal fun IosWidgetStack(
             IosGlassChrome(
                 modifier = Modifier.fillMaxSize(),
                 shape = shape,
-                material = NavigationGlassMaterial.RegularMedium,
+                material = NavigationGlassMaterial.Clear,
             ) {
                 Box(Modifier.fillMaxSize().clip(shape)) {
                     // Incoming adjacent widget during vertical swipe
@@ -319,31 +322,54 @@ internal fun IosWidgetStack(
                     }
                 }
             }
+        }
 
-            // Trailing vertical iOS 27.2 page control (`stackPageControlScale = 0.65`)
-            if (pageControlAlpha > 0.01f) {
-                Box(
+        // Trailing vertical iOS 27.2 Smart Stack indicator placed outside `captureWidget` so it is
+        // never clipped to the widget silhouette (`SBHWidgetStackViewController._updatePageControl`).
+        if (pageControlAlpha > 0.01f) {
+            val metrics = ui.geometry
+            val widgetRect = metrics.desktopBounds(stack, metrics.showLabel(stack)).translate(-cell.topLeft)
+            val pillWidthDp = 12.dp
+            val pillWidthPx = pillWidthDp.value * density
+            val pillCenterX = minOf(
+                widgetRect.right + 7f * density,
+                metrics.size.width - cell.left - pillWidthPx * 0.5f - 4f * density,
+            )
+            val dotSize = 5.dp
+            val dotGap = 5.dp
+            val visibleCount = members.size.coerceAtMost(8)
+            val pillHeightPx = (visibleCount * dotSize.value + (visibleCount - 1) * dotGap.value + 10f) * density
+            IosGlassChrome(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (pillCenterX - pillWidthPx * 0.5f).roundToInt(),
+                            (widgetRect.center.y - pillHeightPx * 0.5f).roundToInt(),
+                        )
+                    }
+                    .width(pillWidthDp)
+                    .graphicsLayer { alpha = pageControlAlpha },
+                shape = ContinuousCapsule,
+                material = NavigationGlassMaterial.Clear,
+            ) {
+                Column(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .offset { IntOffset((12f * density).roundToInt(), 0) }
-                        .graphicsLayer {
-                            alpha = pageControlAlpha
-                            scaleX = 0.65f
-                            scaleY = 0.65f
-                        },
+                        .background(Color.Black.copy(alpha = 0.20f), ContinuousCapsule)
+                        .padding(vertical = 5.dp, horizontal = 3.5.dp),
+                    verticalArrangement = Arrangement.spacedBy(dotGap),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    GlasmioPageControl(
-                        numberOfPages = members.size,
-                        currentPage = activeIndex,
-                        onPageChange = { target ->
-                            val step = target - activeIndex
-                            if (step != 0) commitStep(step, 0f)
-                        },
-                        direction = GlasmioPageControlDirection.TopToBottom,
-                        backgroundStyle = GlasmioPageControlBackgroundStyle.Prominent,
-                        currentPageIndicatorTintColor = ink,
-                        pageIndicatorTintColor = ink.copy(alpha = 0.36f),
-                    )
+                    repeat(visibleCount) { idx ->
+                        val selected = idx == activeIndex.coerceIn(0, visibleCount - 1)
+                        Box(
+                            Modifier
+                                .size(dotSize)
+                                .background(
+                                    Color.White.copy(alpha = if (selected) 1f else 0.38f),
+                                    CircleShape,
+                                ),
+                        )
+                    }
                 }
             }
         }

@@ -1,7 +1,6 @@
 package com.miui.home.theme.ios
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,8 +9,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -20,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.miui.home.ui.drawWallpaper
 import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
@@ -39,7 +37,13 @@ internal fun IosWallpaperBackdropHost(
     wallpaperScale: () -> Float,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    GlasmioTheme(isDark = isDark) {
+    GlasmioTheme(
+        isDark = isDark,
+        appearance = GlassAppearance(
+            liquidGlassEnabled = true,
+            adaptiveColorScheme = true,
+        ),
+    ) {
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
             sampledContent = {
@@ -54,12 +58,7 @@ internal fun IosWallpaperBackdropHost(
                         drawWallpaper(wallpaperImage)
                     }
                 } else {
-                    val colors = if (isDark) {
-                        listOf(Color(0xFF141824), Color(0xFF1E263A), Color(0xFF10131C))
-                    } else {
-                        listOf(Color(0xFF6B8DD6), Color(0xFF8E9EAB), Color(0xFF4B6CB7))
-                    }
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(colors)))
+                    Box(Modifier.fillMaxSize())
                 }
             },
             overlayContent = {
@@ -71,12 +70,13 @@ internal fun IosWallpaperBackdropHost(
     }
 }
 
-/** Shared Liquid Glass surface helper for iOS 27.2 desktop chrome. */
+/** Shared Clear Liquid Glass surface helper for iOS 27.2 desktop chrome. */
 @Composable
 internal fun IosGlassChrome(
     modifier: Modifier = Modifier,
     shape: Shape = ContinuousRoundedRectangle(24.dp),
-    material: NavigationGlassMaterial = NavigationGlassMaterial.RegularMedium,
+    material: NavigationGlassMaterial = NavigationGlassMaterial.Clear,
+    frostRadius: Dp? = null,
     contentAlignment: Alignment = Alignment.Center,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit = {},
@@ -85,6 +85,7 @@ internal fun IosGlassChrome(
         modifier = modifier,
         shape = shape,
         material = material,
+        frostRadius = frostRadius,
         contentAlignment = contentAlignment,
         onClick = onClick,
         content = content,

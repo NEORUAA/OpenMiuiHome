@@ -12,14 +12,14 @@ import com.miui.home.BuildConfig
 import com.miui.home.HomeApplication
 import com.miui.home.theme.ios.IOS_CLOSE_LAYOUT_DAMPING
 import com.miui.home.theme.ios.IOS_CLOSE_SCALE_DAMPING
-import com.miui.home.theme.ios.IOS_CLOSE_SCALE_RESPONSE
-import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_DAMPING
-import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_RESPONSE
+import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
 import com.miui.home.theme.ios.IOS_OPEN_DAMPING
 import com.miui.home.theme.ios.iosCloseLayoutResponse
 import com.miui.home.theme.ios.iosClosePositionDamping
 import com.miui.home.theme.ios.iosClosePositionResponse
+import com.miui.home.theme.ios.iosCloseScaleResponse
 import com.miui.home.theme.ios.iosOpenResponse
+import com.miui.home.ui.ICON_BLOOM_RADIUS
 import com.miui.home.ui.surfaceIcon
 import java.lang.reflect.Proxy
 import java.time.LocalDateTime
@@ -58,15 +58,15 @@ internal fun surfaceParameters(
         if (opening) IOS_OPEN_DAMPING.toFloat() else IOS_CLOSE_SCALE_DAMPING.toFloat()
     } else if (opening) 1.1f else .9f
     val dimensionResponse = if (ios) {
-        if (opening) movementResponse else IOS_CLOSE_SCALE_RESPONSE.toFloat()
+        if (opening) movementResponse else iosCloseScaleResponse(y).toFloat()
     } else if (opening) .30f else .50f
     val cornerDamping = if (ios) {
-        if (opening) IOS_CRITICALLY_DAMPED_DAMPING.toFloat() else IOS_CLOSE_LAYOUT_DAMPING.toFloat()
+        if (opening) IOS_OPEN_DAMPING.toFloat() else IOS_CLOSE_LAYOUT_DAMPING.toFloat()
     } else if (opening) 1.1f else 1f
     val cornerResponse = if (ios) {
-        if (opening) IOS_CRITICALLY_DAMPED_RESPONSE.toFloat() else iosCloseLayoutResponse(y).toFloat()
+        if (opening) movementResponse else iosCloseLayoutResponse(y).toFloat()
     } else if (opening) .30f else .35f
-    val opacityResponse = if (ios) (if (opening) .25f else .314f) else (if (opening) .30f else .45f)
+    val opacityResponse = if (opening) .30f else .45f
     spring(from.x, end.x, velocity.x, movement, movementResponse, threshold)
     spring(from.y, end.y, velocity.y, movement, movementResponse, threshold)
     spring(from.width, end.width, velocity.width, dimension, dimensionResponse, threshold * 4f)
@@ -330,7 +330,8 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val wid
             var layer: SurfaceControl? = null
             return runCatching {
                 val scaled = if (widget == null) {
-                    surfaceIcon(bitmap, side, app.widgetMaterials.material.value.glass)
+                    val corner = if (app.state.value?.iosAppearance == true) IOS_ICON_CORNER_RATIO else ICON_BLOOM_RADIUS
+                    surfaceIcon(bitmap, side, app.widgetMaterials.material.value.glass, corner)
                 } else bitmap
                 val hardware = if (scaled.config == Bitmap.Config.HARDWARE) scaled
                     else scaled.copy(Bitmap.Config.HARDWARE, false) ?: return null

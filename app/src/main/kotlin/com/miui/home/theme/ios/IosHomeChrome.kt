@@ -78,7 +78,7 @@ internal fun IosDockPlatter(
     IosGlassChrome(
         modifier = modifier.at(ios.dockRect, metrics),
         shape = ContinuousRoundedRectangle(radiusDp),
-        material = NavigationGlassMaterial.RegularLarge,
+        material = NavigationGlassMaterial.Clear,
     )
 }
 
@@ -151,14 +151,14 @@ internal fun IosSearchAndPageIndicator(
                     }
                     .pressScale { ui.showSearch() },
                 shape = ContinuousCapsule,
-                material = NavigationGlassMaterial.RegularSmall,
+                material = NavigationGlassMaterial.Clear,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = (11.5f * unit).dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy((3f * unit).dp),
                 ) {
-                    val contentTint = ink.copy(alpha = 0.78f)
+                    val contentTint = ink.copy(alpha = 0.88f)
                     SfIcon(
                         systemName = "magnifyingglass",
                         contentDescription = null,
@@ -283,7 +283,7 @@ internal fun IosEditRemoveBadge(
             .size(24.dp)
             .semantics { contentDescription = label },
         shape = ContinuousCapsule,
-        material = NavigationGlassMaterial.RegularSmall,
+        material = NavigationGlassMaterial.Clear,
         onClick = onRemove,
     ) {
         SfIcon(
@@ -316,7 +316,7 @@ internal fun IosEditOverlayBar(
         IosGlassChrome(
             modifier = Modifier.size(width = 58.dp, height = 30.dp),
             shape = ContinuousCapsule,
-            material = NavigationGlassMaterial.RegularSmall,
+            material = NavigationGlassMaterial.Clear,
             onClick = { ui.panel = Panel.WIDGETS },
         ) {
             SfIcon(
@@ -329,7 +329,7 @@ internal fun IosEditOverlayBar(
         IosGlassChrome(
             modifier = Modifier.height(30.dp),
             shape = ContinuousCapsule,
-            material = NavigationGlassMaterial.RegularSmall,
+            material = NavigationGlassMaterial.Clear,
             onClick = { ui.homePressed() },
         ) {
             Text(

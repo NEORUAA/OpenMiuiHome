@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import com.kyant.capsule.ContinuousCapsule
+import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
@@ -78,6 +79,8 @@ import com.miui.home.model.ItemType
 import com.miui.home.model.ThemeIcons
 import com.miui.home.widget.currentTime
 import com.miui.home.model.parsedIntent
+import com.miui.home.theme.ios.IosGlassChrome
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import com.miui.home.model.secondPackage
 import com.miui.home.model.horizontalSplit
 import com.miui.home.model.toIconBitmap
@@ -483,8 +486,9 @@ fun FolderIcon(
     prediction: Boolean? = null,
     onOpen: () -> Unit
 ) {
-    if (metrics.ios) {
-        IosFolderIcon(folder, children, catalog, width, height, modifier, badges, onOpen)
+    if (metrics.ios && folder.type == ItemType.FOLDER) {
+        val preview = folderPreview(folder, children, catalog, prediction)
+        IosFolderIcon(folder, preview, catalog, width, height, modifier, interaction, badges, onOpen)
         return
     }
     val preview = folderPreview(folder, children, catalog, prediction)
@@ -520,7 +524,7 @@ fun FolderIcon(
         val corner = workspaceRadius(folder, width, height)
         val radius = if (editing) animateDpAsState(corner, spring(.85f, 510f), label = "Folder radius").value
             else corner
-        WorkspaceGlass(Modifier.fillMaxSize().clickable(onClick = onOpen), radius, compactFolder = slots.small) {
+        val folderContent: @Composable BoxScope.() -> Unit = {
             repeat(slots.visible) { index ->
                 val goal = slots.icon(index)
                 val rect = if (editing) animateRectAsState(goal, spring(.85f, 510f), label = "Folder preview").value
@@ -538,6 +542,21 @@ fun FolderIcon(
                 AppIcon(entry, (rect.width / density).dp, action, item)
             }
         }
-        if (total > 0) Badge(total, minOf(60.dp, width, height))
+        if (metrics.ios) {
+            IosGlassChrome(
+                modifier = Modifier.fillMaxSize(),
+                shape = ContinuousRoundedRectangle(radius),
+                material = NavigationGlassMaterial.Clear,
+                contentAlignment = Alignment.TopStart,
+                onClick = onOpen,
+                content = folderContent,
+            )
+        } else {
+            WorkspaceGlass(Modifier.fillMaxSize().clickable(onClick = onOpen), radius, compactFolder = slots.small, content = folderContent)
+        }
+        if (total > 0) {
+            if (metrics.ios) IosNotificationBadge(total, minOf(60.dp, width, height))
+            else Badge(total, minOf(60.dp, width, height))
+        }
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -37,6 +38,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.miui.home.R
 import com.miui.home.BuildConfig
@@ -176,6 +179,7 @@ private fun WorkspaceSurface(
     val pager = rememberPagerState(initialPage = defaultPage) { count }
     val fling = remember(pager, metrics.unit) { WorkspaceFling(pager, metrics.unit) }
     val page = space.screens.getOrNull(pager.currentPage - offset) ?: if (pager.currentPage < offset) -1L else space.nextScreen
+    SideEffect { ui.inAppLibrary = hasAppLibrary && pager.currentPage == appLibraryPage }
     val scope = rememberCoroutineScope()
     val duration = (320 * state.durationScale).roundToInt()
     val folder = space.items.firstOrNull { it.id == ui.folderId && it.isFolder }
@@ -244,8 +248,28 @@ private fun WorkspaceSurface(
         derivedStateOf { overview.inline || overview.drag != null || overviewProgress > .003f }
     }
     val backgroundBlur = { maxOf(layer.blur, overviewProgress.coerceIn(0f, 1f)) }
-    val overviewDock = metrics.tablet && (state.laptop ||
-        !ui.home.navigationActions.options.collectAsStateWithLifecycle().value.buttons)
+    val navOptions by ui.home.navigationActions.options.collectAsStateWithLifecycle()
+    val overviewDock = metrics.tablet && (state.laptop || !navOptions.buttons)
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val hideIosGestureBar = activity.primary && metrics.ios && !navOptions.buttons && !overview.inline && !activity.pickingGrid
+    LaunchedEffect(activity.window, hideIosGestureBar, windowFocused) {
+        if (!activity.primary) return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        if (hideIosGestureBar) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+        }
+    }
+    DisposableEffect(activity.window, hideIosGestureBar) {
+        onDispose {
+            if (hideIosGestureBar) {
+                WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                    .show(WindowInsetsCompat.Type.navigationBars())
+            }
+        }
+    }
     val stackBlur = { stackPanel?.frame?.background ?: 0f }
     val automatic = state.laptop || state.get(Preference.DRAWER_COLOR) == "system"
     val menuEffect = { maxOf(menuBlur, if (automatic) ui.drawerProgress else 0f).coerceIn(0f, 1f) }
@@ -509,7 +533,7 @@ private fun WorkspaceSurface(
     val folderFallback = { if (folderFilter) 0f else folderMotion.backdrop }
     val wallpaperRadius = {
         val menu = if (ui.menuAnchor != null) 18f else 46f
-        val overlayBlur = maxOf(60f * maxOf(folderFallback(), stackBlur()), menu * menuEffect())
+        val overlayBlur = maxOf(60f * maxOf(folderFallback(), stackBlur()), menu * menuEffect(), 26f * libraryProgress)
         maxOf(restingBlur, overlayBlur, if (sceneBlur) 0f else 42f * backgroundBlur())
     }
     if (wallpaper != null && !ui.home.wallpaperMotion.scrolling) {

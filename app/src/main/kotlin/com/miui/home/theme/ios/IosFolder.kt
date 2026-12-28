@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -57,7 +59,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.miui.home.R
 import com.miui.home.launcher.badgeKey
@@ -71,7 +72,6 @@ import com.miui.home.ui.FolderMotion
 import com.miui.home.ui.Geometry
 import com.miui.home.ui.IconLabel
 import com.miui.home.ui.Interactions
-import com.miui.home.ui.LocalHomeInk
 import com.miui.home.ui.itemBounds
 import com.miui.home.ui.itemTitle
 import com.miui.home.ui.rememberVisibleChildren
@@ -83,8 +83,8 @@ import io.github.neoruaa.glasmio.ui.GlasmioPageControlBackgroundStyle
 import kotlinx.coroutines.launch
 
 /**
- * Closed iOS 27.2 folder icon (`SBFolderIconImageView.applyGlass` +
- * `configureFolderIconConfiguration`: 3x3 mini-grid with 10.25/64 cell & 2.75/64 gap ratios).
+ * Compact 1x1 iOS 27.2 folder icon (`SBFolderIconImageView.applyGlass` +
+ * `configureFolderIconConfiguration`: 3x3 mini-grid on Clear Liquid Glass).
  */
 @Composable
 internal fun IosFolderIcon(
@@ -94,15 +94,39 @@ internal fun IosFolderIcon(
     width: Dp,
     height: Dp,
     modifier: Modifier = Modifier,
+    interaction: Interactions? = null,
     badges: Map<String, Int> = emptyMap(),
     onOpen: () -> Unit,
 ) {
+    val density = LocalDensity.current.density
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val side = minOf(width, height)
     val radius = side * IOS_ICON_CORNER_RATIO
     val miniCell = side * (10.25f / 64f)
     val miniGap = side * (2.75f / 64f)
     val gridSpan = miniCell * 3f + miniGap * 2f
     val padding = ((side - gridSpan) / 2f).coerceAtLeast(3.dp)
+    if (interaction != null) {
+        DisposableEffect(interaction, folder.id, children, width, height, density, rtl) {
+            val cellPx = miniCell.value * density
+            val gapPx = miniGap.value * density
+            val startX = ((width.value - gridSpan.value) * 0.5f).coerceAtLeast(3f) * density
+            val startY = ((height.value - gridSpan.value) * 0.5f).coerceAtLeast(3f) * density
+            val widthPx = width.value * density
+            val positions = buildMap {
+                for (idx in 0 until minOf(9, children.size)) {
+                    val col = idx % 3
+                    val row = idx / 3
+                    val rawX = startX + col * (cellPx + gapPx)
+                    val x = if (rtl) widthPx - rawX - cellPx else rawX
+                    val y = startY + row * (cellPx + gapPx)
+                    put(children[idx].id, Rect(x, y, x + cellPx, y + cellPx))
+                }
+            }
+            interaction.folderPreviews[folder.id] = positions
+            onDispose { interaction.folderPreviews.remove(folder.id, positions) }
+        }
+    }
     val totalBadges = remember(children, badges, catalog) {
         if (badges.isEmpty()) 0 else children.mapNotNull { catalog.resolve(it) }
             .distinctBy { it.packageName to it.key.profile }
@@ -112,7 +136,7 @@ internal fun IosFolderIcon(
         IosGlassChrome(
             modifier = Modifier.fillMaxSize(),
             shape = ContinuousRoundedRectangle(radius),
-            material = NavigationGlassMaterial.RegularSmall,
+            material = NavigationGlassMaterial.Clear,
             onClick = onOpen,
         ) {
             Column(
@@ -142,9 +166,10 @@ internal fun IosFolderIcon(
 /**
  * Expanded iOS 27.2 `SBFloatyFolderView`:
  * - Centered 34 pt editable folder title positioned 16 pt above the folder card
- * - Square Liquid Glass folder card with 38 pt continuous corner radius
- * - 3x3 horizontal paged app grid (9 icons per page) with bottom `GlasmioPageControl`
- * - Smooth spring zoom from the folder icon (`SBHFolderOpenSettings`: ζ = 1.0, response = 0.34 s)
+ * - Clear Liquid Glass folder card (`38 pt` continuous corner radius) with balanced 3x3 paged grid
+ * - Page indicator dots positioned cleanly below the folder card (`SBFloatyFolderView`)
+ * - Full open & close spring zoom morph from/to the desktop folder icon (`SBHFolderOpenSettings`
+ *   / `SBHFolderCloseSettings`: ζ = 1.0, response = 0.34 s)
  */
 @Composable
 internal fun IosFolderSurface(
@@ -160,12 +185,17 @@ internal fun IosFolderSurface(
     val downloads by ui.home.downloads.collectAsStateWithLifecycle()
     val closing = folder.id != ui.folderId
     val source = remember(folder.id, metrics.size) {
-        ui.bounds[folder.id]?.takeIf { !it.isEmpty }
+        ui.bounds[folder.id]?.takeIf { !it.isEmpty } ?: metrics.desktopBounds(folder, metrics.showLabel(folder))
     }
     val screenW = metrics.size.width / metrics.density
-    val cardSizeDp = (screenW * 0.84f).coerceIn(280f, 344f).dp
-    val iconDp = (metrics.icon / metrics.density).dp
-    val rowHeightPx = metrics.icon + metrics.caption + 12f * metrics.unit
+    val cardWidthDp = (screenW - 44f).coerceIn(308f, 366f).dp
+    val cardHeightDp = (cardWidthDp.value * 1.04f).dp
+    val innerPad = 20.dp
+    val cellWidthDp = (cardWidthDp - innerPad * 2) / 3f
+    val cellHeightDp = (cardHeightDp - innerPad * 2) / 3f
+    val desktopIconDp = (metrics.icon / metrics.density).dp
+    val iconDp = minOf(desktopIconDp, cellWidthDp * 0.72f, (cellHeightDp - 24.dp).coerceAtLeast(44.dp))
+    val rowHeightPx = cellHeightDp.value * metrics.density
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val zone = remember(folder.id, children, rowHeightPx, rtl) {
         FolderDropZone(folder.id, columns = 3, rowHeight = rowHeightPx, children = children, rtl = rtl, iconInset = 0f)
@@ -181,13 +211,16 @@ internal fun IosFolderSurface(
     val scope = rememberCoroutineScope()
     val title = itemTitle(folder)
     val progress = motion.plate.coerceIn(0f, 1f)
+    val cardWidthPx = cardWidthDp.value * metrics.density
+    val cardHeightPx = cardHeightDp.value * metrics.density
+    val startScaleX = (source.width / cardWidthPx).coerceIn(0.18f, 0.92f)
+    val startScaleY = (source.height / cardHeightPx).coerceIn(0.18f, 0.92f)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .drawBehind {
-                // `folderExpandedBackgroundHome.materialrecipe` tint alpha = 0.25
-                drawRect(Color(0xFF282828).copy(alpha = 0.25f * motion.backdrop.coerceIn(0f, 1f)))
+                drawRect(Color.Black.copy(alpha = 0.14f * motion.backdrop.coerceIn(0f, 1f)))
             }
             .onPlaced { zone.surface = it }
             .clickable(interactionSource = null, indication = null) {
@@ -199,15 +232,13 @@ internal fun IosFolderSurface(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.graphicsLayer {
-                val scale = 0.28f + 0.72f * progress
-                scaleX = scale
-                scaleY = scale
-                alpha = motion.labelAlpha.coerceIn(0f, 1f)
-                if (source != null) {
-                    val remaining = 1f - progress
-                    translationX = (source.center.x - metrics.size.width * 0.5f) * remaining
-                    translationY = (source.center.y - metrics.size.height * 0.5f) * remaining
-                }
+                scaleX = startScaleX + (1f - startScaleX) * progress
+                scaleY = startScaleY + (1f - startScaleY) * progress
+                // Keep card visible throughout zoom-in and zoom-back; only crossfade at the very end.
+                alpha = (progress / 0.12f).coerceIn(0f, 1f)
+                val remaining = 1f - progress
+                translationX = (source.center.x - metrics.size.width * 0.5f) * remaining
+                translationY = (source.center.y - metrics.size.height * 0.5f) * remaining
             },
         ) {
             IosFolderTitle(
@@ -216,40 +247,42 @@ internal fun IosFolderSurface(
                 title = title,
                 closing = closing,
                 modifier = Modifier
-                    .width(cardSizeDp)
+                    .width(cardWidthDp)
                     .padding(bottom = 16.dp)
                     .graphicsLayer { alpha = motion.titleAlpha.coerceIn(0f, 1f) },
             )
             IosGlassChrome(
                 modifier = Modifier
-                    .size(cardSizeDp)
+                    .size(cardWidthDp, cardHeightDp)
                     .clickable(interactionSource = null, indication = null) {},
                 shape = ContinuousRoundedRectangle(IOS_FOLDER_EXPANDED_RADIUS),
-                material = NavigationGlassMaterial.RegularLarge,
+                material = NavigationGlassMaterial.Clear,
+                frostRadius = 3.dp,
             ) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    HorizontalPager(
-                        state = pager,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .onGloballyPositioned(zone::placeGrid),
-                    ) { pageIndex ->
-                        val pageItems = pages[pageIndex]
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            for (row in 0 until 3) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                ) {
-                                    for (col in 0 until 3) {
-                                        val item = pageItems.getOrNull(row * 3 + col)
+                HorizontalPager(
+                    state = pager,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPad)
+                        .onGloballyPositioned(zone::placeGrid),
+                ) { pageIndex ->
+                    val pageItems = pages[pageIndex]
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        for (row in 0 until 3) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                for (col in 0 until 3) {
+                                    val item = pageItems.getOrNull(row * 3 + col)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         if (item != null) {
                                             val entry = remember(catalog, item) { catalog.resolve(item) }
                                             val badge = if (state.enabled(Preference.BADGES) && entry != null) {
@@ -260,7 +293,8 @@ internal fun IosFolderSurface(
                                                 .semantics { onLongClick { ui.longPress(item); true } }
                                             Column(
                                                 modifier = Modifier
-                                                    .width(cardSizeDp / 3f - 14.dp)
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 3.dp)
                                                     .iosJiggle(ui.editing && !closing, item.id),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                             ) {
@@ -279,35 +313,39 @@ internal fun IosFolderSurface(
                                                         ) { ui.remove(setOf(item.id)) }
                                                     }
                                                 }
-                                                Spacer(Modifier.height(4.dp))
+                                                Spacer(Modifier.height(5.dp))
                                                 IconLabel(
                                                     text = itemTitle(item, entry),
                                                     size = metrics.text,
+                                                    modifier = Modifier.graphicsLayer {
+                                                        alpha = motion.labelAlpha.coerceIn(0f, 1f)
+                                                    },
                                                     color = Color.White,
                                                     newInstall = item.isNewInstall,
                                                 )
                                             }
-                                        } else {
-                                            Spacer(Modifier.width(cardSizeDp / 3f - 14.dp))
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                    if (pages.size > 1) {
-                        Spacer(Modifier.height(4.dp))
-                        GlasmioPageControl(
-                            numberOfPages = pages.size,
-                            currentPage = pager.currentPage,
-                            pageOffset = pager.currentPageOffsetFraction,
-                            onPageChange = { target -> scope.launch { pager.animateScrollToPage(target) } },
-                            backgroundStyle = GlasmioPageControlBackgroundStyle.Minimal,
-                            currentPageIndicatorTintColor = Color.White,
-                            pageIndicatorTintColor = Color.White.copy(alpha = 0.35f),
-                        )
-                    }
                 }
+            }
+            if (pages.size > 1) {
+                Spacer(Modifier.height(16.dp))
+                GlasmioPageControl(
+                    numberOfPages = pages.size,
+                    currentPage = pager.currentPage,
+                    pageOffset = pager.currentPageOffsetFraction,
+                    onPageChange = { target -> scope.launch { pager.animateScrollToPage(target) } },
+                    modifier = Modifier.graphicsLayer { alpha = motion.titleAlpha.coerceIn(0f, 1f) },
+                    backgroundStyle = GlasmioPageControlBackgroundStyle.Minimal,
+                    currentPageIndicatorTintColor = Color.White,
+                    pageIndicatorTintColor = Color.White.copy(alpha = 0.36f),
+                )
+            } else {
+                Spacer(Modifier.height(34.dp))
             }
         }
     }

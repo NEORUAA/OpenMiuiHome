@@ -76,18 +76,27 @@ internal data class IosDesktopMetrics(
                 widthDp >= 360f -> 60f
                 else -> 56f
             }
-            val sideInset = (widthDp * 0.064f).coerceIn(18f, 28f) * unit
-            val availableGridWidth = (size.width - sideInset * 2f).coerceAtLeast(1f)
+            val dockSideMargin = 12f * unit
+            val dockBottomMargin = if (navigationBar > 0) navigationBar + 8f * unit else dockSideMargin
+            val dockInnerPad = (baseIconDp * 0.235f * unit).coerceIn(13f * unit, 16f * unit)
+            val firstIconLeft = dockSideMargin + dockInnerPad
+            val innerSpan = (size.width - firstIconLeft * 2f).coerceAtLeast(1f)
+
             val safeCols = columns.coerceAtLeast(1)
             val safeRows = rows.coerceAtLeast(1)
-            val cellWidth = availableGridWidth / safeCols
-            // Keep 4-column screens at true iOS 27.2 bucket sizes; fit gracefully for denser grids.
-            val maxIconForCell = cellWidth * if (safeCols <= 4) 0.78f else 0.74f
-            val iconSize = floor(min(baseIconDp * unit, maxIconForCell)).coerceAtLeast(1f)
+            val maxIconForCols = if (safeCols <= 4) {
+                (innerSpan / safeCols) * 0.80f
+            } else {
+                (innerSpan - (safeCols - 1) * 10f * unit) / safeCols
+            }
+            val iconSize = floor(min(baseIconDp * unit, maxIconForCols)).coerceAtLeast(1f)
+            val colSpacing = if (safeCols > 1) {
+                ((innerSpan - safeCols * iconSize) / (safeCols - 1)).coerceAtLeast(0f)
+            } else 0f
+            val cellWidth = iconSize + colSpacing
+            // Align desktop column 0 and last column flush with the Dock's outer icons.
+            val gridLeft = firstIconLeft - colSpacing * 0.5f
 
-            val dockSideMargin = 12f * unit
-            val dockBottomMargin = max(navigationBar.toFloat(), 12f * unit)
-            val dockInnerPad = (iconSize * 0.25f).coerceIn(13f * unit, 18f * unit)
             val dockHeight = iconSize + dockInnerPad * 2f
             val dockBottom = size.height - dockBottomMargin
             val dockTop = dockBottom - dockHeight
@@ -113,7 +122,7 @@ internal data class IosDesktopMetrics(
                 iconSize = iconSize,
                 cellWidth = cellWidth,
                 rowHeight = rowHeight,
-                gridLeft = (size.width - cellWidth * safeCols) * 0.5f,
+                gridLeft = gridLeft,
                 gridTop = gridTop,
                 dockRect = dockRect,
                 dockCornerRadius = dockCornerRadius,

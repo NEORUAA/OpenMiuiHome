@@ -1,11 +1,8 @@
 package com.miui.home.theme.ios
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,20 +12,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
@@ -37,8 +40,11 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,7 +82,16 @@ import com.miui.home.ui.IconLabel
 import com.miui.home.ui.Interactions
 import com.miui.home.ui.drawerCategories
 import com.miui.home.ui.pressScale
+import com.miui.home.ui.setHomeBlur
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.progressiveBlurBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioSectionIndex
 import kotlinx.coroutines.launch
@@ -89,13 +105,12 @@ private data class AppLibraryPod(
 
 /**
  * Rightmost Home Screen page replicating iOS 27.2 App Library (`SBHLibraryViewController`,
- * `configureAppLibraryConfiguration`, `SBHLibraryWaveOpenSettings`).
+ * `configureAppLibraryConfiguration`, `SBHLibraryPodOpenSettings`, `SBHLibraryPodCloseSettings`).
  *
- * - Top Liquid Glass search bar (`searchContinuousCornerRadius = 24 pt`) switching to A-Z list
- *   with Glasmio's `GlasmioSectionIndex`
- * - 2-column Liquid Glass category pods (`Suggestions`, `Recently Added`, and `DrawerCategories`)
- * - 2x2 interior grid: up to 3 directly launchable icons + 4th slot either 4th direct icon or
- *   2x2 mini-icon cluster expanding the category pod
+ * - Full-bleed edge-to-edge scrolling underneath both the top Search Bar and bottom navigation bar
+ * - Top Search Bar backed by Glasmio's progressive edge blur (`Modifier.progressiveBlurBackdrop`)
+ * - 2-column Clear Liquid Glass category pods (`Suggestions`, `Recently Added`, `DrawerCategories`)
+ * - Hero zoom open & close animation from/to the exact tapped category pod bounds
  * - Respects `Preference.IOS_LIBRARY_BADGES` (`Show in App Library`)
  */
 @Composable
@@ -144,9 +159,27 @@ internal fun IosAppLibraryPage(
     }
 
     var expandedPod by remember { mutableStateOf<AppLibraryPod?>(null) }
+    var presentedPod by remember { mutableStateOf<AppLibraryPod?>(null) }
+    val podProgress = remember { Animatable(0f) }
+    val podBounds = remember { mutableStateMapOf<String, Rect>() }
+    LaunchedEffect(expandedPod?.id) {
+        val target = expandedPod
+        if (target != null) {
+            presentedPod = target
+            // `SBHLibraryPodOpenSettings`: mass = 1.0, stiffness = 323.401, damping = 28.78 (ζ ≈ 0.80)
+            podProgress.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 323.4f))
+        } else if (presentedPod != null) {
+            // `SBHLibraryPodCloseSettings`: mass = 1.0, stiffness = 298.54, damping = 29.72 (ζ ≈ 0.86)
+            podProgress.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 298.5f))
+            presentedPod = null
+        }
+    }
+
     var searching by remember { mutableStateOf(false) }
     val searchField = rememberTextFieldState()
     val focusManager = LocalFocusManager.current
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
 
     BackHandler(enabled = expandedPod != null || searching) {
         if (expandedPod != null) {
@@ -165,60 +198,85 @@ internal fun IosAppLibraryPage(
     fun badgeFor(entry: AppEntry): Int =
         if (showBadges) badges[badgeKey(entry.packageName, entry.key.profile)] ?: 0 else 0
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.14f)),
-    ) {
-        Column(
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val topBarContentHeight = statusBarTop + 74.dp
+
+    val parentBackdrop = LocalGlassBackdrop.current
+    val bodyBackdrop = rememberLayerBackdrop()
+    val combinedTopBackdrop = rememberCombinedBackdrop(parentBackdrop, bodyBackdrop)
+    val usesBackdrop = LocalGlassAppearance.current.usesBackdrop
+
+    val topBlurAlpha by remember(searching, gridState, listState) {
+        derivedStateOf {
+            val offset = if (searching) {
+                if (listState.firstVisibleItemIndex > 0) 1f
+                else (listState.firstVisibleItemScrollOffset / 48f).coerceIn(0f, 1f)
+            } else {
+                if (gridState.firstVisibleItemIndex > 0) 1f
+                else (gridState.firstVisibleItemScrollOffset / 48f).coerceIn(0f, 1f)
+            }
+            0.55f + 0.45f * offset
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Full-bleed edge-to-edge scrolling body sampled by the top progressive blur header.
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .graphicsLayer {
+                    val blur = 18f * podProgress.value.coerceIn(0f, 1f)
+                    setHomeBlur(blur)
+                }
+                .then(
+                    if (usesBackdrop) {
+                        Modifier.layerBackdrop(bodyBackdrop, reuseContent = true)
+                            .trackBackdropPosition(bodyBackdrop)
+                    } else Modifier,
+                ),
         ) {
-            IosAppLibrarySearchBar(
-                searching = searching,
-                field = searchField,
-                onActivate = { searching = true },
-                onCancel = {
-                    focusManager.clearFocus()
-                    searchField.clearText()
-                    searching = false
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-            )
             if (searching) {
                 IosAppLibraryAlphabeticalList(
                     apps = visibleApps,
                     query = searchField.text.toString().trim(),
+                    listState = listState,
+                    topPadding = topBarContentHeight,
+                    bottomPadding = navBarBottom + 24.dp,
                     badgeFor = ::badgeFor,
                     onLaunch = ::launchEntry,
-                    modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding(),
                 )
             } else {
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val horizontalPad = 20.dp
-                    val colGap = 16.dp
-                    val podWidth = ((maxWidth - horizontalPad * 2 - colGap) / 2f).coerceAtLeast(120.dp)
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val horizontalPadding = 18.dp
+                    val columnGap = 16.dp
+                    val podSize = ((maxWidth - horizontalPadding * 2 - columnGap) / 2f).coerceAtLeast(120.dp)
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
+                        state = gridState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            start = horizontalPad,
-                            end = horizontalPad,
-                            top = 6.dp,
-                            bottom = 28.dp,
+                            start = horizontalPadding,
+                            end = horizontalPadding,
+                            top = topBarContentHeight + 6.dp,
+                            bottom = navBarBottom + 32.dp,
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(colGap),
+                        horizontalArrangement = Arrangement.spacedBy(columnGap),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(pods, key = { it.id }) { pod ->
+                            val podAlpha = if (presentedPod?.id == pod.id) {
+                                (1f - podProgress.value * 4f).coerceIn(0f, 1f)
+                            } else 1f
                             IosCategoryPodCard(
                                 pod = pod,
-                                podSize = podWidth,
+                                podSize = podSize,
                                 badgeFor = ::badgeFor,
+                                cardAlpha = podAlpha,
+                                onMeasured = { rect -> podBounds[pod.id] = rect },
                                 onLaunch = ::launchEntry,
                                 onExpand = { expandedPod = pod },
                             )
@@ -228,24 +286,59 @@ internal fun IosAppLibraryPage(
             }
         }
 
-        AnimatedVisibility(
-            visible = expandedPod != null,
-            enter = fadeIn(spring(dampingRatio = 0.80f, stiffness = 323.4f)),
-            exit = fadeOut(spring(dampingRatio = 0.86f, stiffness = 298.5f)),
+        // Top floating Search Bar over Glasmio's progressive top-edge blur.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    alpha = (1f - podProgress.value * 2.5f).coerceIn(0f, 1f)
+                },
         ) {
-            val activePod = expandedPod
-            if (activePod != null) {
-                IosExpandedPodOverlay(
-                    pod = activePod,
-                    metrics = metrics,
-                    badgeFor = ::badgeFor,
-                    onLaunch = { entry, rect ->
-                        expandedPod = null
-                        launchEntry(entry, rect)
-                    },
-                    onDismiss = { expandedPod = null },
+            if (usesBackdrop) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .progressiveBlurBackdrop(
+                            backdrop = combinedTopBackdrop,
+                            active = true,
+                            alpha = { topBlurAlpha },
+                            bottomEdge = false,
+                        ),
                 )
             }
+            CompositionLocalProvider(
+                LocalGlassBackdrop provides if (usesBackdrop) combinedTopBackdrop else parentBackdrop,
+                LocalBlurBackdrop provides if (usesBackdrop) combinedTopBackdrop else LocalBlurBackdrop.current,
+            ) {
+                IosAppLibrarySearchBar(
+                    searching = searching,
+                    field = searchField,
+                    onActivate = { searching = true },
+                    onCancel = {
+                        focusManager.clearFocus()
+                        searchField.clearText()
+                        searching = false
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 18.dp),
+                )
+            }
+        }
+
+        // Expanded category pod with iOS 27 hero zoom morph from/to the tapped pod bounds.
+        presentedPod?.let { pod ->
+            IosExpandedPodSurface(
+                pod = pod,
+                sourceBounds = podBounds[pod.id],
+                progress = podProgress.value,
+                metrics = metrics,
+                badgeFor = ::badgeFor,
+                onLaunch = ::launchEntry,
+                onDismiss = { expandedPod = null },
+            )
         }
     }
 }
@@ -273,7 +366,7 @@ private fun IosAppLibrarySearchBar(
                 .weight(1f)
                 .height(48.dp),
             shape = ContinuousRoundedRectangle(24.dp),
-            material = NavigationGlassMaterial.RegularSmall,
+            material = NavigationGlassMaterial.Clear,
             contentAlignment = if (searching) Alignment.CenterStart else Alignment.Center,
             onClick = if (searching) null else onActivate,
         ) {
@@ -288,7 +381,7 @@ private fun IosAppLibrarySearchBar(
                     systemName = "magnifyingglass",
                     contentDescription = null,
                     size = 16.dp,
-                    tint = Color.White.copy(alpha = 0.72f),
+                    tint = Color.White.copy(alpha = 0.80f),
                 )
                 Spacer(Modifier.width(6.dp))
                 if (searching) {
@@ -296,7 +389,7 @@ private fun IosAppLibrarySearchBar(
                         if (field.text.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.ios_app_library),
-                                color = Color.White.copy(alpha = 0.56f),
+                                color = Color.White.copy(alpha = 0.60f),
                                 fontSize = 16.sp,
                                 maxLines = 1,
                             )
@@ -318,14 +411,14 @@ private fun IosAppLibrarySearchBar(
                                 systemName = "xmark.circle.fill",
                                 contentDescription = stringResource(R.string.clear),
                                 size = 16.dp,
-                                tint = Color.White.copy(alpha = 0.65f),
+                                tint = Color.White.copy(alpha = 0.70f),
                             )
                         }
                     }
                 } else {
                     Text(
                         text = stringResource(R.string.ios_app_library),
-                        color = Color.White.copy(alpha = 0.76f),
+                        color = Color.White.copy(alpha = 0.85f),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Normal,
                         maxLines = 1,
@@ -352,6 +445,8 @@ private fun IosCategoryPodCard(
     pod: AppLibraryPod,
     podSize: Dp,
     badgeFor: (AppEntry) -> Int,
+    cardAlpha: Float,
+    onMeasured: (Rect) -> Unit,
     onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
     onExpand: () -> Unit,
 ) {
@@ -365,12 +460,16 @@ private fun IosCategoryPodCard(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(podSize),
+        modifier = Modifier
+            .width(podSize)
+            .graphicsLayer { alpha = cardAlpha },
     ) {
         IosGlassChrome(
-            modifier = Modifier.size(podSize),
+            modifier = Modifier
+                .size(podSize)
+                .onGloballyPositioned { coords -> onMeasured(coords.boundsInRoot()) },
             shape = ContinuousRoundedRectangle(cornerRadius),
-            material = NavigationGlassMaterial.RegularMedium,
+            material = NavigationGlassMaterial.Clear,
             onClick = onExpand,
         ) {
             Column(
@@ -419,12 +518,12 @@ private fun IosCategoryPodCard(
         Text(
             text = pod.title,
             color = Color.White,
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -440,97 +539,125 @@ private fun PodAppSlot(
         Spacer(Modifier.size(size))
         return
     }
-    var rect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
-    AppIcon(
-        entry = entry,
-        size = size,
-        badge = badgeFor(entry),
+    var bounds by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+    Box(
         modifier = Modifier
+            .size(size)
             .onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
-                rect = android.graphics.Rect(
+                bounds = android.graphics.Rect(
                     b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
                 )
             }
-            .pressScale { onLaunch(entry, rect) },
-    )
+            .pressScale { onLaunch(entry, bounds) },
+    ) {
+        AppIcon(entry = entry, size = size, badge = badgeFor(entry))
+    }
 }
 
+/**
+ * Expanded iOS 27.2 App Library category folder (`SBHLibraryCategoryPodBackgroundView` /
+ * `SBHLibraryPodOpenSettings`): zooms smoothly out of and back into the tapped pod card
+ * into an open Clear Liquid Glass rounded container with category title above and 4-column grid.
+ */
 @Composable
-private fun IosExpandedPodOverlay(
+private fun IosExpandedPodSurface(
     pod: AppLibraryPod,
+    sourceBounds: Rect?,
+    progress: Float,
     metrics: Geometry,
     badgeFor: (AppEntry) -> Int,
     onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val scale by animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 323.4f),
-        label = "Pod open scale",
-    )
-    val iconDp = (metrics.icon / metrics.density).dp
+    val clamped = progress.coerceIn(0f, 1f)
+    val screenW = metrics.size.width / metrics.density
+    val screenH = metrics.size.height / metrics.density
+    val cardWidthDp = (screenW - 44f).coerceIn(310f, 366f).dp
+    val rowCount = ((pod.apps.size + 3) / 4).coerceIn(2, 4)
+    val cardHeightDp = (rowCount * 96f + 44f).coerceIn(cardWidthDp.value * 0.92f, screenH * 0.58f).dp
+    val cellW = (cardWidthDp - 40.dp) / 4f
+    val iconDp = minOf((metrics.icon / metrics.density).dp, (cellW * 0.78f).coerceAtMost(58.dp))
+    val cardWidthPx = cardWidthDp.value * metrics.density
+    val cardHeightPx = cardHeightDp.value * metrics.density
+    val startScaleX = sourceBounds?.let { (it.width / cardWidthPx).coerceIn(0.25f, 0.9f) } ?: 0.48f
+    val startScaleY = sourceBounds?.let { (it.height / cardHeightPx).coerceIn(0.25f, 0.9f) } ?: 0.48f
+    val titleAlpha = ((clamped - 0.15f) / 0.65f).coerceIn(0f, 1f)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.44f))
-            .clickable(interactionSource = null, indication = null, onClick = onDismiss)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(Color.Black.copy(alpha = 0.18f * clamped))
+            .clickable(interactionSource = null, indication = null, onClick = onDismiss),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .width(cardWidthDp)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+                    scaleX = startScaleX + (1f - startScaleX) * clamped
+                    scaleY = startScaleY + (1f - startScaleY) * clamped
+                    alpha = (clamped / 0.14f).coerceIn(0f, 1f)
+                    if (sourceBounds != null) {
+                        val remaining = 1f - clamped
+                        translationX = (sourceBounds.center.x - metrics.size.width * 0.5f) * remaining
+                        translationY = (sourceBounds.center.y - metrics.size.height * 0.5f) * remaining
+                    }
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
                 text = pod.title,
                 color = Color.White,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 18.dp),
+                textAlign = TextAlign.Start,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp)
+                    .padding(bottom = 14.dp)
+                    .graphicsLayer { alpha = titleAlpha },
             )
             IosGlassChrome(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(420.dp)
+                    .size(cardWidthDp, cardHeightDp)
                     .clickable(interactionSource = null, indication = null) {},
                 shape = ContinuousRoundedRectangle(IOS_FOLDER_EXPANDED_RADIUS),
-                material = NavigationGlassMaterial.RegularLarge,
+                material = NavigationGlassMaterial.Clear,
+                frostRadius = 3.dp,
             ) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(pod.apps, key = { it.key.key }) { entry ->
-                        var rect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+                        var iconRect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .onGloballyPositioned { coords ->
-                                    val b = coords.boundsInRoot()
-                                    rect = android.graphics.Rect(
-                                        b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
-                                    )
-                                }
-                                .pressScale { onLaunch(entry, rect) },
+                            modifier = Modifier.pressScale { onLaunch(entry, iconRect) },
                         ) {
-                            AppIcon(entry = entry, size = iconDp.coerceAtMost(56.dp), badge = badgeFor(entry))
-                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(iconDp)
+                                    .onGloballyPositioned { coords ->
+                                        val b = coords.boundsInRoot()
+                                        iconRect = android.graphics.Rect(
+                                            b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
+                                        )
+                                    },
+                            ) {
+                                AppIcon(entry = entry, size = iconDp, badge = badgeFor(entry))
+                            }
+                            Spacer(Modifier.height(5.dp))
                             IconLabel(
                                 text = entry.title,
                                 size = metrics.text,
+                                modifier = Modifier.graphicsLayer { alpha = titleAlpha },
                                 color = Color.White,
                             )
                         }
@@ -545,6 +672,9 @@ private fun IosExpandedPodOverlay(
 private fun IosAppLibraryAlphabeticalList(
     apps: List<AppEntry>,
     query: String,
+    listState: LazyListState,
+    topPadding: Dp,
+    bottomPadding: Dp,
     badgeFor: (AppEntry) -> Int,
     onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
     modifier: Modifier = Modifier,
@@ -565,14 +695,13 @@ private fun IosAppLibraryAlphabeticalList(
             start
         }
     }
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     Box(modifier) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 28.dp, top = 4.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 28.dp, top = topPadding + 4.dp, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             sections.forEach { (letter, entries) ->
@@ -586,22 +715,27 @@ private fun IosAppLibraryAlphabeticalList(
                     )
                 }
                 items(entries, key = { it.key.key }) { entry ->
-                    var rect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+                    var iconRect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onGloballyPositioned { coords ->
-                                val b = coords.boundsInRoot()
-                                rect = android.graphics.Rect(
-                                    b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
-                                )
-                            }
-                            .clickable { onLaunch(entry, rect) }
+                            .clickable { onLaunch(entry, iconRect) }
                             .padding(vertical = 8.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        AppIcon(entry = entry, size = 44.dp, badge = badgeFor(entry))
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .onGloballyPositioned { coords ->
+                                    val b = coords.boundsInRoot()
+                                    iconRect = android.graphics.Rect(
+                                        b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
+                                    )
+                                },
+                        ) {
+                            AppIcon(entry = entry, size = 44.dp, badge = badgeFor(entry))
+                        }
                         Text(
                             text = entry.title,
                             color = Color.White,
@@ -620,7 +754,7 @@ private fun IosAppLibraryAlphabeticalList(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(end = 4.dp, top = 16.dp, bottom = 16.dp),
+                    .padding(end = 4.dp, top = topPadding + 8.dp, bottom = bottomPadding),
                 contentAlignment = Alignment.Center,
             ) {
                 GlasmioSectionIndex(

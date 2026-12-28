@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
@@ -265,25 +266,37 @@ internal fun IosShortcutMenu(
 
         val density = metrics.density
         val menuWidthDp = 250.dp
-        val menuWidthPx = menuWidthDp.value * density
-        val horizontalMargin = 16f * density
         val leftAligned = rect.center.x <= metrics.size.width * 0.5f
-        val rawX = if (leftAligned) rect.left else rect.right - menuWidthPx
-        val menuLeft = rawX.coerceIn(horizontalMargin, (metrics.size.width - menuWidthPx - horizontalMargin).coerceAtLeast(horizontalMargin))
-        val estimatedHeightPx = (actions.size * 46f + 24f) * density
+        val estimatedHeightPx = (actions.size * 52f + 20f) * density
         val spaceBelow = metrics.size.height - metrics.navigation - rect.bottom
         val spaceAbove = rect.top - metrics.status
         val opensAbove = spaceBelow < estimatedHeightPx + 16f * density && spaceAbove > spaceBelow
-        val menuTopPx = if (opensAbove) {
-            (rect.top - estimatedHeightPx - 12f * density).coerceAtLeast(metrics.status + 12f * density)
-        } else {
-            (rect.bottom + 12f * density).coerceAtMost((metrics.size.height - metrics.navigation - estimatedHeightPx - 12f * density).coerceAtLeast(metrics.status + 12f * density))
-        }
         val origin = TransformOrigin(if (leftAligned) 0.12f else 0.88f, if (opensAbove) 1f else 0f)
         val backdrop = LocalGlassBackdrop.current
 
         Box(
-            modifier = Modifier.offset { IntOffset(menuLeft.roundToInt(), menuTopPx.roundToInt()) },
+            modifier = Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val w = placeable.width
+                val h = placeable.height
+                val margin = (16f * density).roundToInt()
+                val gap = (12f * density).roundToInt()
+                val minX = margin
+                val maxX = (metrics.size.width - w - margin).coerceAtLeast(minX)
+                val x = (if (leftAligned) rect.left else rect.right - w)
+                    .roundToInt()
+                    .coerceIn(minX, maxX)
+                val minY = metrics.status + gap
+                val maxY = (metrics.size.height - metrics.navigation - h - gap).coerceAtLeast(minY)
+                val placeAbove = (metrics.size.height - metrics.navigation - rect.bottom) < h + gap * 2 &&
+                    (rect.top - metrics.status) > (metrics.size.height - metrics.navigation - rect.bottom)
+                val y = if (placeAbove) {
+                    (rect.top.roundToInt() - h - gap).coerceIn(minY, maxY)
+                } else {
+                    (rect.bottom.roundToInt() + gap).coerceIn(minY, maxY)
+                }
+                layout(w, h) { placeable.placeRelative(x, y) }
+            },
         ) {
             GlasmioContextMenu(
                 visible = true,
@@ -295,6 +308,7 @@ internal fun IosShortcutMenu(
                 shadowAlpha = alphaAnim.value.coerceIn(0f, 1f),
                 opensAbove = opensAbove,
                 itemCount = actions.size.coerceAtLeast(1),
+                compact = true,
                 menuWidth = menuWidthDp,
                 initialTransformOrigin = origin,
             ) { menuBackdrop ->

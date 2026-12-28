@@ -36,9 +36,9 @@ internal fun IconImage(bitmap: Bitmap, radius: Dp, modifier: Modifier, bloom: Bo
     })
 }
 
-internal fun surfaceIcon(bitmap: Bitmap, side: Int, bloom: Boolean): Bitmap {
+internal fun surfaceIcon(bitmap: Bitmap, side: Int, bloom: Boolean, cornerRatio: Float = ICON_BLOOM_RADIUS): Bitmap {
     val size = Size(side.toFloat(), side.toFloat())
-    val radius = size.width * ICON_BLOOM_RADIUS
+    val radius = size.width * cornerRatio
     val picture = Picture()
     val canvas = picture.beginRecording(side, side)
     canvas.drawPath(continuousPath(size, radius).asAndroidPath(), iconPaint(bitmap, size, radius, bloom))

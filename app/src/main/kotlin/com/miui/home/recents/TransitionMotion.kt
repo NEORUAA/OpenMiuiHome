@@ -27,6 +27,7 @@ import com.miui.home.theme.ios.IOS_WALLPAPER_SCALE_RESPONSE
 import com.miui.home.theme.ios.iosCloseLayoutResponse
 import com.miui.home.theme.ios.iosClosePositionDamping
 import com.miui.home.theme.ios.iosClosePositionResponse
+import com.miui.home.theme.ios.iosCloseScaleResponse
 import com.miui.home.theme.ios.iosDeckMagnification
 import com.miui.home.theme.ios.iosDeckTitleAlpha
 import com.miui.home.theme.ios.iosOpenResponse
@@ -326,15 +327,15 @@ internal class TransitionMotion(
     private val dimension = if (ios) when {
         overview -> SpringMotion(IOS_CRITICALLY_DAMPED_DAMPING, IOS_CRITICALLY_DAMPED_RESPONSE)
         opening -> center
-        else -> SpringMotion(IOS_CLOSE_SCALE_DAMPING, IOS_CLOSE_SCALE_RESPONSE)
+        else -> SpringMotion(IOS_CLOSE_SCALE_DAMPING, iosCloseScaleResponse(y))
     } else if (opening) center else SpringMotion(.9, response)
     private val rounding = if (ios) when {
         overview -> dimension
-        opening -> SpringMotion(IOS_CRITICALLY_DAMPED_DAMPING, IOS_CRITICALLY_DAMPED_RESPONSE)
+        opening -> center
         else -> SpringMotion(IOS_CLOSE_LAYOUT_DAMPING, iosCloseLayoutResponse(y))
     } else if (opening) center else SpringMotion(1.0, .375 - .025 * y)
     private val opacity = if (ios) {
-        if (opening) SpringMotion(1.0, .25) else SpringMotion(1.0, .314)
+        if (opening) SpringMotion(1.0, .30) else SpringMotion(1.0, .45)
     } else if (opening) SpringMotion(1.0, .30) else SpringMotion(1.0, .45)
     private val background = if (ios) {
         SpringMotion(IOS_BACKDROP_BLUR_DAMPING, IOS_BACKDROP_BLUR_RESPONSE)

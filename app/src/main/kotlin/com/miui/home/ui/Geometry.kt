@@ -94,12 +94,14 @@ class Geometry internal constructor(
     private val smallTablet: Boolean = false,
     internal val split: SplitStage? = null,
     private val fullIcon: Float? = padIcon,
+    private val navButtons: Boolean = false,
 ) {
     val grid = state.workspace.grid
     val laptop = state.laptop && !secondary
     internal val tablet = !secondary && !state.simple && (laptop || padIcon != null)
     internal val iosMetrics: IosDesktopMetrics? = if (!secondary && !tablet && !state.simple && state.iosAppearance) {
-        IosDesktopMetrics.compute(size, unit, status, navigation, grid.columns, grid.rows)
+        val dockNavInset = if (navButtons) navigation else 0
+        IosDesktopMetrics.compute(size, unit, status, dockNavInset, grid.columns, grid.rows)
     } else null
     val ios: Boolean get() = iosMetrics != null
     private val half = split != null && size.width > size.height
@@ -277,6 +279,20 @@ class Geometry internal constructor(
             return Rect(cell.left + cellWidth * .31f, cell.top + 14f * unit,
                 cell.right - cellWidth * .31f, cell.top + rowHeight)
         }
+        if (iosMetrics != null && (item.spanX > 1 || item.spanY > 1 || item.isWidget)) {
+            // Keep multi-cell widgets and large folders flush with the desktop icon columns and Dock.
+            val insetX = ((cellWidth - icon) * 0.5f).coerceAtLeast(0f)
+            val captionSpace = if (label) caption else 0f
+            val topPad = ((rowHeight - icon - captionSpace) * 0.5f).coerceAtLeast(0f)
+            val x = left + item.cell.x * cellWidth
+            val y = top + item.cell.y * rowHeight
+            return Rect(
+                x + insetX,
+                y + topPad,
+                x + item.spanX * cellWidth - insetX,
+                y + max(topPad + 1f, item.spanY * rowHeight - topPad - captionSpace),
+            )
+        }
         if (item.gadget?.clockSize != null || item.gadget?.searchBar == true) {
             // GadgetWidgetContainer centers the entire host without adding
             // the second top inset used by normal MiuiWidget containers.
@@ -431,13 +447,14 @@ internal fun rememberGeometry(
     val context = LocalContext.current
     val actions by context.home.navigationActions.options.collectAsStateWithLifecycle()
     val lineHidden = !secondary && actions.hidden
+    val navButtons = !secondary && actions.buttons
     val tablet = remember(context) { context.isLauncherTablet() }
-    return remember(size, density, unit, status, navigation, lineHidden, state.workspace.grid, state.preferences,
+    return remember(size, density, unit, status, navigation, lineHidden, navButtons, state.workspace.grid, state.preferences,
         secondary, relays, mirror, tablet, recentDock, split) {
         val half = split != null && size.width > size.height
         val pad = if (tablet) TabletDisplay(context.resources.displayMetrics, context.display.mode) else null
         Geometry(size, density.density, status, navigation, state, secondary, unit, lineHidden,
             relays, mirror, pad?.icon(state.iconScale, half), recentDock, pad?.small == true, split,
-            pad?.icon(state.iconScale))
+            pad?.icon(state.iconScale), navButtons)
     }
 }

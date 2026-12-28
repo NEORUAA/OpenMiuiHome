@@ -122,11 +122,24 @@ class IosThemeTest {
         )
         assertEquals(68f * unit, large.iconSize, 0.5f)
 
-        // Dock icons are symmetric around the horizontal center.
+        // Gesture mode (navigationBar = 0): Dock left, right, and bottom margins are equal.
+        val gesture = IosDesktopMetrics.compute(
+            size = IntSize((393 * unit).toInt(), (852 * unit).toInt()),
+            unit = unit, statusBar = (54 * unit).toInt(), navigationBar = 0,
+            columns = 4, rows = 6, displayCornerRadiusPx = 55f * unit,
+        )
+        assertEquals(gesture.dockRect.left, (393 * unit) - gesture.dockRect.right, 0.5f)
+        assertEquals(gesture.dockRect.left, (852 * unit) - gesture.dockRect.bottom, 0.5f)
+
+        // Dock icons are symmetric and horizontally aligned with all 4 desktop columns.
         val x0 = standard.dockIconX(0, 4)
         val x3 = standard.dockIconX(3, 4)
         assertEquals(standard.dockRect.center.x, (x0 + x3) * 0.5f, 0.1f)
         assertEquals(standard.dockRect.center.x, standard.dockIconX(0, 1), 0.01f)
+        for (col in 0 until 4) {
+            val desktopCenterX = standard.gridLeft + (col + 0.5f) * standard.cellWidth
+            assertEquals(standard.dockIconX(col, 4), desktopCenterX, 0.5f)
+        }
         assertTrue(standard.dockIconSize(5) <= standard.iconSize)
     }
 
@@ -191,12 +204,12 @@ class IosThemeTest {
         assertEquals(0.30, iosOpenResponse(0.5), 1e-4)
         assertEquals(0.34, iosOpenResponse(0.0), 1e-4)
         assertEquals(0.34, iosOpenResponse(1.0), 1e-4)
-        assertEquals(0.425, iosCloseLayoutResponse(0.0), 1e-4)
-        assertEquals(0.375, iosCloseLayoutResponse(1.0), 1e-4)
+        assertEquals(0.38, iosCloseLayoutResponse(0.0), 1e-4)
+        assertEquals(0.355, iosCloseLayoutResponse(1.0), 1e-4)
         assertEquals(0.80, iosClosePositionDamping(0.0), 1e-4)
         assertEquals(0.86, iosClosePositionDamping(1.0), 1e-4)
         assertEquals(0.45, iosClosePositionResponse(0.0), 1e-4)
-        assertEquals(0.55, iosClosePositionResponse(1.0), 1e-4)
+        assertEquals(0.50, iosClosePositionResponse(1.0), 1e-4)
 
         val icon = WindowPose(200f, 400f, 180f, 180f, 1f, WindowCorners(0.26f), 0f)
         val screen = WindowPose(540f, 1200f, 1080f, 2400f, 2400f / 1080f, WindowCorners(0.08f), 1f)

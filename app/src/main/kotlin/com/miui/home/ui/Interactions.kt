@@ -153,6 +153,7 @@ class Interactions internal constructor(
     val showingDrawer by derivedStateOf { drawerProgress > 0f || panel == Panel.DRAWER }
     var drawerScrolled: () -> Boolean = { false }
     internal var drawerIndex = Rect.Zero
+    var inAppLibrary by mutableStateOf(false)
     var workOnly by mutableStateOf(false)
     var activePage by androidx.compose.runtime.mutableLongStateOf(1L)
     internal var externalDock = false
@@ -779,7 +780,7 @@ fun Modifier.homeGestures(
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val start = down.position
-        if (state.drawerEditing) return@awaitEachGesture
+        if (state.drawerEditing || state.inAppLibrary) return@awaitEachGesture
         val inDrawer = state.showingDrawer || state.panel == Panel.SEARCH
         if (inDrawer && state.launcherState.laptop) return@awaitEachGesture
         if (inDrawer && state.drawerIndex.contains(start)) return@awaitEachGesture
