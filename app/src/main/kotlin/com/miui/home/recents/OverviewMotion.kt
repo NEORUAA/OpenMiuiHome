@@ -19,6 +19,9 @@ import androidx.compose.runtime.setValue
 import com.miui.home.HomeApplication
 import com.miui.home.model.Preference
 import com.miui.home.model.isLauncherTablet
+import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_DAMPING
+import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_RESPONSE
+import com.miui.home.theme.ios.IOS_DECK_STYLE
 import com.miui.home.ui.launcherUnit
 
 internal fun HomeApplication.cardRadius(fullscreenRadius: Float, scale: Float): Float {
@@ -234,7 +237,9 @@ internal class OverviewMotion(private val app: HomeApplication) {
         app.overview.value = true
         app.wallpaperMotion.animateTo(WallpaperMotion.OVERVIEW)
         if (pull != null) {
-            val spring = SpringMotion(.84, .335)
+            val spring = if (app.state.value?.iosAppearance == true) {
+                SpringMotion(IOS_CRITICALLY_DAMPED_DAMPING, IOS_CRITICALLY_DAMPED_RESPONSE)
+            } else SpringMotion(.84, .335)
             val animator = ValueAnimator.ofFloat(0f, .49f)
             animator.duration = (490 * (app.state.value?.durationScale ?: 1f)).toLong()
             animator.interpolator = LinearInterpolator()
@@ -272,7 +277,9 @@ internal class OverviewMotion(private val app: HomeApplication) {
                 insets?.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())?.bottom ?: 0,
                 drag.taskCount == 1)
         } else null
-        val layout = RecentLayout(app.state.value?.get(Preference.RECENTS), width, height, unit,
+        val state = app.state.value
+        val recentsStyle = if (state?.iosAppearance == true && pad == null) IOS_DECK_STYLE else state?.get(Preference.RECENTS)
+        val layout = RecentLayout(recentsStyle, width, height, unit,
             app.navigationActions.options.value.buttons, pad)
         return drag.destination(layout, screen, resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
     }

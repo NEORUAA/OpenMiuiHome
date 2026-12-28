@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
+import com.miui.home.theme.ios.IOS_DECK_SNAP_STIFFNESS
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -40,7 +41,7 @@ internal fun RecentCarousel(
     takeCards: () -> Unit,
     leaving: Set<Int>,
     modifier: Modifier = Modifier,
-    content: @Composable (RecentTask, Modifier, () -> Float) -> Unit,
+    content: @Composable (RecentTask, Int, Modifier, () -> Float) -> Unit,
 ) {
     if (entries.isEmpty()) return
     val stack = layout.stack
@@ -123,7 +124,8 @@ internal fun RecentCarousel(
                             page = fling.position(t)
                         }
                     } else {
-                        animate(page, fling.target, fling.velocity, spring(1f, 246.74f)) { value, _ -> page = value }
+                        val snapStiffness = if (layout.iosDeck) IOS_DECK_SNAP_STIFFNESS else 246.74f
+                        animate(page, fling.target, fling.velocity, spring(1f, snapStiffness)) { value, _ -> page = value }
                     }
                 }
             }
@@ -145,7 +147,7 @@ internal fun RecentCarousel(
                             alpha = 1f - ((-depth - .4f) * 4f).coerceIn(0f, 1f)
                             if (drag != null) enterOverview(layout, drag, index, rtl)
                         }) {
-                            content(task, Modifier.fillMaxWidth()) {
+                            content(task, index, Modifier.fillMaxWidth()) {
                                 layout.depth(rank, page, lastPage + 1) * (drag?.settling ?: 1f)
                             }
                         }

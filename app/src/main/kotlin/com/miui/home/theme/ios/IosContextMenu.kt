@@ -207,10 +207,11 @@ internal fun IosShortcutMenu(
                         ui.edit()
                     })
                 }
-                if (uninstaller && entry != null) {
+                if (uninstaller) {
+                    val removable = requireNotNull(entry)
                     add(IosMenuAction(removeAppLabel, systemName = "minus.circle", destructive = true) {
                         ui.menu = null
-                        ui.activity.open(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", entry.packageName, null)))
+                        ui.activity.open(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", removable.packageName, null)))
                     })
                 } else if (!state.locked) {
                     add(IosMenuAction(removeLabel, systemName = "minus.circle", destructive = true) {

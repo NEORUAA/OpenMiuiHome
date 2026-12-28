@@ -1,6 +1,35 @@
 package com.miui.home.recents
 
 import androidx.compose.animation.core.CubicBezierEasing
+import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_DAMPING
+import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_RESPONSE
+import com.miui.home.theme.ios.IOS_CLOSE_LAYOUT_DAMPING
+import com.miui.home.theme.ios.IOS_CLOSE_SCALE_DAMPING
+import com.miui.home.theme.ios.IOS_CLOSE_SCALE_RESPONSE
+import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_DAMPING
+import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_RESPONSE
+import com.miui.home.theme.ios.IOS_DECK_CARD_SCALE
+import com.miui.home.theme.ios.IOS_DECK_CENTER_Y_RATIO
+import com.miui.home.theme.ios.IOS_DECK_DEPTH_STEP
+import com.miui.home.theme.ios.IOS_DECK_EXP_COEFF_B
+import com.miui.home.theme.ios.IOS_DECK_EXP_TRANSLATION_DP
+import com.miui.home.theme.ios.IOS_DECK_HEADER_HEIGHT_DP
+import com.miui.home.theme.ios.IOS_DECK_STYLE
+import com.miui.home.theme.ios.IOS_HOME_SCALE_DAMPING
+import com.miui.home.theme.ios.IOS_HOME_SCALE_RESPONSE
+import com.miui.home.theme.ios.IOS_OPEN_DAMPING
+import com.miui.home.theme.ios.IOS_OVERVIEW_DAMPING
+import com.miui.home.theme.ios.IOS_OVERVIEW_RESPONSE
+import com.miui.home.theme.ios.IOS_TRACKING_DAMPING
+import com.miui.home.theme.ios.IOS_TRACKING_RESPONSE
+import com.miui.home.theme.ios.IOS_WALLPAPER_SCALE_DAMPING
+import com.miui.home.theme.ios.IOS_WALLPAPER_SCALE_RESPONSE
+import com.miui.home.theme.ios.iosCloseLayoutResponse
+import com.miui.home.theme.ios.iosClosePositionDamping
+import com.miui.home.theme.ios.iosClosePositionResponse
+import com.miui.home.theme.ios.iosDeckMagnification
+import com.miui.home.theme.ios.iosDeckTitleAlpha
+import com.miui.home.theme.ios.iosOpenResponse
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -212,17 +241,21 @@ internal class HomeHoldMotion(private val inset: Float) {
     }
 }
 
-internal class WallpaperSpring {
+internal class WallpaperSpring(private val ios: () -> Boolean = { false }) {
     private val returning = SpringMotion(1.05, .70)
     private val opening = SpringMotion(1.05, .60)
     private val dragging = SpringMotion(.95, .30)
+    private val iosScale = SpringMotion(IOS_WALLPAPER_SCALE_DAMPING, IOS_WALLPAPER_SCALE_RESPONSE)
+    private val iosDragging = SpringMotion(IOS_TRACKING_DAMPING, IOS_TRACKING_RESPONSE)
     private val zoom = SpringValue(1f)
     val position get() = zoom.position
     val velocity get() = zoom.velocity
     val settled get() = zoom.settled
 
     fun aim(target: Float, following: Boolean = false) {
-        val motion = when {
+        val motion = if (ios()) {
+            if (following) iosDragging else iosScale
+        } else when {
             following -> dragging
             target == 1f -> returning
             else -> opening
@@ -234,20 +267,27 @@ internal class WallpaperSpring {
 }
 
 /** The workspace has a single scale and blur, even if several icons are returning. */
-internal class WorkspaceSpring(initialBlur: Float, fromTask: Boolean) {
-    private val depth = SpringValue(if (fromTask) 1f / 3f else initialBlur)
+internal class WorkspaceSpring(initialBlur: Float, fromTask: Boolean, private val ios: Boolean = false) {
+    private val scaleDepth = if (ios) .10f else .15f
+    private val overviewDepth = if (ios) .5f else 1f / 3f
+    private val depth = SpringValue(if (fromTask) overviewDepth else initialBlur)
     private val haze = SpringValue(if (fromTask) 1f else initialBlur)
-    val scale get() = 1f - .15f * depth.position
-    val scaleVelocity get() = -.15f * depth.velocity
+    val scale get() = 1f - scaleDepth * depth.position
+    val scaleVelocity get() = -scaleDepth * depth.velocity
     val blur get() = haze.position
     val blurVelocity get() = haze.velocity
     val settled get() = depth.settled && haze.settled
 
     fun aim(away: Boolean, overview: Boolean = false) {
         val target = if (away) 1f else 0f
-        if (overview) depth.aim(1f / 3f, overviewScale)
-        else depth.aim(target, appScale)
-        haze.aim(target, if (away) blurIn else blurOut)
+        if (ios) {
+            depth.aim(if (overview) overviewDepth else target, iosScale)
+            haze.aim(target, iosBlur)
+        } else {
+            if (overview) depth.aim(overviewDepth, overviewScale)
+            else depth.aim(target, appScale)
+            haze.aim(target, if (away) blurIn else blurOut)
+        }
     }
 
     fun advance(seconds: Float) {
@@ -260,29 +300,51 @@ internal class WorkspaceSpring(initialBlur: Float, fromTask: Boolean) {
         val overviewScale = SpringMotion(1.0, .50)
         val blurIn = SpringMotion(.95, .30)
         val blurOut = SpringMotion(.95, .45)
+        val iosScale = SpringMotion(IOS_HOME_SCALE_DAMPING, IOS_HOME_SCALE_RESPONSE)
+        val iosBlur = SpringMotion(IOS_BACKDROP_BLUR_DAMPING, IOS_BACKDROP_BLUR_RESPONSE)
     }
 }
 
 internal class TransitionMotion(
-    private val opening: Boolean, relativeY: Float, overview: Boolean = false, private val island: Boolean = false,
+    private val opening: Boolean,
+    relativeY: Float,
+    overview: Boolean = false,
+    private val island: Boolean = false,
+    private val ios: Boolean = false,
 ) {
     private val y = relativeY.toDouble().coerceIn(0.0, 1.0)
     private val response = .45 + .05 * y
-    private val center = when {
+    private val center = if (ios) when {
+        overview -> SpringMotion(IOS_OVERVIEW_DAMPING, IOS_OVERVIEW_RESPONSE)
+        opening -> SpringMotion(IOS_OPEN_DAMPING, iosOpenResponse(y))
+        else -> SpringMotion(iosClosePositionDamping(y), iosClosePositionResponse(y))
+    } else when {
         overview -> SpringMotion(.88, .36)
         opening -> SpringMotion(1.1, .30)
         else -> SpringMotion(.95 - .13 * y, response)
     }
-    private val dimension = if (opening) center else SpringMotion(.9, response)
-    private val rounding = if (opening) center else SpringMotion(1.0, .375 - .025 * y)
-    private val opacity = if (opening) SpringMotion(1.0, .30) else SpringMotion(1.0, .45)
-    private val background = SpringMotion(.95, if (opening) .30 else .45)
+    private val dimension = if (ios) when {
+        overview -> SpringMotion(IOS_CRITICALLY_DAMPED_DAMPING, IOS_CRITICALLY_DAMPED_RESPONSE)
+        opening -> center
+        else -> SpringMotion(IOS_CLOSE_SCALE_DAMPING, IOS_CLOSE_SCALE_RESPONSE)
+    } else if (opening) center else SpringMotion(.9, response)
+    private val rounding = if (ios) when {
+        overview -> dimension
+        opening -> SpringMotion(IOS_CRITICALLY_DAMPED_DAMPING, IOS_CRITICALLY_DAMPED_RESPONSE)
+        else -> SpringMotion(IOS_CLOSE_LAYOUT_DAMPING, iosCloseLayoutResponse(y))
+    } else if (opening) center else SpringMotion(1.0, .375 - .025 * y)
+    private val opacity = if (ios) {
+        if (opening) SpringMotion(1.0, .25) else SpringMotion(1.0, .314)
+    } else if (opening) SpringMotion(1.0, .30) else SpringMotion(1.0, .45)
+    private val background = if (ios) {
+        SpringMotion(IOS_BACKDROP_BLUR_DAMPING, IOS_BACKDROP_BLUR_RESPONSE)
+    } else SpringMotion(.95, if (opening) .30 else .45)
     private val rotation get() = if (opening) openRotation else closeRotation
     val duration = when {
-        overview -> .79f
-        opening -> .55f
+        overview -> if (ios) .78f else .79f
+        opening -> if (ios) .56f else .55f
         island -> .82f
-        else -> .92f
+        else -> if (ios) .95f else .92f
     }
 
     fun center(t: Float) = amount(center, t)
@@ -424,13 +486,14 @@ internal class RecentLayout(
     style: String?, val width: Float, val height: Float, val unit: Float, buttons: Boolean = false,
     val pad: PadTaskGrid? = null,
 ) {
-    val stack = pad == null && style == "stack"
+    val iosDeck = pad == null && style == IOS_DECK_STYLE
+    val stack = pad == null && (style == "stack" || iosDeck)
     val vertical = pad == null && style == "vertical"
     private val landscape = width > height
     private val wide = minOf(width, height) >= 600f * unit
     val columns = if (wide) 3 else 2
-    val header = pad?.header ?: (37f * unit)
-    private val keyStack = buttons && stack && !wide && !landscape
+    val header = pad?.header ?: ((if (iosDeck) IOS_DECK_HEADER_HEIGHT_DP else 37f) * unit)
+    private val keyStack = buttons && stack && !iosDeck && !wide && !landscape
     val scale = when {
         pad != null -> pad.scale
         keyStack -> .68f
@@ -438,7 +501,7 @@ internal class RecentLayout(
         stack -> when {
             wide -> .65f
             landscape -> .5f
-            else -> .7f
+            else -> IOS_DECK_CARD_SCALE
         }
         wide -> .387f
         landscape -> .48f
@@ -468,6 +531,7 @@ internal class RecentLayout(
     val centerY = height * when {
         stack && wide -> .48f
         landscape -> .45f
+        iosDeck -> IOS_DECK_CENTER_Y_RATIO
         keyStack -> .485f
         stack -> .5f
         wide -> .499f
@@ -475,12 +539,23 @@ internal class RecentLayout(
     }
 
     private val compact = wide || landscape
-    private val perspective = if (compact) 8f * .75714284f else 8f
-    private val step = if (compact) .11f else .125f
+    private val perspective = when {
+        iosDeck && !compact -> IOS_DECK_EXP_COEFF_B
+        compact -> 8f * .75714284f
+        else -> 8f
+    }
+    private val step = when {
+        iosDeck && !compact -> IOS_DECK_DEPTH_STEP
+        compact -> .11f
+        else -> .125f
+    }
     // StackListLayoutCalculator retains the phone's .70 projection even
     // when the landscape card is drawn at .50 of the window size.
     private val perspectiveScale = if (stack && !wide) .7f else scale
-    private val baseline = (1f - perspectiveScale) * .5f + .087064676f * (perspective / 8f)
+    private val baseline = when {
+        iosDeck && !compact -> (1f - perspectiveScale) * .5f + (IOS_DECK_EXP_TRANSLATION_DP * unit / width.coerceAtLeast(1f))
+        else -> (1f - perspectiveScale) * .5f + .087064676f * (perspective / 8f)
+    }
     private val origin = ln(baseline) / perspective
 
     fun top(count: Int): Float {
@@ -516,13 +591,16 @@ internal class RecentLayout(
         return origin + step * (page + extra - index)
     }
 
-    fun titleAlpha(depth: Float): Float = 1f - when {
-        wide -> (-depth - .17f) * 16f
-        landscape -> (-depth - .2f) * 20f
-        else -> (-depth - .2f) * 12f
-    }.coerceIn(0f, 1f)
+    fun titleAlpha(depth: Float, index: Int = 1): Float {
+        if (iosDeck) return iosDeckTitleAlpha(depth, index, landscape)
+        return 1f - when {
+            wide -> (-depth - .17f) * 16f
+            landscape -> (-depth - .2f) * 20f
+            else -> (-depth - .2f) * 12f
+        }.coerceIn(0f, 1f)
+    }
 
-    fun magnification(depth: Float) = 1f + depth * .2f
+    fun magnification(depth: Float) = if (iosDeck) iosDeckMagnification(depth) else 1f + depth * .2f
 
     fun shift(index: Float, page: Float, depth: Float): Float {
         if (!stack) return (page - index) * stride
@@ -540,7 +618,7 @@ internal class RecentFling(layout: RecentLayout, private val start: Float, pixel
     private val speed = if (layout.stack) pixelsPerSecond * 2f else pixelsPerSecond
     private val minimumSpeed = 45f
     private val decelerate = abs(speed) >= 1000f && start in 0f..lastPage.toFloat()
-    private val projection = if (decelerate) (speed - sign(speed) * minimumSpeed) / 4.2f else 0f
+    private val projection = if (decelerate) (speed - sign(speed) * minimumSpeed) / (if (layout.iosDeck) 3.6f else 4.2f) else 0f
     val target = (start + projection / layout.stride).roundToInt().coerceIn(0, lastPage).toFloat()
     val velocity = speed / layout.stride
     private val travel = (target - start) * layout.stride

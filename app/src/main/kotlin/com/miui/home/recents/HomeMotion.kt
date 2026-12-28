@@ -143,11 +143,11 @@ class HomeMotion {
     }
 
     internal fun begin(token: Any, source: WindowSample, away: Boolean, durationScale: Float,
-        fromTask: Boolean = false, overview: Boolean = false) {
+        fromTask: Boolean = false, overview: Boolean = false, ios: Boolean = false) {
         val now = System.nanoTime()
         if (driver === settleFrames) Choreographer.getInstance().removeFrameCallback(settleFrames)
         if (driver == null) {
-            scene = WorkspaceSpring(source.blur, fromTask)
+            scene = WorkspaceSpring(source.blur, fromTask, ios)
             frameTime = now
         }
         advance(now)
@@ -181,12 +181,12 @@ class HomeMotion {
 
     /** The old icon now lives inside the scaled, blurred workspace. Keep its screen-space velocity. */
     internal fun finishIcon(token: Any, sample: WindowSample, icon: WindowPose, screen: Rect,
-        target: HomeTransitions.IconTarget?, durationScale: Float) {
+        target: HomeTransitions.IconTarget?, durationScale: Float, ios: Boolean = false) {
         val layer = layers.firstOrNull { it.token === token } ?: return
         if (layer.pkg == null || layer.task) return clear(token)
         val cx = screen.exactCenterX()
         val cy = screen.exactCenterY()
-        val motion = TransitionMotion(false, (icon.y - screen.top) / screen.height())
+        val motion = TransitionMotion(false, (icon.y - screen.top) / screen.height(), ios = ios)
         val animation = ValueAnimator.ofFloat(0f, motion.duration)
         val returning = ReturnIcon(cx, cy, target, animation)
         val local = sample.scaledAround(cx, cy, 1f / scale, -scene.scaleVelocity / (scale * scale * speed))

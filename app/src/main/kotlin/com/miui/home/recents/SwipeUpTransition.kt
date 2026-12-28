@@ -30,6 +30,7 @@ import com.miui.home.BuildConfig
 import com.miui.home.home
 import com.miui.home.model.isLauncherTablet
 import com.miui.home.launcher.Launcher
+import com.miui.home.theme.ios.IOS_TRANSITION_ICON_ROUNDING
 
 /** Keep the launch, drag and return on one set of surfaces until the final destination is known. */
 class SwipeUpTransition(private val service: Service, private val showOverview: () -> Unit) {
@@ -522,8 +523,9 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             }
             val initial = carried ?: run {
                 val small = RectF(requireNotNull(bounds))
+                val iconRounding = if (app.state.value?.iosAppearance == true) IOS_TRANSITION_ICON_ROUNDING else ICON_ROUNDING
                 val corner = if (fromTask) WindowCorners(app.cardRadius(taskRadius, small.width() / screen.width()))
-                    else WindowCorners(minOf(small.width(), small.height()) * (anchor?.widget?.rounding ?: ICON_ROUNDING))
+                    else WindowCorners(minOf(small.width(), small.height()) * (anchor?.widget?.rounding ?: iconRounding))
                 val pose = WindowPose.frame(small, corner, if (fromTask) 1f else 0f)
                 val start = if (fromTask) rotation?.taskCard(pose) else rotation?.toDisplay(pose)
                 WindowSample(start ?: pose, 0f)
@@ -1083,18 +1085,21 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     target
                 }
             }
+            val ios = app.state.value?.iosAppearance == true
             val island = statusTarget?.island == true
             val relativeHeight = if (home && statusTarget == null) rotation?.homeScreen?.height() ?: screen.height() else screen.height()
-            val spring = TransitionMotion(!home, to.centerY() / relativeHeight,
-                overview = goal == Destination.OVERVIEW, island = island)
+            val relativeY = to.centerY() / relativeHeight
+            val spring = TransitionMotion(!home, relativeY,
+                overview = goal == Destination.OVERVIEW, island = island, ios = ios)
             val speed = app.state.value?.durationScale ?: 1f
             val source = carried ?: stopFollowing() ?: history.snapshot() ?: WindowSample(WindowPose.frame(current, corners, 1f), 1f)
+            val iconRounding = if (ios) IOS_TRANSITION_ICON_ROUNDING else ICON_ROUNDING
             fun target(): WindowPose {
                 if (home && icon == null && statusTarget == null) {
                     val fallback = noSourcePose(rotation?.homeScreen ?: screen, corners)
                     return rotation?.toDisplay(fallback) ?: fallback
                 }
-                val fraction = if (statusTarget == null) anchor?.widget?.rounding ?: ICON_ROUNDING else .5f
+                val fraction = if (statusTarget == null) anchor?.widget?.rounding ?: iconRounding else .5f
                 val corner = when (goal) {
                     Destination.HOME -> WindowCorners(
                         if (island && elementRadius > 0f) elementRadius else minOf(to.width(), to.height()) * fraction
@@ -1107,8 +1112,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             }
             val end = target()
             lastTarget = end
-            app.transitions.motion.begin(motionKey, source, !home, speed, fromTask, goal == Destination.OVERVIEW)
-            if (runSurfaceAnimation(source, end, goal, spring, speed)) {
+            app.transitions.motion.begin(motionKey, source, !home, speed, fromTask, goal == Destination.OVERVIEW, ios = ios)
+            if (runSurfaceAnimation(source, end, goal, spring, speed, ios, relativeY)) {
                 clearPreview()
                 return
             }
@@ -1161,6 +1166,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             goal: Destination,
             spring: TransitionMotion,
             speed: Float,
+            ios: Boolean,
+            relativeY: Float,
         ): Boolean {
             // SfAnimDelegate.canUseSfMode uses the local driver for rotation.
             if (split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
@@ -1193,11 +1200,11 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 for (wall in wallpapers) if (wall.isValid) tx.setVisibility(wall, true).setAlpha(wall, 1f)
                 tx.setVisibility(home, true).setAlpha(home, 1f)
                 record(source)
-                animation.start(tx, source, end, goal == Destination.APP, speed, ::record) {
+                animation.start(tx, source, end, goal == Destination.APP, speed, ::record, {
                     if (flight === animation && motionKey === key) {
                         if (goal == Destination.HOME) finishReturn(syncWithWorkspace = true) else complete(goal)
                     }
-                }
+                }, ios = ios, relativeY = relativeY)
                 main.postDelayed(timeout, (spring.duration * 1000 * speed).toLong() + 650)
                 true
             }.getOrElse {

@@ -29,6 +29,7 @@ import com.miui.home.HomeApplication
 import com.miui.home.launcher.Launcher
 import com.miui.home.launcher.WidgetSnapshot
 import com.miui.home.model.AppEntry
+import com.miui.home.theme.ios.IOS_TRANSITION_ICON_ROUNDING
 import kotlin.math.roundToInt
 
 class HomeTransitions(private val app: HomeApplication) {
@@ -468,7 +469,8 @@ class HomeTransitions(private val app: HomeApplication) {
                 target = window
                 desktop = home
                 active[token] = this
-                val spring = TransitionMotion(opening, (icon?.exactCenterY() ?: homeScreen.exactCenterY()) / homeScreen.height())
+                val ios = app.state.value?.iosAppearance == true
+                val spring = TransitionMotion(opening, (icon?.exactCenterY() ?: homeScreen.exactCenterY()) / homeScreen.height(), ios = ios)
                 val speed = app.state.value?.durationScale ?: 1f
                 val tx = SurfaceControl.Transaction()
                 transaction = tx
@@ -477,8 +479,9 @@ class HomeTransitions(private val app: HomeApplication) {
                 val corners = app.screenCorners(window.task, turn?.rootRotation)
                 val fullscreen = WindowPose.frame(RectF(destination), corners, 1f)
                 val taskRadius = corners.taskRadius(app.resources.displayMetrics.density)
+                val iconRounding = if (ios) IOS_TRANSITION_ICON_ROUNDING else ICON_ROUNDING
                 fun small(rect: Rect): WindowPose {
-                    val rounding = if (statusTarget == null) anchor?.widget?.rounding ?: ICON_ROUNDING else .5f
+                    val rounding = if (statusTarget == null) anchor?.widget?.rounding ?: iconRounding else .5f
                     val corner = if (fromTask) WindowCorners(app.cardRadius(taskRadius, rect.width().toFloat() / homeScreen.width()))
                         else WindowCorners(minOf(rect.width(), rect.height()) * rounding)
                     val pose = WindowPose.frame(RectF(rect), corner, if (fromTask) 1f else 0f)
@@ -527,7 +530,7 @@ class HomeTransitions(private val app: HomeApplication) {
                 animator.addListener(object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: Animator) = finish()
                 })
-                motion.begin(this, start, opening, speed, fromTask)
+                motion.begin(this, start, opening, speed, fromTask, ios = ios)
                 app.wallpaperMotion.animateTo(if (opening) WallpaperMotion.APP else WallpaperMotion.HOME)
                 for (wall in wallpapers) initial.setVisibility(wall, true).setAlpha(wall, 1f).setLayer(wall, -1)
                 if (home != null) initial.setLayer(home.leash, 1).setVisibility(home.leash, true).setAlpha(home.leash, 1f)
@@ -568,7 +571,7 @@ class HomeTransitions(private val app: HomeApplication) {
                 val local = destinationIcon?.translated(homeFrame.pose, inverse = true) ?: homeFrame.pose
                 motion.finishIcon(this, homeFrame.copy(pose = local), rotation?.toHome(icon) ?: icon,
                     rotation?.homeScreen ?: window.bounds, destinationIcon,
-                    app.state.value?.durationScale ?: 1f)
+                    app.state.value?.durationScale ?: 1f, ios = app.state.value?.iosAppearance == true)
             }
             if (window != null && tx != null) runCatching {
                 val leash = window.leash

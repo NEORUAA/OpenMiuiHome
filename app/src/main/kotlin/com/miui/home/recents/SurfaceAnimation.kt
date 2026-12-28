@@ -10,6 +10,16 @@ import android.view.SurfaceControl
 import androidx.compose.ui.geometry.Offset
 import com.miui.home.BuildConfig
 import com.miui.home.HomeApplication
+import com.miui.home.theme.ios.IOS_CLOSE_LAYOUT_DAMPING
+import com.miui.home.theme.ios.IOS_CLOSE_SCALE_DAMPING
+import com.miui.home.theme.ios.IOS_CLOSE_SCALE_RESPONSE
+import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_DAMPING
+import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_RESPONSE
+import com.miui.home.theme.ios.IOS_OPEN_DAMPING
+import com.miui.home.theme.ios.iosCloseLayoutResponse
+import com.miui.home.theme.ios.iosClosePositionDamping
+import com.miui.home.theme.ios.iosClosePositionResponse
+import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.ui.surfaceIcon
 import java.lang.reflect.Proxy
 import java.time.LocalDateTime
@@ -18,6 +28,7 @@ import kotlin.math.roundToInt
 /** HyperOS Folme V3 encodes eight window springs, eight corner axes and thirteen constants. */
 internal fun surfaceParameters(
     start: WindowSample, end: WindowPose, side: Int, opening: Boolean, speed: Float, height: Int = side,
+    ios: Boolean = false, relativeY: Float = 0.5f,
 ): FloatArray {
     val params = FloatArray(170)
     var index = 0
@@ -36,17 +47,32 @@ internal fun surfaceParameters(
         params[index++] = minimum
     }
 
-    val movement = if (opening) 1.1f else .82f
-    val dimension = if (opening) 1.1f else .9f
-    val response = if (opening) .30f else .50f
-    val cornerDamping = if (opening) 1.1f else 1f
-    val cornerResponse = if (opening) .30f else .35f
-    spring(from.x, end.x, velocity.x, movement, response, threshold)
-    spring(from.y, end.y, velocity.y, movement, response, threshold)
-    spring(from.width, end.width, velocity.width, dimension, response, threshold * 4f)
-    spring(from.height, end.height, velocity.height, dimension, response, threshold * 4f)
+    val y = relativeY.toDouble().coerceIn(0.0, 1.0)
+    val movement = if (ios) {
+        if (opening) IOS_OPEN_DAMPING.toFloat() else iosClosePositionDamping(y).toFloat()
+    } else if (opening) 1.1f else .82f
+    val movementResponse = if (ios) {
+        if (opening) iosOpenResponse(y).toFloat() else iosClosePositionResponse(y).toFloat()
+    } else if (opening) .30f else .50f
+    val dimension = if (ios) {
+        if (opening) IOS_OPEN_DAMPING.toFloat() else IOS_CLOSE_SCALE_DAMPING.toFloat()
+    } else if (opening) 1.1f else .9f
+    val dimensionResponse = if (ios) {
+        if (opening) movementResponse else IOS_CLOSE_SCALE_RESPONSE.toFloat()
+    } else if (opening) .30f else .50f
+    val cornerDamping = if (ios) {
+        if (opening) IOS_CRITICALLY_DAMPED_DAMPING.toFloat() else IOS_CLOSE_LAYOUT_DAMPING.toFloat()
+    } else if (opening) 1.1f else 1f
+    val cornerResponse = if (ios) {
+        if (opening) IOS_CRITICALLY_DAMPED_RESPONSE.toFloat() else iosCloseLayoutResponse(y).toFloat()
+    } else if (opening) .30f else .35f
+    val opacityResponse = if (ios) (if (opening) .25f else .314f) else (if (opening) .30f else .45f)
+    spring(from.x, end.x, velocity.x, movement, movementResponse, threshold)
+    spring(from.y, end.y, velocity.y, movement, movementResponse, threshold)
+    spring(from.width, end.width, velocity.width, dimension, dimensionResponse, threshold * 4f)
+    spring(from.height, end.height, velocity.height, dimension, dimensionResponse, threshold * 4f)
     spring(from.ratio, end.ratio, velocity.ratio, cornerDamping, cornerResponse)
-    spring(from.alpha, end.alpha, velocity.alpha, 1f, if (opening) .30f else .45f)
+    spring(from.alpha, end.alpha, velocity.alpha, 1f, opacityResponse)
     spring(from.radius, end.radius, 0f, cornerDamping, cornerResponse, threshold)
     // The primary radius ratio precedes TL, TR, BR, BL in X/Y pairs.
     spring(from.rounding, end.rounding, velocity.rounding, cornerDamping, cornerResponse, .001f)
@@ -139,6 +165,8 @@ internal class SurfaceAnimation private constructor(
         speed: Float,
         frame: (WindowSample) -> Unit,
         complete: () -> Unit,
+        ios: Boolean = false,
+        relativeY: Float = 0.5f,
     ) {
         check(!released)
         animationId = ++nextId
@@ -150,7 +178,7 @@ internal class SurfaceAnimation private constructor(
         lastFrame = initial
         onFrame = frame
         onEnd = complete
-        val parameters = surfaceParameters(initial, target, width, opening, speed, height)
+        val parameters = surfaceParameters(initial, target, width, opening, speed, height, ios, relativeY)
         transaction.setVisibility(window, true).setVisibility(icon, true).setAlpha(icon, 1f)
         api.start.invoke(transaction, window, parameters, APP, callback, main, progress, animationId)
         api.start.invoke(transaction, icon, parameters, ICON, null, main, progress, animationId)
