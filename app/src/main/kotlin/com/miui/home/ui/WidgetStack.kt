@@ -33,6 +33,7 @@ import com.kyant.shapes.RoundedRectangle
 import com.miui.home.R
 import com.miui.home.model.Item
 import com.miui.home.recents.SpringMotion
+import com.miui.home.theme.ios.IosWidgetStack
 import com.miui.home.widget.Weather
 import java.time.LocalDateTime
 import kotlin.math.abs
@@ -349,6 +350,10 @@ internal fun WidgetStack(
     ui: Interactions, stack: Item, front: Item, width: Dp, height: Dp,
     now: LocalDateTime, weather: Weather?, modifier: Modifier,
 ) {
+    if (ui.geometry.ios) {
+        IosWidgetStack(ui, stack, front, width, height, now, weather, modifier)
+        return
+    }
     val members = ui.launcherState.workspace.children(stack.id)
     if (ui.stackPanel?.id == stack.id) return
     if (members.size == 1) {
