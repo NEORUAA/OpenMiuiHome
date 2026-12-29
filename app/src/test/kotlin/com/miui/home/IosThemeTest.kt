@@ -26,6 +26,7 @@ import com.miui.home.theme.ios.IOS_DECK_STYLE
 import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
 import com.miui.home.theme.ios.GenieAnimation
 import com.miui.home.theme.ios.IosDeckDrag
+import com.miui.home.theme.ios.IosDeckHome
 import com.miui.home.theme.ios.IosGlass
 import com.miui.home.theme.ios.IosStackPosition
 import com.miui.home.theme.ios.GenieRect
@@ -502,6 +503,39 @@ class IosThemeTest {
         assertEquals(6f, deck.pageAfterDeckRemoval(7f, 7, 8))
         assertEquals(deck.shift(1f, 0f, deck.depth(1f, 0f, 8)) * .5f,
             deck.interpolatedDeckShift(1f, 0f, -.5f, 8), .001f)
+    }
+
+    @Test
+    fun swipeHomeSeparatesBothNeighborsFromTheCenteredTaskAndCanCancel() {
+        val deck = RecentLayout(IOS_DECK_STYLE, 393f, 852f, 1f)
+        val page = deck.pageForIndex(2, 7)
+        val swipe = IosDeckHome(deck, page, 7, 1f, deck.width / 2f, 32f)
+        val center = requireNotNull(swipe.selected)
+        assertEquals(2, center.index)
+        val newer = swipe.cards.first { it.index == 1 }
+        val older = swipe.cards.first { it.index == 3 }
+        swipe.move(0f, 116f)
+        repeat(30) { swipe.advance(1f / 120f) }
+        assertTrue(newer.pose.x - newer.pose.width / 2f > newer.origin.x - newer.origin.width / 2f)
+        assertTrue(older.pose.x < older.origin.x)
+        assertTrue(center.pose.width < center.origin.width)
+        assertEquals(deck.width / 2f, center.pose.x, 1f)
+        assertEquals((deck.width + 24f) * newer.pose.width / deck.width, newer.pose.x - center.pose.x, 2f)
+        swipe.move(0f, 25f)
+        repeat(18) { swipe.advance(1f / 120f) }
+        assertTrue(newer.pose.x - center.pose.x > deck.width * .6f)
+        assertFalse(swipe.release(0f, 0f, 6.3f))
+        repeat(58) { swipe.advance(1f / 120f) }
+        assertEquals(newer.origin.x, newer.pose.x, .5f)
+        assertEquals(older.origin.x, older.pose.x, .5f)
+
+        val mirrored = IosDeckHome(deck, page, 7, -1f, deck.width / 2f, 32f)
+        mirrored.move(0f, 140f)
+        repeat(12) { mirrored.advance(1f / 120f) }
+        assertTrue(mirrored.release(30f, 800f, 6.3f))
+        mirrored.flyOutNeighbors(.32f)
+        assertTrue(mirrored.cards.first { it.index == 1 }.pose.x < 0f)
+        assertTrue(mirrored.cards.first { it.index == 3 }.pose.x > deck.width)
     }
 
     @Test

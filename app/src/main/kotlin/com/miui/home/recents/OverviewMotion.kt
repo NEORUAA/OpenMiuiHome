@@ -23,6 +23,7 @@ import com.miui.home.theme.ios.IOS_OVERVIEW_DAMPING
 import com.miui.home.theme.ios.IOS_OVERVIEW_RESPONSE
 import com.miui.home.theme.ios.IOS_DECK_STYLE
 import com.miui.home.theme.ios.IOS_DECK_COPLANAR_GAP_DP
+import com.miui.home.theme.ios.IosDeckHome
 import com.miui.home.theme.ios.iosHomeGestureScale
 import com.miui.home.ui.launcherUnit
 
@@ -129,6 +130,8 @@ internal class OverviewMotion(private val app: HomeApplication) {
     fun tasksChanged() { taskRevision++ }
 
     var drag by mutableStateOf<OverviewDrag?>(null)
+    var beginDeckHome: ((Float) -> IosDeckHome?)? = null
+    var deckHome by mutableStateOf<IosDeckHome?>(null)
     var rotation by mutableStateOf<WindowRotation?>(null)
         private set
     var dock by mutableStateOf<WindowDock?>(null)
@@ -247,6 +250,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
 
     fun show(source: OverviewDrag? = null) {
         stopHomeAnimation()
+        deckHome = null
         homeScale = 1f
         val pull = drag?.takeIf { source == null && it.fromHome }
         if (source == null && pull == null) app.transitions.gestures?.prepareOverview()
@@ -277,6 +281,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
     }
 
     fun close(animateWallpaper: Boolean = true) {
+        if (!animateWallpaper || deckHome?.destinationHome != true) deckHome = null
         if (!inline) {
             if (!animateWallpaper) exitingToHome = false
             return

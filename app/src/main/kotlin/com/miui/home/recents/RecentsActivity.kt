@@ -480,7 +480,7 @@ private fun ComponentActivity.OverviewContent(
                 else -> 0
             }
             RecentCarousel(entries, layout, initialPage, keyboardFocus?.taskId ?: focusTask, drag, visible,
-                host::takeCards, leaving, cards, progress, home.transitions.motion, lifts, drawTask)
+                home, embedded && selected == null, corners.radius, leaving, cards, progress, lifts, drawTask)
         }
         if (selected == null && (visible || hideStatus && !tablet)) {
             val reveal = Modifier.graphicsLayer {
@@ -749,7 +749,8 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             compositingStrategy = CompositingStrategy.ModulateAlpha
             val reveal = motion.drag?.settling?.let { (it * 2f).coerceIn(0f, 1f) } ?: 1f
             alpha = if (iosDeck) {
-                reveal * iosDeckHeaderOpacity(depth()) * (1f - home.transitions.motion.taskExpansion) *
+                reveal * iosDeckHeaderOpacity(depth()) * (motion.deckHome?.headerAlpha ?: 1f) *
+                    (1f - home.transitions.motion.taskExpansion) *
                     (titleVisibility?.value ?: 1f)
             } else reveal * (1f - ((-depth() - .35f) * 6f).coerceIn(0f, 1f))
         }, verticalAlignment = Alignment.CenterVertically,
@@ -1026,8 +1027,9 @@ internal fun TaskPreviewImage(frame: TaskPreview, title: String?, blurred: Boole
 internal fun TaskImage(task: RecentTask, frame: TaskPreview?, blurred: Boolean, corners: TaskCorners,
     modifier: Modifier, depth: () -> Float = { 0f }, deckIndex: Int? = null) {
     val background = if (isSystemInDarkTheme()) Color(0xFF26262A) else Color(0xFFF7F7F8)
+    val overview = if (deckIndex != null) LocalContext.current.home.overviewMotion else null
     val surface = if (frame != null) modifier.semantics { contentDescription = task.title } else modifier
-    fun dim() = if (deckIndex != null) iosDeckDimming(deckIndex, depth())
+    fun dim() = if (deckIndex != null) iosDeckDimming(deckIndex, depth()) * (overview?.deckHome?.stacked ?: 1f)
         else .5f * ((-depth() - .23f) * 2.5f).coerceIn(0f, 1f)
     if (frame != null && !blurred) {
         val rotation = LocalOverviewRotation.current?.rootRotation ?: LocalView.current.display?.rotation ?: 0

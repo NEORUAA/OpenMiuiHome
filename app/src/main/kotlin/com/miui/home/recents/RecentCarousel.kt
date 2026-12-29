@@ -1,5 +1,8 @@
 package com.miui.home.recents
 
+import android.animation.ValueAnimator
+import android.graphics.Rect
+import android.graphics.RectF
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,8 +28,11 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
+import com.miui.home.HomeApplication
 import com.miui.home.theme.ios.IOS_DECK_COPLANAR_GAP_DP
+import com.miui.home.theme.ios.IOS_TRANSITION_ICON_ROUNDING
 import com.miui.home.theme.ios.IosDeckDrag
+import com.miui.home.theme.ios.IosDeckHome
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -39,11 +45,12 @@ internal fun RecentCarousel(
     focusTask: Int?,
     drag: OverviewDrag?,
     interactive: Boolean,
-    takeCards: () -> Unit,
+    home: HomeApplication,
+    allowDeckHome: Boolean,
+    radius: Float,
     leaving: Set<Int>,
     modifier: Modifier = Modifier,
     visibility: () -> Float,
-    windows: HomeMotion,
     lifts: Map<Int, Float>?,
     content: @Composable (RecentTask, Int, Modifier, () -> Float) -> Unit,
 ) {
@@ -52,11 +59,14 @@ internal fun RecentCarousel(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val direction = if (rtl) -1f else 1f
     val scope = rememberCoroutineScope()
+    val host = home.overviewMotion
+    val windows = home.transitions.motion
     var animation by remember { mutableStateOf<Job?>(null) }
     var page by remember(initialPage, layout) {
         mutableFloatStateOf(layout.pageForIndex(initialPage.coerceIn(0, entries.lastIndex), entries.size))
     }
-    val returningHome = layout.iosDeck && !interactive && drag == null
+    val swipe = if (layout.iosDeck) host.deckHome else null
+    val returningHome = layout.iosDeck && !interactive && drag == null && swipe == null
     if (returningHome) {
         LaunchedEffect(Unit) { animation?.cancel() }
     }
@@ -78,6 +88,28 @@ internal fun RecentCarousel(
     }
     val lastPage = (entries.count { it.id !in leaving } - 1).coerceAtLeast(0)
     val ids = remember(entries, lifts != null) { if (lifts != null) entries.map { it.id } else emptyList() }
+    if (layout.iosDeck && allowDeckHome && interactive && drag == null && leaving.isEmpty()) {
+        DisposableEffect(layout, ids, direction, radius) {
+            val start = { downX: Float ->
+                animation?.cancel()
+                val pull = IosDeckHome(layout, page, ids.size, direction, downX, radius)
+                pull.takeIf { it.selected != null }?.also { host.deckHome = it }
+            }
+            host.beginDeckHome = start
+            onDispose { if (host.beginDeckHome === start) host.beginDeckHome = null }
+        }
+    }
+    if (swipe != null) {
+        LaunchedEffect(swipe, layout, ids) {
+            try {
+                val task = entries.getOrNull(swipe.selected?.index ?: -1) ?: return@LaunchedEffect
+                animateDeckHome(home, layout, swipe, task, radius)
+            } finally {
+                windows.clear(swipe)
+                if (host.deckHome === swipe) host.deckHome = null
+            }
+        }
+    }
     var previousIds by remember(layout, initialPage) { mutableStateOf(ids) }
     LaunchedEffect(lastPage, ids) {
         if (layout.iosDeck && ids.size < previousIds.size) {
@@ -97,18 +129,17 @@ internal fun RecentCarousel(
         val cardWidth = maxWidth * layout.scale
         // Keep one full off-screen card on both sides so a drag never exposes
         // a new snapshot before its image has been fetched.
-        val range by remember(entries.size, layout, initialPage, interactive, drag) {
+        val range by remember(entries.size, layout, initialPage, interactive, drag, swipe) {
             derivedStateOf {
                 val first = (page.toInt() - 2).coerceAtLeast(0)
-                val neighbors = interactive || returningHome || (drag?.neighborOpacity ?: 0f) > .1f
+                val neighbors = interactive || returningHome || swipe != null || (drag?.neighborOpacity ?: 0f) > .1f
                 val extra = if (!neighbors) 2 else if (stack) 5 else 3
                 val last = minOf(entries.lastIndex, page.roundToInt() + extra)
                 first..last
             }
         }
         val area = Modifier.fillMaxSize()
-        val takeCurrentCards by rememberUpdatedState(takeCards)
-        val gestures = if (!interactive) area else area.pointerInput(layout, lastPage, rtl) {
+        val gestures = if (!interactive || swipe != null) area else area.pointerInput(layout, lastPage, rtl) {
             fun position(x: Float) = if (rtl) layout.width - x else x
             fun settle(velocity: Float, travel: Float) {
                 val fling = RecentFling(layout, page, velocity, lastPage, travel)
@@ -137,7 +168,7 @@ internal fun RecentCarousel(
                     return@awaitEachGesture
                 }
                 animation?.cancel()
-                takeCurrentCards()
+                host.takeCards()
                 val start = page
                 val downX = position(down.position.x)
                 val deckDrag = if (layout.iosDeck) IosDeckDrag(
@@ -161,7 +192,7 @@ internal fun RecentCarousel(
                 settle(velocity, travel)
             }
         }
-        val deck = if (layout.iosDeck && drag == null) Modifier.graphicsLayer {
+        val deck = if (layout.iosDeck && drag == null && swipe == null) Modifier.graphicsLayer {
             val hidden = (1f - visibility()).coerceIn(0f, 1f)
             if (hidden > 0f) translationX = -direction * layout.deckExitDistance(page, lastPage + 1) * hidden
         } else Modifier
@@ -191,8 +222,20 @@ internal fun RecentCarousel(
                                 delta
                             }
                         } else null
+                        val moving = swipe?.cards?.firstOrNull { it.index == index }
                         Box(Modifier.width(cardWidth).zIndex(-index.toFloat()).graphicsLayer {
                             compositingStrategy = CompositingStrategy.ModulateAlpha
+                            if (swipe != null) {
+                                val pose = moving?.pose
+                                alpha = pose?.alpha ?: 0f
+                                if (pose != null) {
+                                    scaleX = pose.width / layout.cardWidth
+                                    scaleY = pose.height / layout.cardHeight
+                                    translationX = pose.x - layout.width * .5f
+                                    translationY = pose.y - layout.height * .5f - layout.header * scaleY * .5f
+                                }
+                                return@graphicsLayer
+                            }
                             val rank = placement?.value ?: index.toFloat()
                             val delta = shiftBy?.value ?: 0f
                             val depth = layout.depth(rank + delta, page, lastPage + 1)
@@ -240,6 +283,59 @@ internal fun RecentCarousel(
                 }
             }
         }
+    }
+}
+
+/** Keep the scroll view frozen at its presentation offset until the gesture gives it back. */
+private suspend fun animateDeckHome(
+    home: HomeApplication,
+    layout: RecentLayout,
+    swipe: IosDeckHome,
+    task: RecentTask,
+    radius: Float,
+) {
+    val card = swipe.selected ?: return
+    val durationScale = ValueAnimator.getDurationScale().coerceAtLeast(.01f)
+    var last = System.nanoTime()
+    var restoring = 0f
+    var idle = 0f
+    while (swipe.destinationHome != true) {
+        if (swipe.hasInput()) idle = 0f
+        if (idle > .5f && swipe.destinationHome == null) {
+            swipe.awaitInput()
+            last = System.nanoTime()
+            idle = 0f
+        }
+        val frame = withFrameNanos { it }
+        val dt = (frame - last).coerceAtLeast(0L) / (1_000_000_000f * durationScale)
+        last = frame
+        idle += dt
+        swipe.advance(dt)
+        if (swipe.destinationHome == false) {
+            restoring += dt
+            if (restoring >= .48f) return
+        }
+    }
+    val source = card.sample
+    val target = home.transitions.iconTarget(task.id, task.packageName, task.userId, task.component)
+    val bounds = target?.bounds
+    val end = if (bounds != null) {
+        val corner = target.widget?.rounding ?: IOS_TRANSITION_ICON_ROUNDING
+        WindowPose.frame(RectF(bounds), minOf(bounds.width(), bounds.height()) * corner, 0f)
+    } else {
+        noSourcePose(Rect(0, 0, layout.width.roundToInt(), layout.height.roundToInt()), WindowCorners(radius / layout.scale))
+    }
+    val zoom = TransitionMotion(opening = false, relativeY = end.y / layout.height, ios = true)
+    val start = last
+    while (true) {
+        val t = withFrameNanos { (it - start).coerceAtLeast(0L) / (1_000_000_000f * durationScale) }
+        swipe.flyOutNeighbors(t)
+        val pose = zoom.travel(t, source, end)
+        card.pose = target?.translated(pose) ?: pose
+        if (target != null) {
+            home.transitions.motion.window(swipe, task.id, task.packageName, card.pose, 0f, target = target)
+        }
+        if (t >= zoom.duration) return
     }
 }
 

@@ -36,6 +36,7 @@ import com.miui.home.R
 import com.miui.home.home
 import com.miui.home.launcher.Launcher
 import com.miui.home.model.isLauncherTablet
+import com.miui.home.theme.ios.IosDeckHome
 import com.miui.home.ui.AppDock
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -96,6 +97,7 @@ class NavigationGestures(
     private var trackingSwipe = false
     private var gestureOwner: ComponentName? = null
     private var draggingHome = false
+    private var deckSwipe: IosDeckHome? = null
     private var velocity: VelocityTracker? = null
     private var receiver: Any? = null
     private var monitor: Any? = null
@@ -715,6 +717,15 @@ class NavigationGestures(
                 }
             }
             val vertical = up > 12 * density && up > abs(dx)
+            if (edge == Edge.BOTTOM && vertical && !trackingSwipe && deckSwipe == null && flags and 4L == 0L) {
+                val host = service.home.overviewMotion
+                if (host.inline) deckSwipe = host.beginDeckHome?.invoke(downX)
+            }
+            deckSwipe?.let { gesture ->
+                gesture.move(dx, up)
+                lastMotion = event.eventTime
+                return true
+            }
             if (bottom && !trackingSwipe && (vertical || dockGesture != null) && flags and 4L == 0L) {
                 if (dockGesture == null && !switcher.tracking) {
                     val split = service.home.splitScreen.beginSwipe(downX, displayWidth, padSwipe?.active == true)
@@ -776,6 +787,22 @@ class NavigationGestures(
         }
         val handled = committed
         if (event.actionMasked == MotionEvent.ACTION_UP) {
+            deckSwipe?.let { gesture ->
+                val host = service.home.overviewMotion
+                if (host.inline && host.deckHome === gesture) {
+                    gesture.move(dx, up)
+                    val tracker = velocity?.takeIf { event.eventTime - lastMotion <= 42L }
+                    tracker?.computeCurrentVelocity(1000)
+                    val dpi = service.resources.displayMetrics.ydpi.takeIf { it > 0 } ?: (160f * density)
+                    if (gesture.release(tracker?.xVelocity ?: 0f, -(tracker?.yVelocity ?: 0f), dpi / 25.4f)) {
+                        switcher.resetHistory()
+                        host.close()
+                    }
+                }
+                deckSwipe = null
+                reset()
+                return true
+            }
             if (linePressed && !committed) finishLineTap(event.eventTime)
             if (switcher.tracking) {
                 velocity?.computeCurrentVelocity(1000)
@@ -853,6 +880,8 @@ class NavigationGestures(
     }
 
     private fun reset() {
+        deckSwipe?.cancel()
+        deckSwipe = null
         service.home.splitScreen.endSwipe(SwipeUpTransition.Destination.APP)
         if (padSwipe?.active == true) padSwipe?.reset()
         dockGesture?.hide()

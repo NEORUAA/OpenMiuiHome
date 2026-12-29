@@ -303,7 +303,8 @@ private fun WorkspaceSurface(
     // The deck changes its weighting, even while a live app window is still on top.
     fun switcherWeight(amount: Float): Float {
         val gesture = if (drag != null && !drag.fromHome) drag.fraction / .7f else 0f
-        return maxOf(gesture, amount).coerceIn(0f, 1f) * (1f - layer.taskExpansion)
+        val pull = overview.deckHome?.blurProgress ?: 0f
+        return maxOf(gesture, amount).coerceIn(0f, 1f) * (1f - pull) * (1f - layer.taskExpansion)
     }
     val iosBackdropRadius = {
         val weight = switcherWeight(deckBlur?.value ?: 0f)
