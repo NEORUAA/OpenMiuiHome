@@ -529,7 +529,10 @@ internal fun IosFolderSurface(
                                         if (item != null) {
                                             Spacer(Modifier.height(5.dp))
                                             IconLabel(itemTitle(item, entry), metrics.text,
-                                                Modifier.graphicsLayer { alpha = motion.plate },
+                                                Modifier.graphicsLayer {
+                                                    outsets = iosLabelOutsets
+                                                    alpha = motion.plate
+                                                },
                                                 color = Color.White, newInstall = item.isNewInstall)
                                         }
                                     }

@@ -828,6 +828,7 @@ private fun IosExpandedPodSurface(
                         scaleX = scale + (1f - scale) * p
                         scaleY = scaleX
                         transformOrigin = TransformOrigin(.5f, icon * .5f / size.height.coerceAtLeast(1f))
+                        if (slot == null) outsets = iosLabelOutsets
                         alpha = if (slot == null) p else 1f
                     }.libraryIcon(ui.takeIf { opening }, entry) { bounds }
                         .pressScale { if (opening) onLaunch(entry, bounds) },
@@ -836,6 +837,7 @@ private fun IosExpandedPodSurface(
                         badge = badgeFor(entry))
                     Spacer(Modifier.height((metrics.labelGap / density).dp))
                     IconLabel(entry.title, metrics.text, Modifier.graphicsLayer {
+                        outsets = iosLabelOutsets
                         alpha = if (slot == null) flight.value else motion.crossfade.value
                     }, color = Color.White)
                 }

@@ -55,6 +55,7 @@ import com.miui.home.theme.ios.IosEditRemoveBadge
 import com.miui.home.theme.ios.IosSearchAndPageIndicator
 import com.miui.home.theme.ios.iosGlassHighlight
 import com.miui.home.theme.ios.iosJiggle
+import com.miui.home.theme.ios.iosLabelOutsets
 import com.miui.home.widget.*
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
@@ -186,6 +187,7 @@ fun HomePage(
                     entrance(item, rect)
                 } else ui.activity.userPresent?.project(this, item.id, center - metrics.cellBounds(item).center.y)
                 if (expanded && folderExpansion != null) alpha *= 1f - folderExpansion()
+                if (metrics.ios && alpha < 1f) outsets = iosLabelOutsets
             }
             val label = if (expanded) position else position.itemBounds(ui, item, label = true)
                 .clickable(interactionSource = null, indication = null) { ui.open(item) }

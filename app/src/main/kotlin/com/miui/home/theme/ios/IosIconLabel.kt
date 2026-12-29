@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
@@ -61,11 +62,17 @@ internal fun IosIconLabel(text: String, size: TextUnit, modifier: Modifier, colo
 // PLKLegibilityDescriptor's default light/dark foreground recipes share a single glyph mask.
 private val radii = floatArrayOf(32f, 16f, 8f, 4f, 2f)
 private val opacities = floatArrayOf(.875f, .76563f, .66993f, .58619f, 1f)
+private val maskPadding = radii.max().roundToInt()
+
+// SBIconLabelImage keeps its alignment rect separate from the padded legibility image.
+// Fractional alpha promotes the caption to an offscreen layer. Cover the full point-sized
+// mask, including the final partial point rounded up when rasterizing its glyphs.
+internal val iosLabelOutsets = LayerOutsets((maskPadding + 1).dp)
 
 private fun Modifier.legibility(ink: Color, layout: () -> TextLayoutResult?) = drawWithCache {
     val label = layout() ?: return@drawWithCache onDrawBehind {}
     if (size.isEmpty()) return@drawWithCache onDrawBehind {}
-    val pad = radii.first().roundToInt()
+    val pad = maskPadding
     val maskWidth = ceil(size.width / density).toInt() + pad * 2
     val maskHeight = ceil(size.height / density).toInt() + pad * 2
     // Cache only coverage at point resolution. Moving a page now draws one texture
