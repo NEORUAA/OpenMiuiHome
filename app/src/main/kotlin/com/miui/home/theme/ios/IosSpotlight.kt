@@ -5,6 +5,7 @@ import android.view.Window
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -52,7 +54,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -95,6 +100,7 @@ import com.miui.home.ui.Interactions
 import com.miui.home.ui.Panel
 import com.miui.home.ui.pressScale
 import io.github.neoruaa.glasmio.icons.SfIcon
+import io.github.neoruaa.glasmio.ui.GlasmioToolbarDefaults
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -489,63 +495,109 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
             close()
         }
     }
-    Box(Modifier.fillMaxSize()
-        .then(if (active) Modifier.dismissSearchOnSwipe(list, metrics.unit, ::close) else Modifier)
-        .drawBehind { drawRect(Color.Black.copy(alpha = .25f * motion.blur)) }
-        .clickable(interactionSource = null, indication = null, onClick = ::close)) {
-        Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()
-            .padding(top = (metrics.status / metrics.density + 9f).dp, bottom = 8.dp)) {
-            LazyColumn(
-                state = list,
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).graphicsLayer {
-                    alpha = motion.content
-                    translationY = motion.contentOffset * metrics.unit
-                },
-            ) {
-                if (filter.isEmpty() && results.isNotEmpty()) {
-                    item {
-                        Row(Modifier.fillMaxWidth().height(27.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.ios_app_library_suggestions), color = Color.White.copy(.8f),
-                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.weight(1f))
-                            if (results.size > 4) Text(
-                                stringResource(if (expanded) R.string.ios_show_less else R.string.ios_show_more),
-                                color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable { expanded = !expanded },
-                            )
-                        }
-                        IosDesktopGlass(Modifier.fillMaxWidth(), ContinuousRoundedRectangle(32.dp), IosGlass.Library) {
-                            Column(Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                for (row in results.take(if (expanded) 8 else 4).chunked(4)) {
-                                    Row(Modifier.fillMaxWidth()) {
-                                        for (entry in row) {
-                                            var bounds by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
-                                            Column(Modifier.weight(1f).pressScale { launch(entry, bounds) },
-                                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                                AppIcon(entry, iconSize, Modifier.onGloballyPositioned { bounds = it.boundsInRoot().androidBounds() })
-                                                Spacer(Modifier.height(4.dp))
-                                                IconLabel(entry.title, metrics.text, color = Color.White)
-                                            }
+    val resultsView: @Composable (Modifier) -> Unit = { modifier ->
+        LazyColumn(
+            state = list,
+            modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        ) {
+            if (filter.isEmpty() && results.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth().height(27.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.ios_app_library_suggestions), color = Color.White.copy(.8f),
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        if (results.size > 4) Text(
+                            stringResource(if (expanded) R.string.ios_show_less else R.string.ios_show_more),
+                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { expanded = !expanded },
+                        )
+                    }
+                    SuggestionContainer(metrics.tablet) {
+                        Column(Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            for (row in results.take(if (expanded) 8 else 4).chunked(4)) {
+                                Row(Modifier.fillMaxWidth()) {
+                                    for (entry in row) {
+                                        var bounds by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+                                        Column(Modifier.weight(1f).pressScale { launch(entry, bounds) },
+                                            horizontalAlignment = Alignment.CenterHorizontally) {
+                                            AppIcon(entry, iconSize, Modifier.onGloballyPositioned { bounds = it.boundsInRoot().androidBounds() })
+                                            Spacer(Modifier.height(4.dp))
+                                            IconLabel(entry.title, metrics.text, color = Color.White)
                                         }
-                                        if (row.size < 4) Spacer(Modifier.weight((4 - row.size).toFloat()))
                                     }
+                                    if (row.size < 4) Spacer(Modifier.weight((4 - row.size).toFloat()))
                                 }
                             }
                         }
                     }
-                } else if (results.isEmpty()) {
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                            Text(stringResource(R.string.no_results), color = Color.White.copy(.8f))
-                        }
-                    }
-                } else {
-                    items(results, key = { it.key.key }) { entry ->
-                        IosAppResult(entry, 0, ::launch)
+                }
+            } else if (results.isEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.no_results), color = Color.White.copy(.8f))
                     }
                 }
+            } else {
+                items(results, key = { it.key.key }) { entry ->
+                    IosAppResult(entry, 0, ::launch)
+                }
             }
+        }
+    }
+    val editor: @Composable (Modifier) -> Unit = { modifier ->
+        Row(
+            modifier.padding(horizontal = if (metrics.tablet) 20.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SfIcon("magnifyingglass", null, size = 18.dp, tint = ink, weight = FontWeight.Medium)
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (field.text.isEmpty()) Text(stringResource(R.string.search), color = ink.copy(.55f),
+                    fontSize = 17.sp, maxLines = 1)
+                BasicTextField(
+                    state = field,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    textStyle = TextStyle(color = ink, fontSize = 17.sp),
+                    cursorBrush = SolidColor(ink),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    onKeyboardAction = {
+                        if (filter.isNotEmpty()) results.firstOrNull()?.let { launch(it, null) }
+                    },
+                )
+            }
+            if (field.text.isNotEmpty()) {
+                SfIcon("xmark.circle.fill", stringResource(R.string.clear),
+                    modifier = Modifier.clickable(enabled = active) { field.clearText() }, size = 20.dp, tint = ink.copy(.85f))
+            } else if (speechIntent != null) {
+                SfIcon("mic", stringResource(R.string.gadget_voice_search), size = 19.dp, tint = ink,
+                    modifier = Modifier.clickable(enabled = active) {
+                        runCatching { voice.launch(speechIntent) }.onFailure { ui.home.toast(R.string.not_available) }
+                    })
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize()
+        .then(if (active) Modifier.dismissSearchOnSwipe(list, metrics.unit, ::close) else Modifier)
+        .drawBehind { drawRect(Color.Black.copy(alpha = .25f * motion.blur)) }
+        .clickable(interactionSource = null, indication = null, onClick = ::close)) {
+        if (metrics.tablet) {
+            IosSearchPlatter(
+                motion = motion,
+                hardwareKeyboard = hardwareKeyboard,
+                statusBar = metrics.status,
+                editor = editor,
+                results = resultsView,
+            )
+            return@Box
+        }
+        Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()
+            .padding(top = (metrics.status / metrics.density + 9f).dp, bottom = 8.dp)) {
+            resultsView(Modifier.weight(1f).graphicsLayer {
+                alpha = motion.content
+                translationY = motion.contentOffset * metrics.unit
+            })
             Spacer(Modifier.height(48.dp))
         }
         val pill = if (hasPill) motion.pillSize else IntSize.Zero
@@ -564,38 +616,51 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
                     IosSearchHint(metrics.unit / metrics.density, ink,
                         Modifier.searchPortal(pill, leading = true) { 1f - motion.expansion / .6f })
                 }
-                Row(
-                    Modifier.searchPortal(bar, leading = false) { (motion.expansion - .4f) / .6f }
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SfIcon("magnifyingglass", null, size = 18.dp, tint = ink, weight = FontWeight.Medium)
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (field.text.isEmpty()) Text(stringResource(R.string.search), color = ink.copy(.55f),
-                            fontSize = 17.sp, maxLines = 1)
-                        BasicTextField(
-                            state = field,
-                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                            textStyle = TextStyle(color = ink, fontSize = 17.sp),
-                            cursorBrush = SolidColor(ink),
-                            lineLimits = TextFieldLineLimits.SingleLine,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            onKeyboardAction = {
-                                if (filter.isNotEmpty()) results.firstOrNull()?.let { launch(it, null) }
-                            },
-                        )
-                    }
-                    if (field.text.isNotEmpty()) {
-                        SfIcon("xmark.circle.fill", stringResource(R.string.clear),
-                            modifier = Modifier.clickable(enabled = active) { field.clearText() }, size = 20.dp, tint = ink.copy(.85f))
-                    } else if (speechIntent != null) {
-                        SfIcon("mic", stringResource(R.string.gadget_voice_search), size = 19.dp, tint = ink,
-                            modifier = Modifier.clickable(enabled = active) {
-                                runCatching { voice.launch(speechIntent) }.onFailure { ui.home.toast(R.string.not_available) }
-                            })
-                    }
-                }
+                editor(Modifier.searchPortal(bar, leading = false) { (motion.expansion - .4f) / .6f })
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionContainer(tablet: Boolean, content: @Composable () -> Unit) {
+    if (tablet) content()
+    else IosDesktopGlass(Modifier.fillMaxWidth(), ContinuousRoundedRectangle(32.dp), IosGlass.Library) { content() }
+}
+
+/** SPUIPlatterContainerViewController sizes the glass to the navigation bar plus visible results. */
+@Composable
+private fun IosSearchPlatter(
+    motion: IosSearchMotion,
+    hardwareKeyboard: Boolean,
+    statusBar: Int,
+    editor: @Composable (Modifier) -> Unit,
+    results: @Composable (Modifier) -> Unit,
+) {
+    val margin = if (hardwareKeyboard) 80.dp else 40.dp
+    val safeTop = with(LocalDensity.current) { statusBar.toDp() }
+    val barHeight = GlasmioToolbarDefaults.Height
+    val shape = remember(barHeight) { ContinuousRoundedRectangle(barHeight / 2) }
+    Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding()
+        .padding(start = 8.dp, end = 8.dp, top = maxOf(margin, safeTop), bottom = margin),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        IosDesktopGlass(
+            modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().graphicsLayer {
+                alpha = motion.content
+                translationY = motion.contentOffset * density
+            }.dropShadow(shape) {
+                color = Color.Black
+                radius = 20.dp.toPx()
+                offset = Offset(0f, 10.dp.toPx())
+                alpha = .5f
+            }.clip(shape).animateContentSize(spring(1f, 39.47842f / (.336f * .336f))),
+            shape = shape,
+            kind = IosGlass.Library,
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                editor(Modifier.fillMaxWidth().height(barHeight))
+                results(Modifier.weight(1f, fill = false))
             }
         }
     }
