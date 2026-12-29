@@ -1,5 +1,8 @@
 package com.miui.home.theme.ios
 
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
 import android.os.CancellationSignal
 import android.view.Window
 import android.view.WindowInsets
@@ -53,8 +56,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.core.view.WindowCompat
@@ -84,6 +90,7 @@ import com.miui.home.ui.LocalHomeInk
 import com.miui.home.ui.Panel
 import com.miui.home.ui.SuppressStatusBarIcons
 import com.miui.home.ui.at
+import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioPageControl
 import io.github.neoruaa.glasmio.ui.GlasmioPageControlBackgroundStyle
@@ -210,7 +217,8 @@ internal fun IosSearchAndPageIndicator(
     val unit = metrics.unit / metrics.density
     val hitHeight = (44f * unit).dp
     val y = metrics.indicatorY
-    val ink = LocalHomeInk.current
+    val search = ui.homeSearch
+    val ink = search?.pillInk(LocalHomeInk.current) ?: LocalHomeInk.current
     val lastHomePage = (homePageCount - 1).coerceAtLeast(0)
     val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, lastHomePage)
 
@@ -327,7 +335,6 @@ internal fun IosSearchAndPageIndicator(
             if (!showSearchPill && !ui.editing) {
                 dots()
             } else {
-                val search = ui.homeSearch
                 IosDesktopGlass(
                     modifier = Modifier
                         .height((30f * unit).dp)
@@ -339,6 +346,8 @@ internal fun IosSearchAndPageIndicator(
                         },
                     shape = ContinuousCapsule,
                     kind = IosGlass.Search,
+                    // Only the resting pill owns a probe. The moving portal inherits its ink.
+                    luminance = search?.pillLuminance?.takeIf { !showDots && !search.visible },
                 ) {
                     // The localized hint measures the shared frame even while dots are visible.
                     IosSearchHint(unit, ink, Modifier
@@ -366,14 +375,33 @@ internal fun IosSearchAndPageIndicator(
 @Composable
 internal fun IosSearchHint(unit: Float, ink: Color, modifier: Modifier = Modifier) {
     val tint = ink.copy(.7f)
+    val label = stringResource(R.string.search)
+    val style = IosTypography.caption1.copy(fontSize = (12f * unit).sp, fontWeight = FontWeight.Medium)
+    val face = LocalFontFamilyResolver.current.resolve(style.fontFamily, FontWeight.Medium).value as Typeface
+    val pixels = with(LocalDensity.current) { style.fontSize.toPx() }
+    // SBHSearchPillView aligns the symbol to the label baseline. The Android fallback
+    // font can have different ascent and descent, especially for CJK glyphs.
+    val inkCenter = remember(label, face, pixels) {
+        val bounds = Rect()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = face
+            textSize = pixels
+        }
+        paint.getTextBounds(label, 0, label.length, bounds)
+        bounds.exactCenterY()
+    }
     Row(
-        modifier = modifier.padding(horizontal = (11.5f * unit).dp),
+        modifier = modifier.offset(y = (-unit / 3f).dp).padding(horizontal = (11.5f * unit).dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy((3f * unit).dp),
     ) {
-        SfIcon("magnifyingglass", null, size = (11.333f * unit).dp, tint = tint)
-        Text(stringResource(R.string.search), color = tint, fontSize = (12f * unit).sp,
-            fontWeight = FontWeight.Medium, maxLines = 1)
+        SfIcon("magnifyingglass", null, size = (11.333f * unit).dp, tint = tint,
+            fontSize = style.fontSize, weight = FontWeight.SemiBold)
+        Text(label, color = tint, style = style, maxLines = 1, modifier = Modifier.layout { measurable, constraints ->
+            val text = measurable.measure(constraints)
+            val y = text.height * .5f - text[FirstBaseline] - inkCenter
+            layout(text.width, text.height) { text.place(0, y.roundToInt()) }
+        })
     }
 }
 

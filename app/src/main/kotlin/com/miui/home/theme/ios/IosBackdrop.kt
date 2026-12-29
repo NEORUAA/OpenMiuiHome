@@ -39,6 +39,7 @@ import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.glass.nativeControlGlass
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.BackdropLuminance
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
@@ -107,16 +108,18 @@ internal fun IosDesktopGlass(
     shape: Shape,
     kind: IosGlass,
     expanded: Float = 0f,
+    luminance: BackdropLuminance? = null,
     contentAlignment: Alignment = Alignment.Center,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val backdrop = LocalGlassBackdrop.current
     val dark = GlasmioTheme.colors.isDark
-    val layer = remember(backdrop, shape, kind, dark, expanded) {
+    val layer = remember(backdrop, shape, kind, dark, expanded, luminance) {
         val face = kind.face(dark, expanded)
         Modifier.drawBackdrop(
             backdrop = backdrop,
+            luminanceState = luminance,
             shape = { shape },
             samplingScale = { _, _ -> if (kind == IosGlass.Widget) .25f else .5f },
             effects = {
