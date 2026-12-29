@@ -275,7 +275,10 @@ fun AppIcon(
     val shape = remember(corner) { RoundedRectangle(corner) }
     Box(modifier.size(size)) {
         val image = bitmap
-        val face = if (ios) Modifier.fillMaxSize().iosGlassHighlight(shape) else Modifier.fillMaxSize()
+        // IconImage already fills the continuous path. Only unmasked artwork needs
+        // a second clip around its rectangular image.
+        val face = if (ios) Modifier.fillMaxSize().iosGlassHighlight(shape, clipContent = artwork?.masked == false)
+            else Modifier.fillMaxSize()
         when {
             artwork != null && !artwork.masked -> Image(
                 artwork.image.asImageBitmap(), null, face, contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,

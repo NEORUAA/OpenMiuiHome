@@ -163,10 +163,10 @@ internal fun IosDesktopGlass(
  * grid does not allocate and draw an empty offscreen backdrop for every icon and widget. */
 @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 @Composable
-internal fun Modifier.iosGlassHighlight(shape: Shape): Modifier = then(remember(shape) {
+internal fun Modifier.iosGlassHighlight(shape: Shape, clipContent: Boolean = true): Modifier = then(remember(shape, clipContent) {
     val outline = io.github.neoruaa.glasmio.glass.render.internal.ShapeProvider { shape }
-    io.github.neoruaa.glasmio.glass.render.highlight.HighlightElement(outline) { clearEdge }
-        .clip(outline.shape)
+    val highlight = io.github.neoruaa.glasmio.glass.render.highlight.HighlightElement(outline) { clearEdge }
+    if (clipContent) highlight.clip(outline.shape) else highlight
 })
 
 /**
