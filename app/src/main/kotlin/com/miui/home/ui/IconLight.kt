@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.Dp
 /** The icon fill and the compositor snapshot use the same antialiased outline.
  * Badges and labels are separate layers and never contribute to the light mask.
  */
-internal const val ICON_BLOOM_RADIUS = 16f / 67f
+internal const val ICON_BLOOM_RADIUS = 16f / 60f
 
 @Composable
 internal fun IconImage(bitmap: Bitmap, radius: Dp, modifier: Modifier, bloom: Boolean) {

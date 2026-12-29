@@ -1432,4 +1432,44 @@ class WorkspaceTest {
             }
         }
     }
+
+    @Test
+    fun iconsMatchHyperOsCornerRatioAndIrregularScaling() {
+        assertEquals(com.miui.home.recents.ICON_ROUNDING, com.miui.home.ui.ICON_BLOOM_RADIUS, 0.0001f)
+        val size = 100
+        val empty = IntArray(size * size)
+        assertNull(ThemeIcons.measureContentBounds(empty, size, size))
+        assertFalse(ThemeIcons.hasOpaqueFrame(empty, size, size))
+
+        // Full opaque square: regular, opaque frame, scales 1:1 on full mask.
+        val full = IntArray(size * size) { 0xFFFFFFFF.toInt() }
+        val fullBounds = ThemeIcons.measureContentBounds(full, size, size)!!
+        assertEquals(ThemeIcons.ContentBounds(0, 0, size - 1, size - 1), fullBounds)
+        assertTrue(ThemeIcons.isRegularShape(full, size, fullBounds))
+        assertTrue(ThemeIcons.hasOpaqueFrame(full, size, size))
+        assertEquals(1f, ThemeIcons.contentScaleRatio(size, size, size, fullBounds, regular = true, fullMask = true), 0.0001f)
+        assertEquals(62.2f / 67f, ThemeIcons.contentScaleRatio(size, size, size, fullBounds, regular = true, fullMask = false), 0.0001f)
+
+        // Centered circle on transparent background: irregular, non-opaque frame, scales to 47.9 / 67.
+        val circle = IntArray(size * size) { idx ->
+            val dx = (idx % size) - 49.5f
+            val dy = (idx / size) - 49.5f
+            if (dx * dx + dy * dy <= 40f * 40f) 0xFF3366FF.toInt() else 0
+        }
+        val circleBounds = ThemeIcons.measureContentBounds(circle, size, size)!!
+        assertFalse(ThemeIcons.isRegularShape(circle, size, circleBounds))
+        assertFalse(ThemeIcons.hasOpaqueFrame(circle, size, size))
+        val expected = (size * (47.9f / 67f)) / maxOf(circleBounds.width, circleBounds.height)
+        assertEquals(expected, ThemeIcons.contentScaleRatio(size, size, size, circleBounds, regular = false), 0.0001f)
+
+        // Wide logo (aspect ratio > 1.25): irregular even if its own edges are solid.
+        val wide = IntArray(size * size) { idx ->
+            val x = idx % size
+            val y = idx / size
+            if (x in 10..89 && y in 30..69) 0xFF000000.toInt() else 0
+        }
+        val wideBounds = ThemeIcons.measureContentBounds(wide, size, size)!!
+        assertFalse(ThemeIcons.isRegularShape(wide, size, wideBounds))
+        assertEquals((size * (47.9f / 67f)) / 80f, ThemeIcons.contentScaleRatio(size, size, size, wideBounds, regular = false), 0.0001f)
+    }
 }
