@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -27,6 +28,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -180,8 +184,11 @@ private fun WorkspaceSurface(
     val assistant = state.enabled(Preference.ASSISTANT) && activity.primary
     val overlay = activity.assistant.takeIf { assistant && it.ready }
     val hasAppLibrary = metrics.ios && !ui.editing && !activity.pickingGrid
-    val assistantPage = assistant && hasAppLibrary
-    val offset = if (assistantPage || !metrics.ios && assistant && overlay == null) 1 else 0
+    // firstPage is a pointerInput key and the drag's page origin. Keep it stable when
+    // a long press switches into edit mode with the primary finger still down.
+    val reserveAssistant = assistant && metrics.ios && !activity.pickingGrid
+    val assistantPage = reserveAssistant && !ui.editing
+    val offset = if (reserveAssistant || !metrics.ios && assistant && overlay == null) 1 else 0
     val appLibraryPage = offset + space.screens.size
     val overlayMode = if (metrics.ios) Blur.NONE else overlay?.blurMode ?: Blur.NONE
     val overlap = !metrics.ios && overlay?.overlap == true
@@ -649,6 +656,16 @@ private fun WorkspaceSurface(
         Modifier.layerBackdrop(workspaceBackdrop)
     } else Modifier
     val gestures = if (gridPreview) Modifier else Modifier.homeGestures(ui, pager, offset, direction, scope)
+    val editBoundary = if (reserveAssistant && ui.editing) remember(pager, direction, offset) {
+        Modifier.nestedScroll(object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val pages = pager.currentPage - offset + pager.currentPageOffsetFraction
+                val distance = pages.coerceAtLeast(0f) * pager.layoutInfo.pageSize
+                val excess = (available.x * direction - distance).coerceAtLeast(0f)
+                return Offset(direction * excess, 0f)
+            }
+        })
+    } else Modifier
     val resize = if (metrics.tablet) {
         val snap = metrics.split?.resizing == true
         val motion = if (snap) androidx.compose.animation.core.snap<Float>() else spring<Float>(.92f, 390f)
@@ -717,7 +734,7 @@ private fun WorkspaceSurface(
         }) {
             HorizontalPager(
                 state = pager,
-                modifier = Modifier.fillMaxSize().then(resize).then(fling.observe()).then(
+                modifier = Modifier.fillMaxSize().then(resize).then(editBoundary).then(fling.observe()).then(
                     if (metrics.ios) Modifier.graphicsLayer {
                         translationY = (spotlight?.iconOffset ?: 0f) * metrics.unit
                         setHomeBlur(activity.userPresent?.iconBlur ?: 0f)
@@ -737,7 +754,7 @@ private fun WorkspaceSurface(
                 }
             ) { index ->
                 if (index < offset) {
-                    if (overlay == null) AssistantPage(ui, catalog, now, weather)
+                    if (overlay == null && (!metrics.ios || assistantPage)) AssistantPage(ui, catalog, now, weather)
                 } else if (hasAppLibrary && index == appLibraryPage) {
                     WithIosScene(filteredWallpaper) { IosAppLibraryPage(ui, state, catalog, metrics) }
                 } else {
