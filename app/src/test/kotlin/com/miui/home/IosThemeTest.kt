@@ -166,8 +166,8 @@ class IosThemeTest {
     fun iosDesktopMetricsFollowsIconBucketsAndConcentricDock() {
         assertEquals(-1, iosDragEdge(72f, 1125f, 3f))
         assertEquals(0, iosDragEdge(90f, 1125f, 3f))
-        val editable = IosDesktopMetrics.compute(IntSize(1125, 2436), 3f, 150, 0, 4, 6, editing = true)
-        assertTrue(editable.firstIconTop - 10f * 3f > 150f + 44f * 3f)
+        val editable = IosDesktopMetrics.compute(IntSize(1125, 2436), 3f, 150, 0, 4, 6)
+        assertTrue(editable.firstIconTop - 10f * 3f > (10f + 44f) * 3f)
         assertEquals(1, iosDragEdge(1065f, 1125f, 3f))
         assertEquals(9.5f, iosDragPeek(.5f), .001f)
         assertEquals(40f, iosDragPeek(1f), .001f)

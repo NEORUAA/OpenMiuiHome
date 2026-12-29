@@ -6,7 +6,6 @@ import android.view.Display
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -98,14 +97,13 @@ class Geometry internal constructor(
     private val fullIcon: Float? = padIcon,
     private val navButtons: Boolean = false,
     private val displayRadius: Float = 44f * unit,
-    iosEditing: Boolean = false,
 ) {
     val grid = state.workspace.grid
     val laptop = state.laptop && !secondary
     internal val tablet = !secondary && !state.simple && (laptop || padIcon != null)
     internal val iosMetrics: IosDesktopMetrics? = if (!secondary && !tablet && !state.simple && state.iosAppearance) {
         val dockNavInset = if (navButtons) navigation else 0
-        IosDesktopMetrics.compute(size, unit, status, dockNavInset, grid.columns, grid.rows, displayRadius, iosEditing)
+        IosDesktopMetrics.compute(size, unit, status, dockNavInset, grid.columns, grid.rows, displayRadius)
     } else null
     val ios: Boolean get() = iosMetrics != null
     private val half = split != null && size.width > size.height
@@ -430,11 +428,9 @@ internal fun rememberGeometry(
     mirror: MirrorDesktop? = null,
     recentDock: List<RecentTask> = emptyList(),
     split: SplitStage? = null,
-    iosEditing: Boolean = false,
 ): Geometry {
     val density = LocalDensity.current
     val status = WindowInsets.statusBarsIgnoringVisibility.getTop(density)
-    val reserveEditRow = iosEditing && WindowInsets.statusBars.getTop(density) > 0
     val navigation = WindowInsets.navigationBars.getBottom(density)
     val unit = launcherDensity().density
     val context = LocalContext.current
@@ -443,7 +439,7 @@ internal fun rememberGeometry(
     val navButtons = !secondary && actions.buttons
     val tablet = remember(context) { context.isLauncherTablet() }
     return remember(size, density, unit, status, navigation, lineHidden, navButtons, state.workspace.grid, state.preferences,
-        secondary, relays, mirror, tablet, recentDock, split, reserveEditRow) {
+        secondary, relays, mirror, tablet, recentDock, split) {
         val half = split != null && size.width > size.height
         val pad = if (tablet) TabletDisplay(context.resources.displayMetrics, context.display.mode) else null
         val radius = if (state.iosAppearance && !tablet && !secondary) {
@@ -452,6 +448,6 @@ internal fun rememberGeometry(
         } else 0f
         Geometry(size, density.density, status, navigation, state, secondary, unit, lineHidden,
             relays, mirror, pad?.icon(state.iconScale, half), recentDock, pad?.small == true, split,
-            pad?.icon(state.iconScale), navButtons, radius, reserveEditRow)
+            pad?.icon(state.iconScale), navButtons, radius)
     }
 }

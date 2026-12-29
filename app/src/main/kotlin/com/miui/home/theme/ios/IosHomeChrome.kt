@@ -57,8 +57,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.WindowInsets as ComposeInsets
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -502,7 +500,7 @@ internal fun IosEditRemoveBadge(
     }
 }
 
-/** Release the system touch region while editing, retaining a fallback for pinned status bars. */
+/** Keep the buttons at their final coordinates throughout the system bar animation. */
 @Composable
 internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) {
     val ink = LocalHomeInk.current
@@ -524,12 +522,11 @@ internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) 
     }
     val metrics = ui.geometry
     val unit = metrics.unit / metrics.density
-    val occupied = ComposeInsets.statusBars.getTop(LocalDensity.current) / metrics.density
     val target = Modifier.size((64f * unit).dp, (44f * unit).dp)
     val button = Modifier.size((64f * unit).dp, (26f * unit).dp)
     Row(
         modifier = modifier.fillMaxWidth().padding(
-            start = (25f * unit).dp, end = (25f * unit).dp, top = maxOf(occupied, 10f * unit).dp,
+            start = (25f * unit).dp, end = (25f * unit).dp, top = (10f * unit).dp,
         ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,

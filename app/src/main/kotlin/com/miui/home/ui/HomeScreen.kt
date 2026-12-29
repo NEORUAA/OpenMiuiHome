@@ -152,7 +152,7 @@ fun HomeScreen(activity: Launcher) {
             val mirror = if (showRelay) home.mirror.desktop.collectAsStateWithLifecycle().value.takeIf { it.showIcon } else null
             val recentDock = if (showRelay) recentDockTasks(ui, shown, installed) else emptyList()
             val geometry = rememberGeometry(available, shown, relays = relays, mirror = mirror, recentDock = recentDock,
-                split = split, iosEditing = shown.iosAppearance && ui.editing)
+                split = split)
             ui.geometry = geometry
             val resize = ui.resizing
             val layout = if (resize == null || !ui.editing || resize.preview.grid != original) shown
