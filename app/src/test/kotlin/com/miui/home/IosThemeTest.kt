@@ -24,11 +24,15 @@ import com.miui.home.theme.ios.IOS_DECK_HEADER_HEIGHT_DP
 import com.miui.home.theme.ios.IOS_DECK_STYLE
 import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
 import com.miui.home.theme.ios.GenieAnimation
+import com.miui.home.theme.ios.IosGlass
+import com.miui.home.theme.ios.IosStackPosition
 import com.miui.home.theme.ios.GenieRect
 import com.miui.home.theme.ios.IOS_GENIE_CLOSING_RESPONSE
 import com.miui.home.theme.ios.IOS_GENIE_OPENING_RESPONSE
 import com.miui.home.theme.ios.IosDesktopMetrics
-import com.miui.home.theme.ios.IosGlass
+import com.miui.home.theme.ios.IosUnlockProjection
+import com.miui.home.theme.ios.iosUnlockResponse
+import com.miui.home.ui.Geometry
 import com.miui.home.theme.ios.genieHostViewportForIcon
 import com.miui.home.theme.ios.genieParametersForIcon
 import com.miui.home.theme.ios.iosCloseLayoutResponse
@@ -40,14 +44,13 @@ import com.miui.home.theme.ios.iosGenieAmountY
 import com.miui.home.theme.ios.iosGenieRowResponse
 import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosFolderSlots
-import com.miui.home.theme.ios.IosStackPosition
+import com.miui.home.theme.ios.iosPodIconDelay
+import com.miui.home.theme.ios.iosSearchCommits
+import com.miui.home.theme.ios.iosSearchFrame
 import com.miui.home.theme.ios.iosStackStep
 import com.miui.home.theme.ios.iosStackWidgetScale
 import com.miui.home.theme.ios.optics
 import com.miui.home.theme.ios.withIosLayout
-import com.miui.home.theme.ios.IosUnlockProjection
-import com.miui.home.theme.ios.iosUnlockResponse
-import com.miui.home.ui.Geometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -170,6 +173,9 @@ class IosThemeTest {
         assertEquals(13.2f, IosGlass.Search.optics(30f, true).amount, .001f)
         assertEquals(41.6f, IosGlass.Folder.optics(64f, false).amount, .001f)
         assertEquals(17.28f, IosGlass.Library.optics(48f, true).height, .001f)
+        assertEquals(50L, iosPodIconDelay(opening = true, normalizedDistance = 0f))
+        assertEquals(0L, iosPodIconDelay(opening = true, normalizedDistance = 1f))
+        assertEquals(50L, iosPodIconDelay(opening = false, normalizedDistance = 1f))
         assertEquals(201f, compact.firstIconTop, .5f)
         assertEquals(285f, compact.rowHeight, .5f)
         assertEquals(477f, compact.smallWidgetWidth, 1f)
@@ -247,6 +253,26 @@ class IosThemeTest {
         flight.update(flight.durationMillis / 1000f)
         assertEquals(1f, flight.scale(outer.id), .002f)
         assertEquals(0f, flight.dockOffset, .5f)
+    }
+
+    @Test
+    fun pullToSearchUsesProjectedPointTravelAndCancelsWhenReversed() {
+        assertFalse(iosSearchCommits(74f, 0f))
+        assertTrue(iosSearchCommits(76f, 0f))
+        assertTrue(iosSearchCommits(35f, 600f))
+        assertFalse(iosSearchCommits(100f, -700f))
+        assertFalse(iosSearchCommits(-5f, 1500f))
+        val viewport = IntSize(1125, 2436)
+        val pill = IntSize(184, 90)
+        val frames = (0..100).map {
+            iosSearchFrame(viewport, pill, 2043f, 1014, 3f, 0f, it / 100f)
+        }
+        assertEquals(pill, frames.first().size)
+        assertEquals(2043, frames.first().center.y)
+        assertEquals(24, frames.last().left)
+        assertEquals(144, frames.last().height)
+        assertEquals(2436 - 1014 - 24, frames.last().bottom)
+        assertTrue(frames.zipWithNext().all { (a, b) -> a.width < b.width && a.height <= b.height && a.top > b.top })
     }
 
     @Test

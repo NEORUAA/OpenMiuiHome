@@ -442,4 +442,6 @@
     <string name="ios_edit_stack">編輯堆疊</string>
     <string name="ios_remove_stack">移除堆疊</string>
     <string name="ios_done">完成</string>
+    <string name="ios_show_more">顯示更多</string>
+    <string name="ios_show_less">顯示較少</string>
 </resources>

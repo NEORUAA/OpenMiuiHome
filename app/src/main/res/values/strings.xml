@@ -446,4 +446,6 @@
     <string name="ios_edit_stack">Edit Stack</string>
     <string name="ios_remove_stack">Remove Stack</string>
     <string name="ios_done">Done</string>
+    <string name="ios_show_more">Show More</string>
+    <string name="ios_show_less">Show Less</string>
 </resources>

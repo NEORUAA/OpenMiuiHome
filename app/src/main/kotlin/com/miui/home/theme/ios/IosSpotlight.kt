@@ -1,0 +1,452 @@
+package com.miui.home.theme.ios
+
+import android.view.MotionEvent
+import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.capsule.ContinuousCapsule
+import com.kyant.capsule.ContinuousRoundedRectangle
+import com.miui.home.R
+import com.miui.home.model.AppEntry
+import com.miui.home.model.Catalog
+import com.miui.home.model.HomeState
+import com.miui.home.model.Preference
+import com.miui.home.recents.SpringMotion
+import com.miui.home.ui.AppIcon
+import com.miui.home.ui.IconLabel
+import com.miui.home.ui.Interactions
+import com.miui.home.ui.LocalHomeInk
+import com.miui.home.ui.Panel
+import com.miui.home.ui.pressScale
+import io.github.neoruaa.glasmio.icons.SfIcon
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// SBHHomePullToSearchSettings and SBSearchPresenter use separate travel and activation distances.
+internal const val IOS_PULL_ACTIVATION = 75f
+private const val FULL_REVEAL = 150f
+private const val ICON_TRAVEL = 24f
+private val trackingSpring = SpringMotion(.92, .08)
+private val releaseSpring = SpringMotion(.80, .47)
+
+internal fun iosSearchCommits(distance: Float, velocity: Float): Boolean {
+    // UIScrollViewDecelerationRateFast projects the remaining drag in points per millisecond.
+    val projected = distance + velocity * .99f / (1000f * (1f - .99f))
+    return distance > 0f && projected > IOS_PULL_ACTIVATION
+}
+
+/** SBSpotlightPresentableViewController lays out real bounds and uses half the height as the radius. */
+internal fun iosSearchFrame(
+    viewport: IntSize,
+    pill: IntSize,
+    indicatorY: Float,
+    keyboard: Int,
+    unit: Float,
+    pull: Float,
+    expansion: Float,
+): IntRect {
+    val fraction = expansion.coerceIn(0f, 1f)
+    val stretch = pull.coerceIn(0f, .5f)
+    fun interpolate(start: Float, end: Float) = start + (end - start) * fraction
+    val width = interpolate(pill.width * (1f + .2f * stretch), viewport.width - 16f * unit)
+        .roundToInt().coerceIn(1, viewport.width.coerceAtLeast(1))
+    val height = interpolate(pill.height * (1f + .23f * stretch), 48f * unit)
+        .roundToInt().coerceIn(1, viewport.height.coerceAtLeast(1))
+    val center = interpolate(indicatorY + 75f * unit * stretch, minOf(indicatorY, viewport.height - keyboard - 32f * unit))
+    val left = (viewport.width - width) / 2
+    val top = (center - height * .5f).roundToInt().coerceAtLeast(0)
+    return IntRect(left, top, left + width, top + height)
+}
+
+internal class IosSearchMotion {
+    var pillSize by mutableStateOf(IntSize.Zero)
+    var keyboardHeight by mutableIntStateOf(0)
+    var keyboardRequested by mutableStateOf(false)
+        private set
+    var expansion by mutableFloatStateOf(0f)
+        private set
+    var pull by mutableFloatStateOf(0f)
+        private set
+    private var expansionVelocity = 0f
+    var tracking by mutableStateOf(false)
+        private set
+    var target = 0f
+        private set
+    var distance by mutableFloatStateOf(0f)
+        private set
+    private var velocity = 0f
+    val visible by derivedStateOf { tracking || distance > .01f || expansion > .0001f }
+    val progress get() = (distance / FULL_REVEAL).coerceIn(0f, 1f)
+    private var closing by mutableStateOf(false)
+    val blur get() = if (tracking || closing) progress else (progress / .75f).coerceAtMost(1f)
+    val content get() = when {
+        tracking -> progress
+        closing -> ((progress - .5f) / .5f).coerceIn(0f, 1f)
+        else -> ((progress - .1f) / .9f).coerceIn(0f, 1f)
+    }
+    val iconOffset get() = minOf(ICON_TRAVEL, distance.coerceAtLeast(0f)) * (1f - expansion.coerceIn(0f, 1f))
+
+    fun track(offset: Float) {
+        tracking = true
+        target = offset.coerceIn(0f, FULL_REVEAL)
+        keyboardRequested = target >= IOS_PULL_ACTIVATION
+    }
+
+    fun release(speed: Float) {
+        tracking = false
+        keyboardRequested = false
+        velocity = speed.coerceIn(-3000f, 3000f)
+    }
+
+    suspend fun animate(open: Boolean) {
+        val following = tracking
+        closing = !following && !open
+        val spring = if (following) trackingSpring else releaseSpring
+        val end = if (open) FULL_REVEAL else 0f
+        val expanded = if (open) 1f else 0f
+        if (!following && distance == end && velocity == 0f && expansion == expanded && expansionVelocity == 0f) return
+        var previous = System.nanoTime()
+        do {
+            val now = withFrameNanos { it }
+            val dt = ((now - previous) / 1e9f).coerceIn(0f, .1f)
+            previous = now
+            val to = if (following) target else end
+            val start = distance
+            distance = spring.position(dt, start, to, velocity)
+            velocity = spring.velocity(dt, start, to, velocity)
+            if (following) pull = progress else if (!open) pull = minOf(pull, progress)
+            val wantsBar = if (following) keyboardRequested else open
+            val destination = if (wantsBar) 1f else 0f
+            val from = expansion
+            expansion = releaseSpring.position(dt, from, destination, expansionVelocity)
+            expansionVelocity = releaseSpring.velocity(dt, from, destination, expansionVelocity)
+        } while (following || abs(distance - end) > .05f || abs(velocity) > 1f ||
+            abs(expansion - expanded) > .0003f || abs(expansionVelocity) > .005f)
+        distance = end
+        velocity = 0f
+        expansion = expanded
+        expansionVelocity = 0f
+        pull = 0f
+    }
+}
+
+@Composable
+internal fun rememberIosSearchMotion(ui: Interactions): IosSearchMotion {
+    val motion = remember(ui, ui.geometry.size) { IosSearchMotion() }
+    DisposableEffect(ui, motion) {
+        ui.homeSearch = motion
+        onDispose { ui.homeSearch = null }
+    }
+    val active = ui.panel == Panel.SEARCH
+    LaunchedEffect(motion, active, motion.tracking) { motion.animate(active) }
+    return motion
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal suspend fun AwaitPointerEventScope.trackIosSearch(
+    down: PointerInputChange,
+    motion: IosSearchMotion,
+    unit: Float,
+    present: () -> Unit,
+) {
+    val tracker = VelocityTracker()
+    tracker.addPosition(down.uptimeMillis, down.position)
+    var committed = false
+    var speed = 0f
+    try {
+        var event = currentEvent
+        while (event.changes.size == 1 && event.motionEvent?.actionMasked != MotionEvent.ACTION_CANCEL) {
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            val travel = (change.position.y - down.position.y) / unit
+            tracker.addPosition(change.uptimeMillis, change.position)
+            change.consume()
+            motion.track(travel)
+            if (!change.pressed) {
+                speed = tracker.calculateVelocity().y / unit
+                committed = iosSearchCommits(travel, speed)
+                break
+            }
+            event = awaitPointerEvent(PointerEventPass.Initial)
+        }
+    } finally {
+        if (committed) present()
+        motion.release(if (committed) speed.coerceAtLeast(0f) else speed.coerceAtMost(0f))
+    }
+}
+
+@Composable
+internal fun rememberIosApps(ui: Interactions, state: HomeState, catalog: Catalog): List<AppEntry> {
+    val apps = remember(catalog, state.hidden) {
+        val hidden = catalog.hidden(state)
+        catalog.entries.filterNot { it.key.key in hidden }
+    }
+    val usage by produceState<Map<String, *>>(emptyMap<String, Long>(), ui.home, apps, ui.inAppLibrary) {
+        value = withContext(Dispatchers.IO) { ui.home.getSharedPreferences("app_usage", 0).all }
+    }
+    return remember(apps, usage) { apps.sortedByDescending { usage[it.key.key] as? Long ?: 0L } }
+}
+
+@Composable
+internal fun IosSearchWindow(ui: Interactions) {
+    DisposableEffect(ui) {
+        val window = ui.activity.window
+        val previous = window.attributes.softInputMode
+        @Suppress("DEPRECATION")
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        onDispose { window.setSoftInputMode(previous) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, motion: IosSearchMotion) {
+    val metrics = ui.geometry
+    val active = ui.panel == Panel.SEARCH
+    val apps = rememberIosApps(ui, state, catalog)
+    val field = rememberTextFieldState()
+    var expanded by remember { mutableStateOf(false) }
+    val filter = field.text.toString().trim()
+    val results = remember(apps, filter) {
+        if (filter.isEmpty()) apps.take(8)
+        else apps.filter { it.matches(filter) }.sortedByDescending { it.title.startsWith(filter, true) }
+    }
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val list = rememberLazyListState()
+    val density = LocalDensity.current
+    val keyboardTarget = WindowInsets.imeAnimationTarget.getBottom(density)
+    // SpringBoard already knows the hosted keyboard's final frame. Android delivers it
+    // after focus, so start with the phone viewport proportion and retarget continuously.
+    val hardwareKeyboard = LocalConfiguration.current.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
+    val provisional = if (hardwareKeyboard) 0f else minOf(metrics.size.width * .90f, metrics.size.height * .416f)
+    val keyboard by animateFloatAsState(
+        if (motion.keyboardHeight > 0) motion.keyboardHeight.toFloat() else provisional,
+        spring(.8f, 39.47842f / (.47f * .47f), .25f), label = "Spotlight keyboard endpoint",
+    )
+    val requestKeyboard = active || motion.keyboardRequested
+    val focused = LocalWindowInfo.current.isWindowFocused
+    var keyboardShown by remember { mutableStateOf(false) }
+    val ink = LocalHomeInk.current
+    val hasPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing
+    val iconSize = (metrics.icon / metrics.density).dp.coerceAtMost(64.dp)
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            ?.let { field.setTextAndPlaceCursorAtEnd(it) }
+    }
+    val speechIntent = remember(ui) {
+        android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .takeIf { it.resolveActivity(ui.activity.packageManager) != null }
+    }
+    IosSearchWindow(ui)
+    LaunchedEffect(requestKeyboard) {
+        if (requestKeyboard) focus.requestFocus() else focusManager.clearFocus()
+    }
+    // Only the endpoint participates in the spring. Multiplying the moving IME inset by
+    // the search fraction would apply a second timing curve to the vertical position.
+    LaunchedEffect(keyboardTarget, requestKeyboard, focused) {
+        if (keyboardTarget > 0 && requestKeyboard) {
+            motion.keyboardHeight = keyboardTarget
+            keyboardShown = true
+        } else if (!requestKeyboard) {
+            keyboardShown = false
+        } else if (keyboardShown && active && focused) {
+            keyboardShown = false
+            ui.panel = Panel.NONE
+        }
+    }
+    LaunchedEffect(filter) { list.scrollToItem(0) }
+    fun close() {
+        focusManager.clearFocus()
+        ui.panel = Panel.NONE
+    }
+    fun launch(entry: AppEntry, bounds: android.graphics.Rect?) {
+        if (active) {
+            ui.activity.launch(entry.item(), bounds)
+            close()
+        }
+    }
+    Box(Modifier.fillMaxSize()
+        .drawBehind { drawRect(Color.Black.copy(alpha = .25f * motion.blur)) }
+        .clickable(interactionSource = null, indication = null, onClick = ::close)) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()
+            .padding(top = (metrics.status / metrics.density + 9f).dp, bottom = 8.dp)) {
+            LazyColumn(
+                state = list,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).graphicsLayer {
+                    alpha = motion.content
+                    translationY = -ICON_TRAVEL * metrics.unit * (1f - motion.content)
+                },
+            ) {
+                if (filter.isEmpty() && results.isNotEmpty()) {
+                    item {
+                        Row(Modifier.fillMaxWidth().height(27.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.ios_app_library_suggestions), color = Color.White.copy(.8f),
+                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            if (results.size > 4) Text(
+                                stringResource(if (expanded) R.string.ios_show_less else R.string.ios_show_more),
+                                color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { expanded = !expanded },
+                            )
+                        }
+                        IosDesktopGlass(Modifier.fillMaxWidth(), ContinuousRoundedRectangle(32.dp), IosGlass.Library) {
+                            Column(Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                for (row in results.take(if (expanded) 8 else 4).chunked(4)) {
+                                    Row(Modifier.fillMaxWidth()) {
+                                        for (entry in row) {
+                                            var bounds by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+                                            Column(Modifier.weight(1f).pressScale { launch(entry, bounds) },
+                                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                                AppIcon(entry, iconSize, Modifier.onGloballyPositioned { bounds = it.boundsInRoot().androidBounds() })
+                                                Spacer(Modifier.height(4.dp))
+                                                IconLabel(entry.title, metrics.text, color = Color.White)
+                                            }
+                                        }
+                                        if (row.size < 4) Spacer(Modifier.weight((4 - row.size).toFloat()))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (results.isEmpty()) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                            Text(stringResource(R.string.no_results), color = Color.White.copy(.8f))
+                        }
+                    }
+                } else {
+                    items(results, key = { it.key.key }) { entry ->
+                        IosAppResult(entry, 0, ::launch)
+                    }
+                }
+            }
+            Spacer(Modifier.height(48.dp))
+        }
+        Box(Modifier.layout { measurable, constraints ->
+            val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
+            val pill = motion.pillSize.takeIf { hasPill && it.width > 0 } ?: IntSize(30.dp.roundToPx(), 30.dp.roundToPx())
+            val frame = iosSearchFrame(viewport, pill, metrics.indicatorY, maxOf(keyboard.roundToInt(), metrics.navigation),
+                metrics.unit, motion.pull, motion.expansion)
+            val child = measurable.measure(Constraints.fixed(frame.width, frame.height))
+            layout(viewport.width, viewport.height) { child.place(frame.left, frame.top) }
+        }.graphicsLayer {
+            alpha = if (hasPill) 1f else (motion.expansion / .5f).coerceIn(0f, 1f)
+        }) {
+            IosDesktopGlass(Modifier.fillMaxSize(), ContinuousCapsule, IosGlass.Search) {
+                if (hasPill) IosSearchHint(metrics.unit / metrics.density, ink, Modifier.graphicsLayer {
+                    alpha = (1f - motion.expansion / .6f).coerceIn(0f, 1f)
+                    scaleX = 1f + .2f * motion.pull.coerceIn(0f, .5f)
+                    scaleY = scaleX
+                })
+                Row(Modifier.fillMaxSize().padding(horizontal = 14.dp).graphicsLayer {
+                    alpha = ((motion.expansion - .4f) / .6f).coerceIn(0f, 1f)
+                }, verticalAlignment = Alignment.CenterVertically) {
+                    SfIcon("magnifyingglass", null, size = 18.dp, tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (field.text.isEmpty()) Text(stringResource(R.string.search), color = Color.White.copy(.45f), fontSize = 17.sp)
+                        BasicTextField(
+                            state = field,
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                            textStyle = TextStyle(color = Color.White, fontSize = 17.sp),
+                            cursorBrush = SolidColor(Color.White),
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            onKeyboardAction = {
+                                if (filter.isNotEmpty()) results.firstOrNull()?.let { launch(it, null) }
+                            },
+                        )
+                    }
+                    if (field.text.isNotEmpty()) {
+                        SfIcon("xmark.circle.fill", stringResource(R.string.clear),
+                            modifier = Modifier.clickable { field.clearText() }, size = 20.dp, tint = Color.White.copy(.85f))
+                    } else if (speechIntent != null) {
+                        SfIcon("mic", stringResource(R.string.gadget_voice_search), size = 19.dp, tint = Color.White,
+                            modifier = Modifier.clickable {
+                                runCatching { voice.launch(speechIntent) }.onFailure { ui.home.toast(R.string.not_available) }
+                            })
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun androidx.compose.ui.geometry.Rect.androidBounds() = android.graphics.Rect(
+    left.roundToInt(), top.roundToInt(), right.roundToInt(), bottom.roundToInt(),
+)

@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -38,8 +37,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.miui.home.R
 import com.miui.home.BuildConfig
@@ -56,7 +53,13 @@ import com.miui.home.recents.DockHints
 import com.miui.home.model.*
 import com.miui.home.theme.ios.IosAppLibraryPage
 import com.miui.home.theme.ios.IosEditOverlayBar
+import com.miui.home.theme.ios.IosSpotlight
+import com.miui.home.theme.ios.rememberIosSearchMotion
+import com.miui.home.theme.ios.rememberIosScene
+import com.miui.home.theme.ios.iosSceneBlur
+import com.miui.home.theme.ios.WithIosScene
 import com.miui.home.theme.ios.LocalIosWallpaperLayer
+import com.miui.home.theme.ios.IosHomeGestureBar
 import com.miui.home.widget.currentTime
 import com.miui.home.widget.currentWeather
 import kotlinx.coroutines.delay
@@ -227,7 +230,9 @@ private fun WorkspaceSurface(
             ui.menuAnchor = null
         }
     }
-    val menuOpen = ui.menu != null || ui.customize?.isFolder == true || ui.panel == Panel.SEARCH || stackPanel?.closing == false
+    val spotlight = if (metrics.ios) rememberIosSearchMotion(ui) else null
+    val menuOpen = ui.menu != null || ui.customize?.isFolder == true ||
+        !metrics.ios && (ui.panel == Panel.SEARCH || stackPanel?.closing == false)
     val response = when {
         ui.menu != null -> .33f
         menuOpen -> .4f
@@ -251,30 +256,15 @@ private fun WorkspaceSurface(
     val backgroundBlur = { maxOf(layer.blur, overviewProgress.coerceIn(0f, 1f)) }
     val navOptions by ui.home.navigationActions.options.collectAsStateWithLifecycle()
     val overviewDock = metrics.tablet && (state.laptop || !navOptions.buttons)
-    val windowFocused = LocalWindowInfo.current.isWindowFocused
-    val hideIosGestureBar = activity.primary && metrics.ios && !navOptions.buttons && !overview.inline && !activity.pickingGrid
-    LaunchedEffect(activity.window, hideIosGestureBar, windowFocused) {
-        if (!activity.primary) return@LaunchedEffect
-        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        if (hideIosGestureBar) {
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.navigationBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.navigationBars())
-        }
-    }
-    DisposableEffect(activity.window, hideIosGestureBar) {
-        onDispose {
-            if (hideIosGestureBar) {
-                WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-                    .show(WindowInsetsCompat.Type.navigationBars())
-            }
-        }
+    if (activity.primary && metrics.ios && !navOptions.buttons && !navOptions.hidden &&
+        !overview.inline && !activity.pickingGrid
+    ) {
+        IosHomeGestureBar(activity.window)
     }
     val stackBlur = { stackPanel?.frame?.background ?: 0f }
     val automatic = state.laptop || state.get(Preference.DRAWER_COLOR) == "system"
     val menuEffect = { maxOf(menuBlur, if (automatic) ui.drawerProgress else 0f).coerceIn(0f, 1f) }
-    val foregroundBlur = { maxOf(folderMotion.backdrop, menuEffect()) }
+    val foregroundBlur = { maxOf(folderMotion.backdrop, menuEffect(), spotlight?.blur ?: 0f) }
     val blur by remember(layer, ui, automatic) {
         derivedStateOf { foregroundBlur() > .002f || backgroundBlur() > .002f }
     }
@@ -537,27 +527,43 @@ private fun WorkspaceSurface(
     val wallpaperRadius = {
         val menu = if (ui.menuAnchor != null) (if (metrics.ios) 0f else 18f) else 46f
         val folderBlur = (if (metrics.ios) 9f else 60f) * folderFallback()
-        val overlayBlur = maxOf(folderBlur, 60f * stackBlur(), menu * menuEffect(), 30f * libraryProgress)
-        maxOf(restingBlur, overlayBlur, if (sceneBlur) 0f else 42f * backgroundBlur())
-    }
-    if (wallpaperLayer != null && !ui.home.wallpaperMotion.scrolling) {
-        WallpaperSample(wallpaperLayer, wallpaperRadius, { folderFilter && folderMotion.backdrop > 0f }) {
-            ui.home.wallpaperMotion.scale
+        val overlayBlur = maxOf(folderBlur, (if (metrics.ios) 30f else 60f) * stackBlur(), menu * menuEffect(),
+            30f * libraryProgress, 30f * (spotlight?.blur ?: 0f))
+        val transition = when {
+            sceneBlur -> 0f
+            else -> 42f * backgroundBlur()
         }
-    } else if (restingBlur > 0f || blur || stackPanel != null) {
-        WallpaperBlurLayer(0.dp, Modifier.fillMaxSize(), wallpaperRadius)
+        maxOf(restingBlur, overlayBlur, transition)
     }
-    if (metrics.ios) {
-        Spacer(Modifier.fillMaxSize().drawBehind {
-            val shade = .22f * libraryProgress * (1f - overviewProgress.coerceIn(0f, 1f))
-            if (shade > 0f) drawRect(Color.Black.copy(alpha = shade))
-        })
+    val filteredWallpaper = if (metrics.ios) rememberIosScene() else null
+    val wallpaperEffect: @Composable () -> Unit = {
+        if (wallpaperLayer != null && !ui.home.wallpaperMotion.scrolling) {
+            WallpaperSample(wallpaperLayer, wallpaperRadius, { folderFilter && folderMotion.backdrop > 0f }) {
+                // Scene zoom is already in the recorded iOS source. Only homeScreenOverlay adds 5%.
+                if (metrics.ios) 1f + .05f * maxOf(libraryProgress, spotlight?.blur ?: 0f)
+                else ui.home.wallpaperMotion.scale
+            }
+        } else if (restingBlur > 0f || blur || stackPanel != null) {
+            WallpaperBlurLayer(0.dp, Modifier.fillMaxSize(), wallpaperRadius)
+        }
+    }
+    if (filteredWallpaper == null) wallpaperEffect() else {
+        Box(Modifier.fillMaxSize().then(filteredWallpaper.capture)) {
+            wallpaperEffect()
+            Spacer(Modifier.fillMaxSize().drawBehind {
+                val shade = .25f * libraryProgress * (1f - overviewProgress.coerceIn(0f, 1f))
+                if (shade > 0f) drawRect(Color.Black.copy(alpha = shade))
+            })
+        }
     }
     val iconSize = (metrics.icon / metrics.density).dp
     val workspaceBackdrop = if (metrics.ios) null else rememberLayerBackdrop(onDrawUnderlay = {
         wallpaper?.let { drawLayer(it.graphicsLayer) }
     })
-    val menuSample = if (!metrics.ios && ui.menuAnchor != null && wallpaper != null && workspaceBackdrop != null) {
+    val showingSearch = spotlight != null && (spotlight.visible || ui.panel == Panel.SEARCH)
+    val scene = if (metrics.ios && (ui.menuAnchor != null || showingFolder != null ||
+            stackPanel != null || showingSearch || ui.editing)) rememberIosScene(filteredWallpaper) else null
+    val menuSample = if (scene != null) scene.capture else if (ui.menuAnchor != null && wallpaper != null && workspaceBackdrop != null) {
         Modifier.layerBackdrop(workspaceBackdrop)
     } else Modifier
     val gestures = if (gridPreview) Modifier else Modifier.homeGestures(ui, pager, offset, direction, scope)
@@ -594,10 +600,15 @@ private fun WorkspaceSurface(
         scaleY = scaleX
     }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
         Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.13f * zoom.shade)) })
-        Box(Modifier.fillMaxSize().then(menuSample).graphicsLayer {
-            val foreground = if (ui.menuAnchor != null) (if (metrics.ios) 0f else 16f) else 19f
-            val folderBlur = (if (metrics.ios) 9f else 44f) * folderFallback()
-            setHomeBlur(maxOf(folderBlur, 49f * stackBlur(), foreground * menuEffect()))
+        val modalFilter = if (metrics.ios) Modifier.iosSceneBlur {
+            maxOf(9f * folderFallback(), 30f * stackBlur(), 30f * (spotlight?.blur ?: 0f))
+        } else Modifier
+        Box(Modifier.fillMaxSize().then(menuSample).then(modalFilter).graphicsLayer {
+            if (!metrics.ios) {
+                val foreground = if (ui.menuAnchor != null) 16f else 19f
+                setHomeBlur(maxOf(44f * folderFallback(), 49f * stackBlur(), foreground * menuEffect()))
+            }
+            translationY = (spotlight?.iconOffset ?: 0f) * metrics.unit
             val progress = overlay?.progress ?: 0f
             val dim = when {
                 overlap -> .8f * (progress - .5f).coerceAtLeast(0f)
@@ -635,7 +646,7 @@ private fun WorkspaceSurface(
                 if (index < offset) {
                     AssistantPage(ui, catalog, now, weather)
                 } else if (hasAppLibrary && index == appLibraryPage) {
-                    IosAppLibraryPage(ui, state, catalog, metrics)
+                    WithIosScene(filteredWallpaper) { IosAppLibraryPage(ui, state, catalog, metrics) }
                 } else {
                     val id = space.screens.getOrNull(index - offset) ?: space.nextScreen
                     Box(Modifier.fillMaxSize().graphicsLayer {
@@ -647,7 +658,7 @@ private fun WorkspaceSurface(
                         scaleX = zoom.scale * (.95f + .05f * visibility)
                         scaleY = scaleX
                         translationY = zoom.shift
-                    }.pageEffect(pager, index, ui.previewEffect ?: state.get(Preference.EFFECT), metrics, direction)) {
+                    }.pageEffect(pager, index, if (metrics.ios) "slide" else ui.previewEffect ?: state.get(Preference.EFFECT), metrics, direction)) {
                         HomePage(ui, state, catalog, id, metrics, now, weather, showingFolder?.id)
                         if (gridPreview) Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {})
                     }
@@ -690,13 +701,13 @@ private fun WorkspaceSurface(
                     scaleX = zoom.scale * sceneScale()
                     scaleY = scaleX
                 }) {
-                    FolderSurface(ui, showingFolder, state, catalog, metrics, folderMotion)
+                    WithIosScene(scene) { FolderSurface(ui, showingFolder, state, catalog, metrics, folderMotion) }
                 }
             }
         }
         if (metrics.ios) {
             if (ui.editing && ui.panel != Panel.PAGES && ui.panel != Panel.WIDGETS && showingFolder == null) {
-                IosEditOverlayBar(ui)
+                WithIosScene(scene) { IosEditOverlayBar(ui) }
             }
         } else {
             EditLayer(showEditPanel && ui.panel != Panel.PAGES, metrics, state.durationScale) {
@@ -713,12 +724,12 @@ private fun WorkspaceSurface(
         // input frame that starts a swipe. The hidden pager draws no pixels.
         var prepared by remember(state.drawer) { mutableStateOf(false) }
         LaunchedEffect(state.drawer) {
-            if (state.drawer) {
+            if (state.drawer && !metrics.ios) {
                 delay(550)
                 prepared = true
             }
         }
-        val search = ui.panel == Panel.SEARCH
+        val search = ui.panel == Panel.SEARCH && !metrics.ios
         val activeDrawer = ui.showingDrawer || search
         if (state.laptop && ui.showingDrawer && !ui.workOnly && !search) {
             if (sceneBlur) {
@@ -741,6 +752,9 @@ private fun WorkspaceSurface(
                 AppDrawer(ui, state, catalog, search)
             }
         }
+        if (spotlight != null && showingSearch) {
+            WithIosScene(scene) { IosSpotlight(ui, state, catalog, spotlight) }
+        }
         if (ui.panel == Panel.SETTINGS || ui.panel == Panel.EFFECTS) {
             QuickSettings(ui, state, pager, offset)
         }
@@ -753,11 +767,11 @@ private fun WorkspaceSurface(
         ui.menuAnchor?.let { item ->
             key(item.id) {
                 CompositionLocalProvider(LocalGlassBackdrop provides workspaceBackdrop?.takeIf { wallpaper != null }) {
-                    ShortcutMenu(ui, item, catalog)
+                    WithIosScene(scene) { ShortcutMenu(ui, item, catalog) }
                 }
             }
         }
-        if (stackPanel != null) ExpandedStack(ui, stackPanel, state, catalog, now, weather)
+        if (stackPanel != null) WithIosScene(scene) { ExpandedStack(ui, stackPanel, state, catalog, now, weather) }
         ui.customize?.let { item ->
             val fields = ui.themeOptions[item.id]
             if (item.isWeather() || item.type == ItemType.MAML && !fields.isNullOrEmpty()) {

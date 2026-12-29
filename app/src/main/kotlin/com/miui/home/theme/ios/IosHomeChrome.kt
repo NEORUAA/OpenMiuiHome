@@ -1,6 +1,11 @@
 package com.miui.home.theme.ios
 
-import androidx.compose.animation.animateContentSize
+import android.os.CancellationSignal
+import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowInsetsAnimationControlListener
+import android.view.WindowInsetsAnimationController
+import android.view.WindowInsetsController
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,8 +14,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -47,10 +53,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -79,6 +89,42 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Keep the navigation surface logically shown, so an edge swipe goes straight to the launcher. */
+@Composable
+internal fun IosHomeGestureBar(window: Window) {
+    val focused = LocalWindowInfo.current.isWindowFocused
+    DisposableEffect(window, focused) {
+        val bars = window.insetsController
+        val type = WindowInsets.Type.navigationBars()
+        var pending: CancellationSignal? = null
+        var controlled = false
+        fun applyAlpha(alpha: Float) {
+            pending?.cancel()
+            val signal = CancellationSignal()
+            pending = signal
+            bars?.controlWindowInsetsAnimation(type, 0, null, signal, object : WindowInsetsAnimationControlListener {
+                override fun onReady(controller: WindowInsetsAnimationController, types: Int) {
+                    controller.setInsetsAndAlpha(controller.shownStateInsets, alpha, 1f)
+                    controller.finish(true)
+                }
+                override fun onFinished(controller: WindowInsetsAnimationController) = Unit
+                override fun onCancelled(controller: WindowInsetsAnimationController?) = Unit
+            })
+        }
+        val listener = WindowInsetsController.OnControllableInsetsChangedListener { _, types ->
+            val available = types and type != 0
+            if (available && !controlled) applyAlpha(0f)
+            controlled = available
+        }
+        if (focused) bars?.addOnControllableInsetsChangedListener(listener)
+        onDispose {
+            bars?.removeOnControllableInsetsChangedListener(listener)
+            pending?.cancel()
+            if (controlled && window.decorView.hasWindowFocus()) applyAlpha(1f)
+        }
+    }
+}
+
 /**
  * Floating iOS 27.2 Liquid Glass Dock platter (`SBDockView._applyGlass`,
  * `_SBHDefaultDockMetricsWithHorizontalListInset`).
@@ -91,10 +137,10 @@ internal fun IosDockPlatter(
     val ios = metrics.iosMetrics ?: return
     val radiusDp = (ios.dockCornerRadius / metrics.density).dp
     val dockShape = remember(radiusDp) { ContinuousRoundedRectangle(radiusDp) }
-    IosGlassChrome(
+    IosDesktopGlass(
         modifier = modifier.at(ios.dockRect, metrics),
         shape = dockShape,
-        material = NavigationGlassMaterial.Clear,
+        kind = IosGlass.Dock,
     )
 }
 
@@ -140,11 +186,14 @@ internal fun IosSearchAndPageIndicator(
     }
     val showSearchPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing
     val showDots = ui.editing || !showSearchPill || paging || scrubbing
-    val revealDots by animateFloatAsState(
-        targetValue = if (showDots) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+    if (homePageCount <= 1 && !showSearchPill && !ui.editing) return
+    val mode by animateFloatAsState(
+        targetValue = if (showDots) 0f else 1f,
+        animationSpec = if (showDots) spring(.6529f, 39.47842f / (.4558f * .4558f))
+            else spring(1.2883f, 39.47842f / (.3598f * .3598f)),
         label = "iOS page indicator morph",
     )
+    val renderDots by remember(showDots) { derivedStateOf { showDots || mode < .35f } }
     val pillScale by animateFloatAsState(
         targetValue = when {
             scrubbing -> 1.06f
@@ -189,8 +238,12 @@ internal fun IosSearchAndPageIndicator(
         Box(
             modifier = Modifier
                 .height(hitHeight)
-                .pointerInput(homePageCount, pageOffset, logicalSign) {
-                    val pitchPx = 17.667.dp.toPx().coerceAtLeast(1f)
+                .semantics {
+                    if (!showDots) onClick { ui.showSearch(); true }
+                    else if (ui.editing) onClick { ui.panel = Panel.PAGES; true }
+                }
+                .pointerInput(homePageCount, pageOffset, logicalSign, metrics.unit) {
+                    val pitchPx = (14f * metrics.unit).coerceAtLeast(1f)
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val startPage = latestCurrentHomePage
@@ -255,73 +308,68 @@ internal fun IosSearchAndPageIndicator(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            IosGlassChrome(
-                modifier = Modifier
-                    .height((29f * unit).dp)
-                    .graphicsLayer {
-                        scaleX = pillScale
-                        scaleY = pillScale
-                    }
-                    .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 460f)),
-                shape = ContinuousCapsule,
-                material = NavigationGlassMaterial.Clear,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (showSearchPill && revealDots < 0.995f) {
-                        val pillAlpha = (1f - revealDots).coerceIn(0f, 1f)
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = (11.5f * unit).dp)
-                                .graphicsLayer {
-                                    alpha = pillAlpha
-                                    scaleX = 1f - 0.10f * revealDots
-                                    scaleY = scaleX
-                                },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy((3f * unit).dp),
-                        ) {
-                            val contentTint = ink.copy(alpha = 0.88f)
-                            SfIcon(
-                                systemName = "magnifyingglass",
-                                contentDescription = null,
-                                size = (12f * unit).dp,
-                                tint = contentTint,
-                            )
-                            Text(
-                                text = stringResource(R.string.search),
-                                color = contentTint,
-                                fontSize = (12f * unit).sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    if (showDots || revealDots > 0.005f) {
-                        val dotsAlpha = revealDots.coerceIn(0f, 1f)
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = (8f * unit).dp)
-                                .graphicsLayer {
-                                    alpha = dotsAlpha
-                                    scaleX = 0.88f + 0.12f * revealDots
-                                    scaleY = scaleX
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            IosPageControlDots(
-                                homePageCount = homePageCount,
-                                pageOffset = pageOffset,
-                                pager = pager,
-                                scrubPage = scrubPage,
-                                scrubbing = scrubbing,
-                                ink = ink,
-                                onPageChange = { target -> scrollToHomePage(target, haptic = true) },
-                            )
-                        }
+            val dots: @Composable () -> Unit = {
+                IosPageControlDots(
+                    homePageCount = homePageCount,
+                    pageOffset = pageOffset,
+                    pager = pager,
+                    scrubPage = scrubPage,
+                    scrubbing = scrubbing,
+                    ink = ink,
+                    unit = unit,
+                    onPageChange = { target -> scrollToHomePage(target, haptic = true) },
+                )
+            }
+            if (!showSearchPill && !ui.editing) {
+                dots()
+            } else {
+                val search = ui.homeSearch
+                IosDesktopGlass(
+                    modifier = Modifier
+                        .height((30f * unit).dp)
+                        .onSizeChanged { search?.pillSize = it }
+                        .graphicsLayer {
+                            scaleX = pillScale
+                            scaleY = pillScale
+                            alpha = if (search?.visible == true || ui.panel == Panel.SEARCH) 0f else 1f
+                        },
+                    shape = ContinuousCapsule,
+                    kind = IosGlass.Search,
+                ) {
+                    // The localized hint measures the shared frame even while dots are visible.
+                    IosSearchHint(unit, ink, Modifier
+                        .then(if (showDots) Modifier.clearAndSetSemantics {} else Modifier)
+                        .graphicsLayer {
+                            alpha = if (showDots) ((mode - .65f) / .35f).coerceIn(0f, 1f)
+                                else ((mode - .3f) / .7f).coerceIn(0f, 1f)
+                            scaleX = .98f + .02f * alpha
+                            scaleY = scaleX
+                        })
+                    if (renderDots) {
+                        Box(Modifier.matchParentSize().graphicsLayer {
+                            val span = if (showDots) .7f else .35f
+                            alpha = (1f - mode / span).coerceIn(0f, 1f)
+                            scaleX = .98f + .02f * alpha
+                            scaleY = scaleX
+                        }, contentAlignment = Alignment.Center) { dots() }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun IosSearchHint(unit: Float, ink: Color, modifier: Modifier = Modifier) {
+    val tint = ink.copy(.7f)
+    Row(
+        modifier = modifier.padding(horizontal = (11.5f * unit).dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((3f * unit).dp),
+    ) {
+        SfIcon("magnifyingglass", null, size = (11.333f * unit).dp, tint = tint)
+        Text(stringResource(R.string.search), color = tint, fontSize = (12f * unit).sp,
+            fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -333,14 +381,20 @@ private fun IosPageControlDots(
     scrubPage: Int?,
     scrubbing: Boolean,
     ink: Color,
+    unit: Float,
     onPageChange: (Int) -> Unit,
 ) {
     val lastHomePage = (homePageCount - 1).coerceAtLeast(0)
     val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, lastHomePage)
-    val offsetFraction = if (scrubbing) 0f
-        else if (pager.currentPage - pageOffset in 0 until homePageCount) pager.currentPageOffsetFraction
-        else 0f
+    val offsetFraction = if (scrubbing || pager.currentPage - pageOffset !in 0 until homePageCount) 0f
+        else pager.currentPageOffsetFraction
     GlasmioPageControl(
+        // Three 9.667dp slots at Glasmio's 17.667dp pitch. Keep the real page
+        // count so the selection window can follow pages four and beyond.
+        modifier = Modifier.requiredWidth(46.dp).graphicsLayer {
+            scaleX = unit * 14f / 17.667f
+            scaleY = scaleX
+        },
         numberOfPages = homePageCount.coerceAtLeast(1),
         currentPage = scrubPage ?: currentHomePage,
         pageOffset = offsetFraction,
@@ -499,8 +553,8 @@ internal fun BoxScope.IosNotificationBadge(
     modifier: Modifier = Modifier,
 ) {
     val scale = (iconSize.value / 64f).coerceIn(0.65f, 1.15f)
-    val diameter = (24f * scale).dp
-    val offset = (8f * scale).dp
+    val diameter = (26f * scale).dp
+    val offset = (11f * scale).dp
     Box(
         modifier = Modifier
             .align(Alignment.TopEnd)
@@ -514,7 +568,7 @@ internal fun BoxScope.IosNotificationBadge(
         Text(
             text = if (count > 999) "999+" else count.toString(),
             color = Color.White,
-            fontSize = (14f * scale).sp,
+            fontSize = (16f * scale).sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
         )

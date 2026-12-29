@@ -442,4 +442,6 @@
     <string name="ios_edit_stack">スタックを編集</string>
     <string name="ios_remove_stack">スタックを削除</string>
     <string name="ios_done">完了</string>
+    <string name="ios_show_more">さらに表示</string>
+    <string name="ios_show_less">表示を減らす</string>
 </resources>
