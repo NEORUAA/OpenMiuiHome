@@ -61,6 +61,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -647,6 +648,8 @@ private fun IosSearchPlatter(
     ) {
         IosDesktopGlass(
             modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().graphicsLayer {
+                // The alpha layer must include the full three-sigma shadow and its 10 pt offset.
+                outsets = LayerOutsets(72.dp)
                 alpha = motion.content
                 translationY = motion.contentOffset * density
             }.dropShadow(shape) {
