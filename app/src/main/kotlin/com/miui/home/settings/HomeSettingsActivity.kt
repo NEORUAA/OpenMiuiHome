@@ -82,6 +82,7 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
             if (current != null && current.iosAppearance && !current.simple && (titleId == R.string.home || titleId == R.string.about)) {
                 IosHomeSettingsScreen(
                     state = current,
+                    tablet = tablet,
                     startAtAbout = titleId == R.string.about,
                     showBack = !tablet || titleId == R.string.about,
                     onSet = { key, value -> home.set(key, value) },

@@ -431,6 +431,11 @@
     <string name="ios_app_library_only">Appライブラリのみ</string>
     <string name="ios_notification_badges">通知バッジ</string>
     <string name="ios_show_in_app_library">Appライブラリに表示</string>
+    <string name="ios_home_section">ホーム画面</string>
+    <string name="ios_large_app_icons">大きいアプリアイコンを使用</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">アプリの提案と最近使用したアプリをDockに表示</string>
+    <string name="ios_dock_library">アプリライブラリをDockに表示</string>
     <string name="ios_search_section">検索</string>
     <string name="ios_show_on_home_screen">ホーム画面に表示</string>
     <string name="ios_app_library">Appライブラリ</string>

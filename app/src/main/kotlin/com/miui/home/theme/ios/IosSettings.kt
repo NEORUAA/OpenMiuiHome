@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -91,6 +92,7 @@ private enum class SettingsPage(val title: Int) {
 @Composable
 internal fun IosHomeSettingsScreen(
     state: HomeState,
+    tablet: Boolean,
     startAtAbout: Boolean,
     showBack: Boolean,
     onSet: (String, String) -> Unit,
@@ -154,7 +156,7 @@ internal fun IosHomeSettingsScreen(
                                 overlayContent = {
                                     Box(Modifier.fillMaxSize()) {
                                         when (page) {
-                                            SettingsPage.Home -> HomePreferences(current, onSet, onOpenDefaultLauncher) {
+                                            SettingsPage.Home -> HomePreferences(current, tablet, onSet, onOpenDefaultLauncher) {
                                                 if (pages.last() == page) pages = pages + SettingsPage.About
                                             }
                                             SettingsPage.About -> AboutPreferences(onOpenUrl) {
@@ -191,20 +193,25 @@ private fun SettingsList(
         scrollBarState = list,
         topBarBlurProgress = { edge.value },
     ) { padding ->
-        LazyColumn(
-            state = list,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = padding,
-            verticalArrangement = Arrangement.spacedBy(spacing),
-            flingBehavior = rememberGlasmioFlingBehavior(),
-            content = content,
-        )
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val inset = ((maxWidth - 600.dp) / 2).coerceAtLeast(IosPageHorizontalPadding)
+            LazyColumn(
+                state = list,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = inset, end = inset,
+                    top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
+                verticalArrangement = Arrangement.spacedBy(spacing),
+                flingBehavior = rememberGlasmioFlingBehavior(),
+                content = content,
+            )
+        }
     }
 }
 
 @Composable
 private fun HomePreferences(
     state: HomeState,
+    tablet: Boolean,
     onSet: (String, String) -> Unit,
     onOpenDefaultLauncher: (() -> Unit)?,
     onOpenAbout: () -> Unit,
@@ -212,6 +219,17 @@ private fun HomePreferences(
     val accent = GlasmioTheme.colors.accent
     val appearances = Preference.choices.getValue(Preference.APPEARANCE)
     val addToHome = state.enabled(Preference.IOS_ADD_TO_HOME)
+    @Composable
+    fun option(key: String, label: Int, separator: Boolean = false) {
+        val name = stringResource(label)
+        GlasmioSwitchPreference(
+            title = { Text(name) },
+            switchContentDescription = name,
+            checked = state.enabled(key),
+            onCheckedChange = { onSet(key, it.toString()) },
+            showTopSeparator = separator,
+        )
+    }
     SettingsList {
         item(key = "ios-appearance") {
             GlasmioGroupedList {
@@ -227,6 +245,12 @@ private fun HomePreferences(
                         )
                     },
                 )
+            }
+        }
+        if (tablet) item(key = "ios-home") {
+            Column {
+                GlasmioPreferenceGroupTitle(stringResource(R.string.ios_home_section))
+                GlasmioGroupedList { option(Preference.IOS_LARGE_ICONS, R.string.ios_large_app_icons) }
             }
         }
         item(key = "ios-newly-downloaded") {
@@ -256,34 +280,25 @@ private fun HomePreferences(
                 }
             }
         }
-        item(key = "ios-notification-badges") {
-            val showInLibraryLabel = stringResource(R.string.ios_show_in_app_library)
+        if (tablet) item(key = "ios-dock") {
             Column {
-                GlasmioPreferenceGroupTitle(stringResource(R.string.ios_notification_badges))
+                GlasmioPreferenceGroupTitle(stringResource(R.string.ios_dock_section))
                 GlasmioGroupedList {
-                    GlasmioSwitchPreference(
-                        title = { Text(showInLibraryLabel) },
-                        switchContentDescription = showInLibraryLabel,
-                        checked = state.enabled(Preference.IOS_LIBRARY_BADGES),
-                        onCheckedChange = { onSet(Preference.IOS_LIBRARY_BADGES, it.toString()) },
-                        showTopSeparator = false,
-                    )
+                    option(Preference.IOS_DOCK_RECENTS, R.string.ios_dock_suggestions)
+                    option(Preference.IOS_DOCK_LIBRARY, R.string.ios_dock_library, separator = true)
                 }
             }
         }
-        item(key = "ios-search") {
-            val showOnHomeLabel = stringResource(R.string.ios_show_on_home_screen)
+        item(key = "ios-notification-badges") {
+            Column {
+                GlasmioPreferenceGroupTitle(stringResource(R.string.ios_notification_badges))
+                GlasmioGroupedList { option(Preference.IOS_LIBRARY_BADGES, R.string.ios_show_in_app_library) }
+            }
+        }
+        if (!tablet) item(key = "ios-search") {
             Column {
                 GlasmioPreferenceGroupTitle(stringResource(R.string.ios_search_section))
-                GlasmioGroupedList {
-                    GlasmioSwitchPreference(
-                        title = { Text(showOnHomeLabel) },
-                        switchContentDescription = showOnHomeLabel,
-                        checked = state.enabled(Preference.IOS_SHOW_SEARCH),
-                        onCheckedChange = { onSet(Preference.IOS_SHOW_SEARCH, it.toString()) },
-                        showTopSeparator = false,
-                    )
-                }
+                GlasmioGroupedList { option(Preference.IOS_SHOW_SEARCH, R.string.ios_show_on_home_screen) }
             }
         }
         item(key = "ios-host-essentials") {

@@ -431,6 +431,11 @@
     <string name="ios_app_library_only">僅App資料庫</string>
     <string name="ios_notification_badges">通知標記</string>
     <string name="ios_show_in_app_library">在App資料庫中顯示</string>
+    <string name="ios_home_section">主畫面</string>
+    <string name="ios_large_app_icons">使用大App圖像</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">在Dock中顯示建議和最近使用的App</string>
+    <string name="ios_dock_library">在Dock上顯示App資料庫</string>
     <string name="ios_search_section">搜尋</string>
     <string name="ios_show_on_home_screen">在主畫面上顯示</string>
     <string name="ios_app_library">App資料庫</string>

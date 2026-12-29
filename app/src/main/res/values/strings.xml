@@ -435,6 +435,11 @@
     <string name="ios_app_library_only">App Library Only</string>
     <string name="ios_notification_badges">Notification Badges</string>
     <string name="ios_show_in_app_library">Show in App Library</string>
+    <string name="ios_home_section">Home Screen</string>
+    <string name="ios_large_app_icons">Use Large App Icons</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Show Suggested and Recent Apps in Dock</string>
+    <string name="ios_dock_library">Show App Library in Dock</string>
     <string name="ios_search_section">Search</string>
     <string name="ios_show_on_home_screen">Show on Home Screen</string>
     <string name="ios_app_library">App Library</string>
