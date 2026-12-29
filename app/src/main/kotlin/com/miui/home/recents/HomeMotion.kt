@@ -1,20 +1,20 @@
 package com.miui.home.recents
 
 import android.animation.ValueAnimator
-import android.graphics.BitmapShader
+import android.graphics.Paint
 import android.graphics.Rect
-import android.graphics.RuntimeShader
-import android.graphics.Shader
+import android.graphics.RectF
 import android.view.Choreographer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.nativeCanvas
 import com.miui.home.ui.AppIcon
 import com.miui.home.ui.continuousPath
 import androidx.compose.ui.platform.LocalContext
@@ -345,22 +345,15 @@ class HomeMotion {
                 }
                 val image = loaded
                 if (image != null) {
-                    val shader = remember(image) {
-                        RuntimeShader(MORPH_ICON).apply {
-                            setInputShader("icon", BitmapShader(image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-                                setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
-                            })
-                            setFloatUniform("source", image.width.toFloat(), image.height.toFloat())
-                        }
-                    }
-                    val brush = remember(shader) { ShaderBrush(shader) }
+                    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+                    val dest = remember { RectF() }
                     Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
                         Canvas(Modifier.size(size).graphicsLayer {
                             val pose = layer.pose
-                            if (pose == null || this.size.width <= 0) {
+                            if (pose == null || this.size.width <= 0 || pose.alpha >= 1f) {
                                 alpha = 0f
                             } else {
-                                alpha = ((1f - pose.alpha) * 2f).coerceIn(0f, 1f)
+                                alpha = 1f
                                 translationX = pose.x - this.size.width * .5f
                                 translationY = pose.y - this.size.height * .5f
                                 rotationZ = pose.rotation
@@ -369,12 +362,24 @@ class HomeMotion {
                             }
                         }) {
                             val pose = layer.pose
-                            if (pose != null && pose.alpha < 1f) {
+                            if (pose != null && pose.alpha < 1f && pose.width >= 1f && pose.height >= 1f) {
                                 val bounds = Size(pose.width, pose.height)
                                 val mask = continuousPath(bounds, pose.radius)
-                                shader.setFloatUniform("bounds", pose.width, pose.height)
-                                scale(this.size.width / pose.width, this.size.height / pose.height, Offset.Zero) {
-                                    clipPath(mask) { drawRect(brush, size = bounds) }
+                                val srcW = image.width.toFloat().coerceAtLeast(1f)
+                                val srcH = image.height.toFloat().coerceAtLeast(1f)
+                                // Center-crop to match SurfaceAnimation.drag without edge-color smearing.
+                                val cover = maxOf(bounds.width / srcW, bounds.height / srcH)
+                                val drawW = srcW * cover
+                                val drawH = srcH * cover
+                                val left = (bounds.width - drawW) * .5f
+                                val top = (bounds.height - drawH) * .5f
+                                dest.set(left, top, left + drawW, top + drawH)
+                                scale(this.size.width / bounds.width, this.size.height / bounds.height, Offset.Zero) {
+                                    clipPath(mask) {
+                                        drawIntoCanvas { canvas ->
+                                            canvas.nativeCanvas.drawBitmap(image, null, dest, paint)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -384,19 +389,3 @@ class HomeMotion {
         }
     }
 }
-
-// Extend the edge colour into the changing window bounds without stretching the emblem.
-private const val MORPH_ICON = """
-uniform shader icon;
-uniform float2 source;
-uniform float2 bounds;
-
-half4 main(float2 point) {
-    float2 local = point - 0.5 * bounds;
-    float side = max(1.0, min(bounds.x, bounds.y));
-    float2 uv = clamp(local / side + 0.5, 0.025, 0.975);
-    half4 base = icon.eval(uv * source);
-    half4 fill = icon.eval(clamp(uv, 0.12, 0.88) * source);
-    return base + fill * (1.0 - base.a);
-}
-"""
