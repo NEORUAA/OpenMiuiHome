@@ -152,7 +152,7 @@ fun HomeScreen(activity: Launcher) {
             val mirror = if (showRelay) home.mirror.desktop.collectAsStateWithLifecycle().value.takeIf { it.showIcon } else null
             val recentDock = if (showRelay) recentDockTasks(ui, shown, installed) else emptyList()
             val geometry = rememberGeometry(available, shown, relays = relays, mirror = mirror, recentDock = recentDock,
-                split = split)
+                split = split, iosEditing = shown.iosAppearance && ui.editing)
             ui.geometry = geometry
             val resize = ui.resizing
             val layout = if (resize == null || !ui.editing || resize.preview.grid != original) shown
@@ -525,7 +525,7 @@ private fun WorkspaceSurface(
         derivedStateOf {
             val x = ui.drag?.pointer?.x
             when {
-                x == null || ui.folderId != null || ui.thumbnailTarget != null -> 0
+                metrics.ios || x == null || ui.folderId != null || ui.thumbnailTarget != null -> 0
                 x < metrics.size.width * .055f -> -1
                 x > metrics.size.width * .945f -> 1
                 else -> 0

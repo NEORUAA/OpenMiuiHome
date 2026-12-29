@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -53,6 +54,8 @@ import com.miui.home.model.isLauncherTablet
 import com.miui.home.model.appKey
 import com.miui.home.recents.HomeTransitions
 import com.miui.home.theme.ios.IosSearchMotion
+import com.miui.home.theme.ios.iosDragEdge
+import com.miui.home.theme.ios.iosDragPeek
 import com.miui.home.theme.ios.trackIosSearch
 import com.miui.home.widget.SystemMaml
 import com.miui.home.widget.themePackage
@@ -719,9 +722,50 @@ private class DragPager(
     private var destination: Int? = null
     private var origin = pager.currentPage
     private val position get() = pager.currentPage + pager.currentPageOffsetFraction
+    private var edge = 0
+    private var peeking: Job? = null
+    private var peekOffset = 0f
+
+    private fun changeEdge(next: Int) {
+        if (next == edge) return
+        edge = next
+        peeking?.cancel()
+        peeking = null
+        if (peekOffset != 0f) {
+            pager.dispatchRawDelta(-peekOffset)
+            peekOffset = 0f
+        }
+        state.pagingDrag = pointer != null || animation?.isActive == true
+        if (next == 0) return
+        peeking = scope.launch {
+            animation?.join()
+            while (edge == next && state.drag != null && state.folderId == null) {
+                val to = pager.currentPage + next
+                if (to !in firstPage until pager.pageCount) break
+                state.pagingDrag = true
+                val startTime = withFrameNanos { it }
+                do {
+                    val progress = withFrameNanos { (it - startTime) / 1_000_000_000f }
+                    val distance = next * iosDragPeek(progress) * state.geometry.unit
+                    peekOffset += pager.dispatchRawDelta(distance - peekOffset)
+                } while (progress < 1f)
+                peekOffset = 0f
+                state.home.haptics.play(HomeHaptics.Effect.SELECT)
+                scrollTo(to)
+                animation?.join()
+            }
+        }
+    }
 
     fun update(others: List<PointerInputChange>, slop: Float) {
         for (change in others) change.consume()
+        val drag = state.drag
+        if (state.geometry.ios && drag != null) {
+            val side = if (others.isEmpty() && pointer == null && state.folderId == null) {
+                iosDragEdge(drag.pointer.x, state.geometry.size.width.toFloat(), state.geometry.unit)
+            } else 0
+            changeEdge(side * direction.toInt())
+        }
         val active = pointer
         if (active == null) {
             val next = others.firstOrNull { it.pressed } ?: return
@@ -735,14 +779,17 @@ private class DragPager(
             return
         }
         val change = others.firstOrNull { it.id == active }
-        if (change == null || !change.pressed) {
+        if (change == null) {
             settle()
             return
         }
         velocity.addPosition(change.uptimeMillis, change.position)
         val delta = change.position - start
         if (!scrolling) {
-            if (abs(delta.x) <= slop || abs(delta.x) < abs(delta.y)) return
+            if (abs(delta.x) <= slop || abs(delta.x) < abs(delta.y)) {
+                if (!change.pressed) settle()
+                return
+            }
             scrolling = true
             animation?.cancel()
             destination = null
@@ -752,6 +799,7 @@ private class DragPager(
         val remaining = (lastX - change.position.x) * direction
         pager.dispatchRawDelta(remaining.coerceIn((firstPage - position) * width, (maxPage - position) * width))
         lastX = change.position.x
+        if (!change.pressed) settle()
     }
 
     private fun settle() {
@@ -763,6 +811,10 @@ private class DragPager(
         scrolling = false
         val speed = -direction * velocity.calculateVelocity().x
         val to = dragPageTarget(origin, position, speed / state.geometry.density, firstPage, pager.pageCount - 1)
+        scrollTo(to)
+    }
+
+    private fun scrollTo(to: Int) {
         destination = to
         animation = scope.launch {
             try {
@@ -776,9 +828,14 @@ private class DragPager(
         }
     }
 
-    fun dropPage(): Long {
+    fun finish() {
+        changeEdge(0)
         if (pointer != null) settle()
-        val page = destination ?: return state.activePage
+    }
+
+    fun dropPage(): Long {
+        finish()
+        val page = destination ?: if (state.geometry.ios) pager.currentPage else return state.activePage
         val space = state.launcherState.workspace
         return space.screens.getOrNull(page - firstPage) ?: space.nextScreen
     }
@@ -851,7 +908,7 @@ fun Modifier.homeGestures(
         if (state.editing && !metrics.ios && (start.y > metrics.size.height * .84f || start.y < metrics.status + 68.dp.toPx())) {
             return@awaitEachGesture
         }
-        if (metrics.ios && state.editing && start.y < metrics.status + 10f * metrics.unit) return@awaitEachGesture
+        if (metrics.ios && state.editing && start.y < metrics.status + 44f * metrics.unit) return@awaitEachGesture
         var zoom = 1f
         var horizontal = false
         var vertical = false
@@ -862,6 +919,7 @@ fun Modifier.homeGestures(
         val configured = viewConfiguration.longPressTimeoutMillis
         val timeout = when {
             shortcut || searchBar -> configured
+            metrics.ios && state.editing && item != null -> 100L
             metrics.ios -> 500L
             item == null && source == null -> maxOf(600L, configured)
             else -> maxOf(300L, configured)
@@ -978,8 +1036,8 @@ fun Modifier.homeGestures(
                 return@awaitEachGesture
             }
         }
-        val editDrag = metrics.ios && state.editing && item != null && moved
-        if ((finished == null || editDrag) && !released) {
+        // A pan that crosses touch slop before the editing lift delay belongs to the pager.
+        if (finished == null && !released) {
             if (searchBar) {
                 state.searchMenu()
                 do {
@@ -1018,9 +1076,12 @@ fun Modifier.homeGestures(
                         }
                         else if (item != null) state.beginDrag(item, start, point)
                     }
-                    if (state.drag != null && state.folderId == null) pageDrag.update(others, slop)
                     state.dragTo(point)
+                    if (state.drag != null && state.folderId == null) pageDrag.update(others, slop)
                     if (!change.pressed) {
+                        // A cancelled Compose stream can end in a synthetic, unpressed change.
+                        val action = event.motionEvent?.actionMasked
+                        if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_POINTER_UP) break
                         released = true
                         val page = pageDrag.dropPage()
                         if (displaced || page != originalPage) state.drop(page)
@@ -1028,6 +1089,7 @@ fun Modifier.homeGestures(
                     }
                 }
             } finally {
+                pageDrag.finish()
                 if (!released && state.menu == item) state.menu = null
                 state.holdingMenu = false
                 state.drag = null

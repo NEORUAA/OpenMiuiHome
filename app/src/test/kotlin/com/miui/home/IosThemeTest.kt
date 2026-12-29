@@ -50,6 +50,8 @@ import com.miui.home.theme.ios.iosGenieRowResponse
 import com.miui.home.theme.ios.iosGestureCardScale
 import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosFolderSlots
+import com.miui.home.theme.ios.iosDragEdge
+import com.miui.home.theme.ios.iosDragPeek
 import com.miui.home.theme.ios.iosPodIconDelay
 import com.miui.home.theme.ios.iosSearchCommits
 import com.miui.home.theme.ios.iosSearchFrame
@@ -161,6 +163,13 @@ class IosThemeTest {
 
     @Test
     fun iosDesktopMetricsFollowsIconBucketsAndConcentricDock() {
+        assertEquals(-1, iosDragEdge(72f, 1125f, 3f))
+        assertEquals(0, iosDragEdge(90f, 1125f, 3f))
+        val editable = IosDesktopMetrics.compute(IntSize(1125, 2436), 3f, 150, 0, 4, 6, editing = true)
+        assertTrue(editable.firstIconTop - 10f * 3f > 150f + 44f * 3f)
+        assertEquals(1, iosDragEdge(1065f, 1125f, 3f))
+        assertEquals(9.5f, iosDragPeek(.5f), .001f)
+        assertEquals(40f, iosDragPeek(1f), .001f)
         val unit = 3f
         val compact = IosDesktopMetrics.compute(
             size = IntSize((375 * unit).toInt(), (812 * unit).toInt()),

@@ -30,6 +30,18 @@ internal fun iosFolderSlots(size: IntSize, unit: Float, rtl: Boolean): List<Rect
     }
 }
 
+// SBHIconDragAutoScrollAssistant uses a 50-point touch region on phones.
+internal fun iosDragEdge(x: Float, width: Float, unit: Float): Int = when {
+    x < 30f * unit -> -1
+    x > width - 30f * unit -> 1
+    else -> 0
+}
+
+internal fun iosDragPeek(progress: Float): Float {
+    val t = progress.coerceIn(0f, 1f)
+    return 40f * (.3f * t + .7f * t * t * t)
+}
+
 /** The primary coordinates stay in favorites. Only the themed copy is edited on this surface. */
 internal fun HomeState.withIosLayout(): HomeState {
     val key = "$appearance:$mode"
@@ -123,6 +135,7 @@ internal data class IosDesktopMetrics(
             columns: Int,
             rows: Int,
             displayCornerRadiusPx: Float = 44f * unit,
+            editing: Boolean = false,
         ): IosDesktopMetrics {
             val width = size.width.toFloat()
             val height = (size.height - navigationBar).coerceAtLeast(1).toFloat()
@@ -191,8 +204,11 @@ internal data class IosDesktopMetrics(
             val rowLimit = (indicator - 22f * verticalUnit - top - icon - caption) / (rows - 1).coerceAtLeast(1)
             // Distribute only the extra height of displays taller than the phone reference canvas.
             val surplus = (height - width * (874f / 402f)).coerceAtLeast(0f) / (rows + 1)
-            val row = min(pitch + overshoot + surplus, rowLimit).coerceAtLeast(1f)
-            val firstTop = top + min(surplus, (rowLimit - row).coerceAtLeast(0f))
+            val naturalRow = min(pitch + overshoot + surplus, rowLimit).coerceAtLeast(1f)
+            val naturalTop = top + min(surplus, (rowLimit - naturalRow).coerceAtLeast(0f))
+            // Android reserves the status bar for system gestures even when its icons are hidden.
+            val firstTop = if (editing) max(naturalTop, statusBar + 58f * unit) else naturalTop
+            val row = (naturalRow - (firstTop - naturalTop) / (rows - 1).coerceAtLeast(1)).coerceAtLeast(1f)
             return IosDesktopMetrics(
                 iconSize = icon,
                 cellWidth = cell,

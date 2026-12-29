@@ -16,6 +16,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -495,7 +496,7 @@ internal fun IosEditRemoveBadge(
     }
 }
 
-/** Both editing controls share the status area above the first row of close badges. */
+/** Place the full hit targets below the system-owned status bar. */
 @Composable
 internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) {
     val ink = LocalHomeInk.current
@@ -504,21 +505,26 @@ internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) 
     }
     val metrics = ui.geometry
     val unit = metrics.unit / metrics.density
-    val first = (metrics.iosMetrics?.firstIconTop ?: metrics.top) / metrics.unit
-    val top = (first - 26f - 20f).coerceIn(0f, 19f)
+    val target = Modifier.size((64f * unit).dp, (44f * unit).dp)
     val button = Modifier.size((64f * unit).dp, (26f * unit).dp)
     Row(
         modifier = modifier.fillMaxWidth().padding(
-            start = (25f * unit).dp, end = (25f * unit).dp, top = (top * unit).dp,
+            start = (25f * unit).dp, end = (25f * unit).dp, top = (metrics.status / metrics.density).dp,
         ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search, onClick = ui::openWidgetPicker) {
-            SfIcon("plus", stringResource(R.string.ios_add_widget), size = (15f * unit).dp, tint = ink)
+        Box(target.clickable(interactionSource = null, indication = null, onClick = ui::openWidgetPicker),
+            contentAlignment = Alignment.Center) {
+            IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search) {
+                SfIcon("plus", stringResource(R.string.ios_add_widget), size = (15f * unit).dp, tint = ink)
+            }
         }
-        IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search, onClick = ui::homePressed) {
-            SfIcon("checkmark", stringResource(R.string.ios_done), size = (15f * unit).dp, tint = ink)
+        Box(target.clickable(interactionSource = null, indication = null, onClick = ui::homePressed),
+            contentAlignment = Alignment.Center) {
+            IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search) {
+                SfIcon("checkmark", stringResource(R.string.ios_done), size = (15f * unit).dp, tint = ink)
+            }
         }
     }
 }
