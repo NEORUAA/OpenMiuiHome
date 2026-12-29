@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -57,7 +58,6 @@ import io.github.neoruaa.glasmio.glass.nativeControlGlass
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.BackdropLuminance
-import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberStaticLayerBackdrop
@@ -158,18 +158,14 @@ internal fun IosDesktopGlass(
     Box(modifier.then(layer).then(action), contentAlignment = contentAlignment, content = content)
 }
 
-/** Use GlassSurface's one-point key/fill mask above the artwork, below badges and edit controls. */
+/** Artwork already supplies the face. Use Glasmio's highlight and clip directly so a moving
+ * grid does not allocate and draw an empty offscreen backdrop for every icon and widget. */
+@Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 @Composable
 internal fun Modifier.iosGlassHighlight(shape: Shape): Modifier = then(remember(shape) {
-    // RuntimeXfermode is available on API 36+. On 35 use the same SDF in additive mode.
-    Modifier.drawBackdrop(
-        backdrop = emptyBackdrop(),
-        shape = { shape },
-        effects = {},
-        highlight = { clearEdge },
-        shadow = null,
-        onDrawBackdrop = {},
-    )
+    val outline = io.github.neoruaa.glasmio.glass.render.internal.ShapeProvider { shape }
+    io.github.neoruaa.glasmio.glass.render.highlight.HighlightElement(outline) { clearEdge }
+        .clip(outline.shape)
 })
 
 /**
