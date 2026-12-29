@@ -36,6 +36,8 @@
 
 使用 JDK 21，安装 Android SDK Platform 37.2 和 Build Tools 37.0.0。设置 `ANDROID_HOME`，或在 `local.properties` 中指定 `sdk.dir`。
 
+将 [Glasmio](https://github.com/NEORUAA/Glasmio) 的 `main` 源码放在仓库同级的 `Glasmio` 目录，已有检出可在 `local.properties` 中设置 `glasmio.sourceDir`。对应版本及主题实现见 [iOS 外观](docs/ios-theme.md)。
+
 ```sh
 ./gradlew :app:assembleStandaloneDebug
 ./gradlew :app:testSystemDebugUnitTest

@@ -25,14 +25,14 @@ val localProperties = Properties().apply {
 }
 val useLocalGlasmio = providers.gradleProperty("glasmio.source").orNull?.toBooleanStrictOrNull()
     ?: localProperties.getProperty("glasmio.source")?.toBooleanStrictOrNull()
-    ?: false
+    ?: true
 if (useLocalGlasmio) {
     val sourcePath = providers.gradleProperty("glasmio.sourceDir").orNull
         ?: localProperties.getProperty("glasmio.sourceDir")
         ?: "../Glasmio"
     val glasmioDir = file(sourcePath)
     require(glasmioDir.resolve("settings.gradle.kts").isFile) {
-        "glasmio.source=true requires Glasmio source at $glasmioDir"
+        "Clone NEORUAA/Glasmio at $glasmioDir or set glasmio.sourceDir to your checkout"
     }
     includeBuild(glasmioDir)
 }
