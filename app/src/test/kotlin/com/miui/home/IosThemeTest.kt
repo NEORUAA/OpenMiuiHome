@@ -54,6 +54,7 @@ import com.miui.home.theme.ios.iosDragEdge
 import com.miui.home.theme.ios.iosDragPeek
 import com.miui.home.theme.ios.iosPodIconDelay
 import com.miui.home.theme.ios.iosSearchCommits
+import com.miui.home.theme.ios.iosSearchOffset
 import com.miui.home.theme.ios.iosSearchFrame
 import com.miui.home.theme.ios.iosStackStep
 import com.miui.home.theme.ios.iosStackWidgetScale
@@ -272,6 +273,10 @@ class IosThemeTest {
 
     @Test
     fun pullToSearchUsesProjectedPointTravelAndCancelsWhenReversed() {
+        assertEquals(0f, iosSearchOffset(18.5f, 812f))
+        assertEquals(24f, iosSearchOffset(42.5f, 812f))
+        assertFalse(iosSearchCommits(iosSearchOffset(103f, 812f), 0f))
+        assertTrue(iosSearchCommits(iosSearchOffset(191f, 812f), 0f))
         assertFalse(iosSearchCommits(74f, 0f))
         assertTrue(iosSearchCommits(76f, 0f))
         assertTrue(iosSearchCommits(35f, 600f))
@@ -279,6 +284,9 @@ class IosThemeTest {
         assertFalse(iosSearchCommits(-5f, 1500f))
         val viewport = IntSize(1125, 2436)
         val pill = IntSize(184, 90)
+        val interactive = iosSearchFrame(viewport, pill, 2043f, 1014, 3f, .65f, 1f, 0f)
+        assertEquals(1077, interactive.width)
+        assertTrue(interactive.center.y > 2043)
         val frames = (0..100).map {
             iosSearchFrame(viewport, pill, 2043f, 1014, 3f, 0f, it / 100f)
         }

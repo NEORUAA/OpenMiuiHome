@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
@@ -57,6 +60,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -65,6 +69,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -95,20 +100,26 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// SBHHomePullToSearchSettings and SBSearchPresenter use separate travel and activation distances.
+// SBSearchGesture starts a hidden scroll view 24 points above the bouncing region.
 internal const val IOS_PULL_ACTIVATION = 75f
 private const val FULL_REVEAL = 150f
 private const val ICON_TRAVEL = 24f
+private const val SEARCH_HYSTERESIS = 18.5f
 private val trackingSpring = SpringMotion(.92, .08)
 private val releaseSpring = SpringMotion(.80, .47)
 
+internal fun iosSearchOffset(travel: Float, height: Float): Float {
+    val pan = (travel - SEARCH_HYSTERESIS).coerceAtLeast(0f)
+    if (pan <= ICON_TRAVEL) return pan
+    return ICON_TRAVEL + iosRubberBand(pan - ICON_TRAVEL, height.coerceAtLeast(1f))
+}
+
 internal fun iosSearchCommits(distance: Float, velocity: Float): Boolean {
-    // UIScrollViewDecelerationRateFast projects the remaining drag in points per millisecond.
     val projected = distance + velocity * .99f / (1000f * (1f - .99f))
     return distance > 0f && projected > IOS_PULL_ACTIVATION
 }
 
-/** SBSpotlightPresentableViewController lays out real bounds and uses half the height as the radius. */
+/** Spotlight has independent interactive, field expansion and keyboard-alignment tracks. */
 internal fun iosSearchFrame(
     viewport: IntSize,
     pill: IntSize,
@@ -117,6 +128,7 @@ internal fun iosSearchFrame(
     unit: Float,
     pull: Float,
     expansion: Float,
+    docking: Float = expansion,
 ): IntRect {
     val fraction = expansion.coerceIn(0f, 1f)
     val stretch = pull.coerceIn(0f, .5f)
@@ -125,86 +137,106 @@ internal fun iosSearchFrame(
         .roundToInt().coerceIn(1, viewport.width.coerceAtLeast(1))
     val height = interpolate(pill.height * (1f + .23f * stretch), 48f * unit)
         .roundToInt().coerceIn(1, viewport.height.coerceAtLeast(1))
-    val center = interpolate(indicatorY + 75f * unit * stretch, minOf(indicatorY, viewport.height - keyboard - 32f * unit))
+    val end = minOf(indicatorY, viewport.height - keyboard - 32f * unit)
+    val drag = 75f * stretch + FULL_REVEAL * (pull - .5f).coerceAtLeast(0f)
+    val center = indicatorY + drag * unit + (end - indicatorY) * docking.coerceIn(0f, 1f)
     val left = (viewport.width - width) / 2
-    val top = (center - height * .5f).roundToInt().coerceAtLeast(0)
+    val top = (center - height * .5f).roundToInt().coerceIn(0, (viewport.height - height).coerceAtLeast(0))
     return IntRect(left, top, left + width, top + height)
 }
 
 internal class IosSearchMotion {
     var pillSize by mutableStateOf(IntSize.Zero)
     var keyboardHeight by mutableIntStateOf(0)
-    var keyboardRequested by mutableStateOf(false)
+    var tracking by mutableStateOf(false)
         private set
     var expansion by mutableFloatStateOf(0f)
         private set
+    var docking by mutableFloatStateOf(0f)
+        private set
     var pull by mutableFloatStateOf(0f)
         private set
-    private var expansionVelocity = 0f
-    var tracking by mutableStateOf(false)
+    var blur by mutableFloatStateOf(0f)
         private set
-    var target = 0f
+    var content by mutableFloatStateOf(0f)
         private set
-    var distance by mutableFloatStateOf(0f)
-        private set
-    private var velocity = 0f
-    val visible by derivedStateOf { tracking || distance > .01f || expansion > .0001f }
-    val progress get() = (distance / FULL_REVEAL).coerceIn(0f, 1f)
-    private var closing by mutableStateOf(false)
-    val blur get() = if (tracking || closing) progress else (progress / .75f).coerceAtMost(1f)
-    val content get() = when {
-        tracking -> progress
-        closing -> ((progress - .5f) / .5f).coerceIn(0f, 1f)
-        else -> ((progress - .1f) / .9f).coerceIn(0f, 1f)
-    }
-    val iconOffset get() = minOf(ICON_TRAVEL, distance.coerceAtLeast(0f)) * (1f - expansion.coerceIn(0f, 1f))
+    private var target = 0f
+    private var pullVelocity = 0f
+    private var fieldVelocity = 0f
+    private var dockingVelocity = 0f
+    val visible by derivedStateOf { tracking || blur > .0001f || expansion > .0001f || docking > .0001f }
+    // SBRootFolderView offsets its scroll view only while pulling. The Dock and the
+    // keyboard are outside that view and dismissing a settled search never moves it.
+    val iconOffset get() = pull * FULL_REVEAL
+    val contentOffset get() = iconOffset - ICON_TRAVEL * (1f - docking)
 
     fun track(offset: Float) {
+        target = offset / FULL_REVEAL
         tracking = true
-        target = offset.coerceIn(0f, FULL_REVEAL)
-        keyboardRequested = target >= IOS_PULL_ACTIVATION
     }
 
     fun release(speed: Float) {
         tracking = false
-        keyboardRequested = false
-        velocity = speed.coerceIn(-3000f, 3000f)
+        target = 0f
+        // Only a short swipe that outran the tracking spring injects its velocity.
+        if (speed > 0f && pullVelocity * FULL_REVEAL < speed * .15f) {
+            pullVelocity = speed.coerceAtMost(3000f) / FULL_REVEAL
+        }
     }
 
     suspend fun animate(open: Boolean) {
         val following = tracking
-        closing = !following && !open
-        val spring = if (following) trackingSpring else releaseSpring
-        val end = if (open) FULL_REVEAL else 0f
-        val expanded = if (open) 1f else 0f
-        if (!following && distance == end && velocity == 0f && expansion == expanded && expansionVelocity == 0f) return
-        var previous = System.nanoTime()
+        val landing = if (open) 1f else 0f
+        if (!following && pull == 0f && expansion == landing && docking == landing && blur == landing) return
+        val startBlur = blur
+        val startContent = content
+        val startTime = System.nanoTime()
+        var previous = startTime
         do {
             val now = withFrameNanos { it }
             val dt = ((now - previous) / 1e9f).coerceIn(0f, .1f)
             previous = now
-            val to = if (following) target else end
-            val start = distance
-            distance = spring.position(dt, start, to, velocity)
-            velocity = spring.velocity(dt, start, to, velocity)
-            if (following) pull = progress else if (!open) pull = minOf(pull, progress)
-            val wantsBar = if (following) keyboardRequested else open
-            val destination = if (wantsBar) 1f else 0f
-            val from = expansion
-            expansion = releaseSpring.position(dt, from, destination, expansionVelocity)
-            expansionVelocity = releaseSpring.velocity(dt, from, destination, expansionVelocity)
-        } while (following || abs(distance - end) > .05f || abs(velocity) > 1f ||
-            abs(expansion - expanded) > .0003f || abs(expansionVelocity) > .005f)
-        distance = end
-        velocity = 0f
-        expansion = expanded
-        expansionVelocity = 0f
+            val spring = if (following) trackingSpring else releaseSpring
+            val from = pull
+            val offset = if (following) target else 0f
+            pull = spring.position(dt, from, offset, pullVelocity).coerceAtLeast(0f)
+            pullVelocity = spring.velocity(dt, from, offset, pullVelocity)
+            if (pull == 0f && pullVelocity < 0f) pullVelocity = 0f
+
+            val fieldTarget = if (following && pillSize.width > 0 && target * FULL_REVEAL >= IOS_PULL_ACTIVATION) 1f else landing
+            val fieldStart = expansion
+            expansion = releaseSpring.position(dt, fieldStart, fieldTarget, fieldVelocity)
+            fieldVelocity = releaseSpring.velocity(dt, fieldStart, fieldTarget, fieldVelocity)
+            val dockStart = docking
+            docking = releaseSpring.position(dt, dockStart, landing, dockingVelocity)
+            dockingVelocity = releaseSpring.velocity(dt, dockStart, landing, dockingVelocity)
+            if (following) {
+                blur = (pull / .75f).coerceIn(0f, 1f)
+                content = ((pull - .1f) / .9f).coerceIn(0f, 1f)
+            } else {
+                val progress = releaseSpring.progress((now - startTime).coerceAtLeast(0L) / 1e9f).coerceIn(0f, 1f)
+                val blurProgress = if (open) (progress / .75f).coerceAtMost(1f) else progress
+                val contentProgress = if (open) ((progress - .1f) / .9f).coerceAtLeast(0f) else (progress * 2f).coerceAtMost(1f)
+                blur = startBlur + (landing - startBlur) * blurProgress
+                content = startContent + (landing - startContent) * contentProgress
+            }
+        } while (following || pull > .0003f || abs(pullVelocity) > .005f ||
+            abs(expansion - landing) > .0003f || abs(fieldVelocity) > .005f ||
+            abs(docking - landing) > .0003f || abs(dockingVelocity) > .005f || abs(blur - landing) > .0003f)
         pull = 0f
+        pullVelocity = 0f
+        expansion = landing
+        fieldVelocity = 0f
+        docking = landing
+        dockingVelocity = 0f
+        blur = landing
+        content = landing
     }
 }
 
 @Composable
 internal fun rememberIosSearchMotion(ui: Interactions): IosSearchMotion {
+    IosSearchWindow(ui)
     val motion = remember(ui, ui.geometry.size) { IosSearchMotion() }
     DisposableEffect(ui, motion) {
         ui.homeSearch = motion
@@ -230,10 +262,10 @@ internal suspend fun AwaitPointerEventScope.trackIosSearch(
         var event = currentEvent
         while (event.changes.size == 1 && event.motionEvent?.actionMasked != MotionEvent.ACTION_CANCEL) {
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            val travel = (change.position.y - down.position.y) / unit
+            val travel = iosSearchOffset((change.position.y - down.position.y) / unit, size.height / unit)
             tracker.addPosition(change.uptimeMillis, change.position)
             change.consume()
-            motion.track(travel)
+            if (travel > 0f || motion.tracking) motion.track(travel)
             if (!change.pressed) {
                 speed = tracker.calculateVelocity().y / unit
                 committed = iosSearchCommits(travel, speed)
@@ -243,7 +275,41 @@ internal suspend fun AwaitPointerEventScope.trackIosSearch(
         }
     } finally {
         if (committed) present()
-        motion.release(if (committed) speed.coerceAtLeast(0f) else speed.coerceAtMost(0f))
+        motion.release(if (committed) speed else 0f)
+    }
+}
+
+/** SPUISearchViewController dismisses when scrolling beyond the last result.
+ * Observe the initial pass so an upward stroke also works on empty space and the search field.
+ */
+private fun Modifier.dismissSearchOnSwipe(
+    list: LazyListState,
+    unit: Float,
+    dismiss: () -> Unit,
+) = pointerInput(list, unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val inResults = down.position.y < list.layoutInfo.viewportSize.height + list.layoutInfo.beforeContentPadding
+        var edgeY = down.position.y
+        var claimed = false
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (claimed) change.consume()
+            if (!change.pressed || event.changes.size != 1) break
+            if (claimed) continue
+            if (inResults && list.canScrollForward) {
+                edgeY = change.position.y
+                continue
+            }
+            val dy = edgeY - change.position.y
+            if (dy < -viewConfiguration.touchSlop) break
+            if (dy >= SEARCH_HYSTERESIS * unit && dy > abs(change.position.x - down.position.x)) {
+                claimed = true
+                change.consume()
+                dismiss()
+            }
+        }
     }
 }
 
@@ -264,8 +330,9 @@ internal fun IosSearchWindow(ui: Interactions) {
     DisposableEffect(ui) {
         val window = ui.activity.window
         val previous = window.attributes.softInputMode
-        @Suppress("DEPRECATION")
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        // The field aligns itself to the IME. Never pan the wallpaper and workspace with it.
+        window.setSoftInputMode((previous and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         onDispose { window.setSoftInputMode(previous) }
     }
 }
@@ -296,7 +363,8 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
         if (motion.keyboardHeight > 0) motion.keyboardHeight.toFloat() else provisional,
         spring(.8f, 39.47842f / (.47f * .47f), .25f), label = "Spotlight keyboard endpoint",
     )
-    val requestKeyboard = active || motion.keyboardRequested
+    val requestKeyboard = active
+    val keyboardController = LocalSoftwareKeyboardController.current
     val focused = LocalWindowInfo.current.isWindowFocused
     var keyboardShown by remember { mutableStateOf(false) }
     val ink = LocalHomeInk.current
@@ -311,9 +379,14 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
             .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .takeIf { it.resolveActivity(ui.activity.packageManager) != null }
     }
-    IosSearchWindow(ui)
     LaunchedEffect(requestKeyboard) {
-        if (requestKeyboard) focus.requestFocus() else focusManager.clearFocus()
+        if (requestKeyboard) {
+            focus.requestFocus()
+            keyboardController?.show()
+        } else {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
     }
     // Only the endpoint participates in the spring. Multiplying the moving IME inset by
     // the search fraction would apply a second timing curve to the vertical position.
@@ -330,8 +403,9 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
     }
     LaunchedEffect(filter) { list.scrollToItem(0) }
     fun close() {
-        focusManager.clearFocus()
         ui.panel = Panel.NONE
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
     }
     fun launch(entry: AppEntry, bounds: android.graphics.Rect?) {
         if (active) {
@@ -340,6 +414,7 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
         }
     }
     Box(Modifier.fillMaxSize()
+        .then(if (active) Modifier.dismissSearchOnSwipe(list, metrics.unit, ::close) else Modifier)
         .drawBehind { drawRect(Color.Black.copy(alpha = .25f * motion.blur)) }
         .clickable(interactionSource = null, indication = null, onClick = ::close)) {
         Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()
@@ -348,7 +423,7 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
                 state = list,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).graphicsLayer {
                     alpha = motion.content
-                    translationY = -ICON_TRAVEL * metrics.unit * (1f - motion.content)
+                    translationY = motion.contentOffset * metrics.unit
                 },
             ) {
                 if (filter.isEmpty() && results.isNotEmpty()) {
@@ -401,7 +476,7 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
             val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
             val pill = motion.pillSize.takeIf { hasPill && it.width > 0 } ?: IntSize(30.dp.roundToPx(), 30.dp.roundToPx())
             val frame = iosSearchFrame(viewport, pill, metrics.indicatorY, maxOf(keyboard.roundToInt(), metrics.navigation),
-                metrics.unit, motion.pull, motion.expansion)
+                metrics.unit, motion.pull, motion.expansion, motion.docking)
             val child = measurable.measure(Constraints.fixed(frame.width, frame.height))
             layout(viewport.width, viewport.height) { child.place(frame.left, frame.top) }
         }.graphicsLayer {

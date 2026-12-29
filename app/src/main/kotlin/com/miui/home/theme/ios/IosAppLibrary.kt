@@ -252,7 +252,6 @@ internal fun IosAppLibraryPage(
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
 
-    if (searching) IosSearchWindow(ui)
     LaunchedEffect(ui.inAppLibrary) {
         if (!ui.inAppLibrary) {
             expandedPod = null

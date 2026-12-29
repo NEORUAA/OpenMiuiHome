@@ -680,7 +680,6 @@ private fun WorkspaceSurface(
                 val foreground = if (ui.menuAnchor != null) 16f else 19f
                 setHomeBlur(maxOf(44f * folderFallback(), 49f * stackBlur(), foreground * menuEffect()))
             }
-            translationY = (spotlight?.iconOffset ?: 0f) * metrics.unit
             val progress = overlay?.progress ?: 0f
             val dim = when {
                 overlap -> .8f * (progress - .5f).coerceAtLeast(0f)
@@ -700,7 +699,10 @@ private fun WorkspaceSurface(
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize().then(resize).then(fling.observe()).then(
-                    if (metrics.ios) Modifier.graphicsLayer { setHomeBlur(activity.userPresent?.iconBlur ?: 0f) }
+                    if (metrics.ios) Modifier.graphicsLayer {
+                        translationY = (spotlight?.iconOffset ?: 0f) * metrics.unit
+                        setHomeBlur(activity.userPresent?.iconBlur ?: 0f)
+                    }
                     else Modifier,
                 ),
                 userScrollEnabled = !routePageDrag && !ui.inModal && ui.draggingId == null && ui.resizing == null &&
