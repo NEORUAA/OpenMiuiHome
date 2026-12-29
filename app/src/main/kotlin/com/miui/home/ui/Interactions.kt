@@ -900,9 +900,11 @@ fun Modifier.homeGestures(
             (metrics.search == "1" || state.home.quickSearchWidgets.binding.value?.info?.provider?.packageName ==
                 com.miui.home.widget.GOOGLE_SEARCH)
         val assistant = state.activity.assistant
-        val canOpenAssistant = firstPage == 0 && state.activity.primary && assistant.ready &&
+        val atAssistantEdge = if (metrics.ios) firstPage == 1 && pager.currentPage == firstPage
+            else firstPage == 0 && !pager.canScrollBackward
+        val canOpenAssistant = atAssistantEdge && state.activity.primary && assistant.ready &&
             state.launcherState.enabled(Preference.ASSISTANT) && !state.canGoBack && !state.showingDrawer &&
-            !state.home.overview.value && !pager.canScrollBackward && !pager.isScrollInProgress &&
+            !state.home.overview.value && !pager.isScrollInProgress &&
             start.y < metrics.size.height - metrics.navigation
         var assistantDrag = false
         if (state.editing && !metrics.ios && (start.y > metrics.size.height * .84f || start.y < metrics.status + 68.dp.toPx())) {
@@ -960,7 +962,7 @@ fun Modifier.homeGestures(
             state.pressedId = null
         }
         if (assistantDrag) {
-            val initial = if (assistant.overlap) .5f else 0f
+            val initial = if (!metrics.ios && assistant.overlap) .5f else 0f
             try {
                 while (!released) {
                     val distance = (point.x - start.x) * direction - assistantSlop

@@ -178,14 +178,13 @@ private fun WorkspaceSurface(
     }
     val assistant = state.enabled(Preference.ASSISTANT) && activity.primary
     val overlay = activity.assistant.takeIf { assistant && it.ready }
-    // Only the local fallback occupies a page. The system pane has its own
-    // drag detector and spring, and never changes the workspace page.
-    val offset = if (!metrics.ios && assistant && overlay == null) 1 else 0
     val hasAppLibrary = metrics.ios && !ui.editing && !activity.pickingGrid
+    val assistantPage = assistant && hasAppLibrary
+    val offset = if (assistantPage || !metrics.ios && assistant && overlay == null) 1 else 0
     val appLibraryPage = offset + space.screens.size
-    val overlayMode = overlay?.blurMode ?: Blur.NONE
-    val overlap = overlay?.overlap == true
-    val translateOverlay = !overlap && overlayMode == Blur.NONE
+    val overlayMode = if (metrics.ios) Blur.NONE else overlay?.blurMode ?: Blur.NONE
+    val overlap = !metrics.ios && overlay?.overlap == true
+    val translateOverlay = !metrics.ios && !overlap && overlayMode == Blur.NONE
     val direction = if (LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
     val defaultPage = offset + space.screens.indexOf(space.defaultScreen).coerceAtLeast(0)
     val count = space.screens.size + offset + when {
@@ -394,8 +393,8 @@ private fun WorkspaceSurface(
         activity.assistantWidgets.editing = ui.editing
         if (activity.primary && page in space.screens) ui.home.activeScreen.value = page
     }
-    DisposableEffect(activity, assistant, LocalWorkspaceMaterial.current) {
-        if (assistant) activity.assistant.bind()
+    DisposableEffect(activity, assistant, metrics.ios, LocalWorkspaceMaterial.current) {
+        if (assistant) activity.assistant.bind(scrollBlur = !metrics.ios)
         onDispose { activity.assistant.release() }
     }
     DisposableEffect(ui, activity) {
@@ -436,6 +435,25 @@ private fun WorkspaceSurface(
     }
     LaunchedEffect(space.defaultScreen, state.mode) {
         pager.scrollToPage(defaultPage.coerceIn(0, count - 1))
+    }
+    // The service moves its own window and reports both drag and spring frames. Use
+    // that same page position for Home, including a reversal or a canceled opening.
+    LaunchedEffect(pager, assistantPage, overlay) {
+        if (!assistantPage || overlay == null) return@LaunchedEffect
+        var following = false
+        snapshotFlow { overlay.progress to pager.settledPage }.collect { (progress, settledPage) ->
+            if (progress > 0f || following) {
+                val position = offset - progress
+                val nearest = position.roundToInt()
+                pager.requestScrollToPage(nearest, position - nearest)
+                following = progress > 0f
+            } else if (settledPage < offset && !pager.isScrollInProgress &&
+                pager.layoutInfo.visiblePagesInfo.firstOrNull()?.key == -1L
+            ) {
+                // Accessibility paging and a late service connection can arrive without a drag.
+                overlay.openPage()
+            }
+        }
     }
     val requestedPage by ui.home.openPage.collectAsStateWithLifecycle()
     LaunchedEffect(requestedPage, space.screens) {
@@ -717,7 +735,7 @@ private fun WorkspaceSurface(
                 }
             ) { index ->
                 if (index < offset) {
-                    AssistantPage(ui, catalog, now, weather)
+                    if (overlay == null) AssistantPage(ui, catalog, now, weather)
                 } else if (hasAppLibrary && index == appLibraryPage) {
                     WithIosScene(filteredWallpaper) { IosAppLibraryPage(ui, state, catalog, metrics) }
                 } else {
@@ -741,10 +759,11 @@ private fun WorkspaceSurface(
             if (activity.primary) layer.ReturningIcons(catalog, space, iconSize, aboveDock = false)
             if (showDock && !(state.laptop && ui.showingDrawer) && !(metrics.tablet && overview.inline)) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
-                    val visible = if (offset != 0) 1f - pager.assistantProgress() else 1f
+                    val leading = if (offset != 0) pager.assistantProgress() else 0f
+                    val visible = if (metrics.ios) 1f else 1f - leading
                     alpha = if (metrics.tablet && !metrics.laptop) visible * (1f - folderMotion.backdrop) else visible
                     if (metrics.ios) {
-                        translationX = -direction * size.width * libraryProgress
+                        translationX = direction * size.width * (leading - libraryProgress)
                         translationY = activity.userPresent?.dockOffset ?: 0f
                     }
                 }) {
