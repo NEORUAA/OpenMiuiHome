@@ -398,6 +398,20 @@ class IosThemeTest {
         assertEquals(31f, mini.headerInset)
         assertEquals(42f, mini.header / unit, .01f)
         assertEquals(398f, mini.deckExitDistance(0f, 3) / unit, 1f)
+        // At the oldest task, the second preloaded neighbor would cross the screen during exit.
+        val last = 7f
+        val exit = mini.deckExitDistance(last, 8)
+        fun visibleAtExit(index: Int, translation: Float = 0f): Boolean {
+            val depth = mini.depth(index.toFloat(), last, 8)
+            val shift = mini.shift(index.toFloat(), last, depth, 8)
+            return mini.deckCardVisible(shift + translation, mini.magnification(depth), mini.cardAlpha(index, depth))
+        }
+        assertTrue(visibleAtExit(7))
+        assertTrue(visibleAtExit(6))
+        assertFalse(visibleAtExit(5))
+        assertTrue(visibleAtExit(5, -exit))
+        assertFalse(visibleAtExit(6, -exit - 1f))
+        assertFalse(mini.deckCardVisible(0f, 1f, .01f))
         val hold = HomeHoldMotion(24f / 375f, ios = true)
         hold.aim(427f / 812f, true, 187f / 375f, 190f / 375f)
         repeat(90) { hold.advance(1f / 120f) }

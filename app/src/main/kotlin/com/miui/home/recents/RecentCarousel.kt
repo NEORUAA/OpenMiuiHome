@@ -56,6 +56,10 @@ internal fun RecentCarousel(
     var page by remember(initialPage, layout) {
         mutableFloatStateOf(layout.pageForIndex(initialPage.coerceIn(0, entries.lastIndex), entries.size))
     }
+    val returningHome = layout.iosDeck && !interactive && drag == null
+    if (returningHome) {
+        LaunchedEffect(Unit) { animation?.cancel() }
+    }
     LaunchedEffect(focusTask) {
         if (focusTask == null) return@LaunchedEffect
         val index = entries.indexOfFirst { it.id == focusTask }
@@ -96,7 +100,7 @@ internal fun RecentCarousel(
         val range by remember(entries.size, layout, initialPage, interactive, drag) {
             derivedStateOf {
                 val first = (page.toInt() - 2).coerceAtLeast(0)
-                val neighbors = interactive || (drag?.neighborOpacity ?: 0f) > .1f
+                val neighbors = interactive || returningHome || (drag?.neighborOpacity ?: 0f) > .1f
                 val extra = if (!neighbors) 2 else if (stack) 5 else 3
                 val last = minOf(entries.lastIndex, page.roundToInt() + extra)
                 first..last
@@ -200,6 +204,12 @@ internal fun RecentCarousel(
                             translationY = layout.centerY - layout.height / 2 -
                                 if (layout.iosDeck) layout.header * scaleY / 2f else 0f
                             alpha = layout.cardAlpha(index, depth)
+                            // The preload window also holds cards beyond the trailing edge. Moving
+                            // that whole window toward Home would pull those snapshots into view.
+                            if (returningHome && !layout.deckCardVisible(shift, scaleX, alpha)) {
+                                alpha = 0f
+                                return@graphicsLayer
+                            }
                             val entering = layout.iosDeck && drag?.fromHome == false && index == 0
                             val pose = if (entering || index == opening) windows.liveTaskPose(task.id) else null
                             if (pose != null) {

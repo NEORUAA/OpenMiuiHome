@@ -735,15 +735,22 @@ internal class RecentLayout(
         return (exp(depth * perspective) - baseline) * width * magnification(depth)
     }
 
+    private fun deckHalfExtent(scale: Float) =
+        (cardWidth * .5f + 2.8f * IOS_DECK_SHADOW_RADIUS_DP * unit) * scale
+
+    /** SBDeckSwitcherModifier tests the scaled frame plus the shadow before the Home offset. */
+    fun deckCardVisible(shift: Float, scale: Float, opacity: Float): Boolean =
+        opacity > .01f && abs(shift) < width * .5f + deckHalfExtent(scale)
+
     /** SBHomeToDeckSwitcherModifier leaves room for the leading card's complete shadow. */
     fun deckExitDistance(page: Float, count: Int): Float {
-        for (index in (page.toInt() - 1).coerceAtLeast(0) until count) {
+        for (index in (page.toInt() - 2).coerceAtLeast(0) until count) {
             val rank = index.toFloat()
             val depth = depth(rank, page, count)
             val scale = magnification(depth)
-            val center = width * .5f + shift(rank, page, depth, count)
-            if (center - cardWidth * scale * .5f <= width) {
-                return center + (cardWidth * .5f + 2.8f * IOS_DECK_SHADOW_RADIUS_DP * unit) * scale
+            val offset = shift(rank, page, depth, count)
+            if (deckCardVisible(offset, scale, cardAlpha(index, depth))) {
+                return width * .5f + offset + deckHalfExtent(scale)
             }
         }
         return width
