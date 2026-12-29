@@ -1,7 +1,9 @@
 package com.miui.home.theme.ios
 
 import android.annotation.SuppressLint
+import android.graphics.PixelFormat
 import android.os.Build
+import android.view.WindowManager.LayoutParams
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -9,6 +11,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -21,13 +25,23 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.kyant.capsule.ContinuousRoundedRectangle
+import com.miui.home.R
+import com.miui.home.launcher.AssistantOverlay
+import com.miui.home.launcher.Launcher
 import com.miui.home.ui.blurEffect
 import com.miui.home.ui.drawWallpaper
 import io.github.neoruaa.glasmio.core.GlasmioTheme
@@ -226,6 +240,58 @@ internal fun IosWallpaperBackdropHost(
 }
 
 internal class IosScene(val capture: Modifier, val backdrop: Backdrop)
+
+/**
+ * Personal Assistant can apply its blur across the entire display, including the exposed
+ * part of Home. Replay only that slice above the service while the two pages share the screen.
+ * The service keeps focus and touch ownership throughout the slide.
+ */
+@Composable
+internal fun iosAssistantHomeSlice(launcher: Launcher, assistant: AssistantOverlay): Modifier {
+    val sliding by remember(assistant) {
+        derivedStateOf { assistant.progress > 0f && assistant.progress < 1f }
+    }
+    if (!sliding || assistant.blurMode == AssistantOverlay.Blur.NONE) return Modifier
+    val wallpaper = LocalIosWallpaperLayer.current ?: return Modifier
+    val foreground = rememberLayerBackdrop()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    LifecycleStartEffect(launcher, wallpaper, rtl) {
+        val manager = launcher.windowManager
+        val page = ComposeView(launcher).apply {
+            setViewTreeLifecycleOwner(launcher)
+            setViewTreeSavedStateRegistryOwner(launcher)
+            setContent {
+                Canvas(Modifier.fillMaxSize()) {
+                    val layer = foreground.graphicsLayer
+                    if (layer.isReleased || wallpaper.isReleased || layer.size == IntSize.Zero) return@Canvas
+                    val edge = assistant.progress * size.width
+                    clipRect(left = if (rtl) 0f else edge, right = if (rtl) size.width - edge else size.width) {
+                        drawLayer(wallpaper)
+                        drawLayer(layer)
+                    }
+                }
+            }
+        }
+        val params = LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_APPLICATION,
+            LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCHABLE or
+                LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                LayoutParams.FLAG_HARDWARE_ACCELERATED or LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            fitInsetsTypes = 0
+            softInputMode = LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            windowAnimations = 0
+            title = launcher.getString(R.string.app_name)
+        }
+        val attached = runCatching { manager.addView(page, params) }.isSuccess
+        onStopOrDispose {
+            if (attached) manager.removeViewImmediate(page)
+        }
+    }
+    return Modifier.layerBackdrop(foreground, reuseContent = true)
+}
 
 /** Blur one reduced scene at display cadence. Glass consumers reuse the same pixels. */
 internal fun Modifier.iosSceneBlur(radius: () -> Float) = drawWithCache {

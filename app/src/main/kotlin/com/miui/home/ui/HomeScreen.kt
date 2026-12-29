@@ -60,6 +60,7 @@ import com.miui.home.theme.ios.IosSpotlight
 import com.miui.home.theme.ios.rememberIosSearchMotion
 import com.miui.home.theme.ios.rememberIosScene
 import com.miui.home.theme.ios.iosSceneBlur
+import com.miui.home.theme.ios.iosAssistantHomeSlice
 import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_DAMPING
 import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_RESPONSE
 import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_RESPONSE
@@ -677,7 +678,8 @@ private fun WorkspaceSurface(
     // coordinates and transform the two content layers independently.
     val fixedBackdrop = showingFolder != null || showEditPanel
     val switcherFilter = if (metrics.ios) Modifier.iosSceneBlur(iosBackdropRadius) else Modifier
-    Box(Modifier.fillMaxSize().then(gestures).then(handoff).then(switcherFilter).graphicsLayer {
+    val homeSlice = if (assistantPage && overlay != null && !showTasks) iosAssistantHomeSlice(activity, overlay) else Modifier
+    Box(Modifier.fillMaxSize().then(gestures).then(handoff).then(homeSlice).then(switcherFilter).graphicsLayer {
         val progress = if (sceneBlur) 0f else backgroundBlur()
         if (!metrics.ios) setHomeBlur(22f * progress)
         val opacity = if (deckOpacity != null) {

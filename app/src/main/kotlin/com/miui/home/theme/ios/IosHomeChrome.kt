@@ -218,6 +218,7 @@ internal fun IosSearchAndPageIndicator(
     val hitHeight = (44f * unit).dp
     val y = metrics.indicatorY
     val search = ui.homeSearch
+    val centered by remember(pager) { derivedStateOf { pager.currentPageOffsetFraction == 0f } }
     val ink = search?.pillInk(LocalHomeInk.current) ?: LocalHomeInk.current
     val lastHomePage = (homePageCount - 1).coerceAtLeast(0)
     val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, lastHomePage)
@@ -347,7 +348,7 @@ internal fun IosSearchAndPageIndicator(
                     shape = ContinuousCapsule,
                     kind = IosGlass.Search,
                     // Only the resting pill owns a probe. The moving portal inherits its ink.
-                    luminance = search?.pillLuminance?.takeIf { !showDots && !search.visible },
+                    luminance = search?.pillLuminance?.takeIf { centered && !showDots && !search.visible },
                 ) {
                     // The localized hint measures the shared frame even while dots are visible.
                     IosSearchHint(unit, ink, Modifier
