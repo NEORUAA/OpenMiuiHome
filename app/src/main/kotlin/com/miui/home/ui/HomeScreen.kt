@@ -39,6 +39,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -59,6 +60,7 @@ import com.miui.home.recents.DockHints
 import com.miui.home.model.*
 import com.miui.home.theme.ios.IosAppLibraryPage
 import com.miui.home.theme.ios.IosEditOverlayBar
+import com.miui.home.theme.ios.iosEditCaptureHeight
 import com.miui.home.theme.ios.IosRemovalDialog
 import com.miui.home.theme.ios.IosSpotlight
 import com.miui.home.theme.ios.rememberIosSearchMotion
@@ -655,8 +657,14 @@ private fun WorkspaceSurface(
         wallpaper?.let { drawLayer(it.graphicsLayer) }
     })
     val showingSearch = spotlight != null && (spotlight.visible || ui.panel == Panel.SEARCH)
-    val scene = if (metrics.ios && (ui.menuAnchor != null || showingFolder != null ||
-            stackPanel != null || showingSearch || ui.editing)) rememberIosScene(filteredWallpaper) else null
+    val editBar = metrics.ios && ui.editing && ui.panel != Panel.PAGES &&
+        ui.panel != Panel.WIDGETS && showingFolder == null
+    val fullScene = metrics.ios && (ui.menuAnchor != null || showingFolder != null ||
+        stackPanel != null || showingSearch || ui.pendingRemoval != null)
+    val scene = if (editBar || fullScene) {
+        // Avoid replaying every animated icon and widget into the two small toolbar lenses.
+        rememberIosScene(filteredWallpaper, if (fullScene) Dp.Unspecified else iosEditCaptureHeight(metrics))
+    } else null
     val menuSample = if (scene != null) scene.capture else if (ui.menuAnchor != null && wallpaper != null && workspaceBackdrop != null) {
         Modifier.layerBackdrop(workspaceBackdrop)
     } else Modifier
@@ -825,7 +833,7 @@ private fun WorkspaceSurface(
             }
         }
         if (metrics.ios) {
-            if (ui.editing && ui.panel != Panel.PAGES && ui.panel != Panel.WIDGETS && showingFolder == null) {
+            if (editBar) {
                 WithIosScene(scene) { IosEditOverlayBar(ui) }
             }
         } else {

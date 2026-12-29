@@ -538,6 +538,13 @@ internal fun IosEditRemoveBadge(
     }
 }
 
+private const val EditBarTop = 10f
+private const val EditTargetHeight = 44f
+
+// Cover both touch targets and the 24 dp source padding used by nativeControlGlass.
+internal fun iosEditCaptureHeight(metrics: Geometry) =
+    ((EditBarTop + EditTargetHeight) * metrics.unit / metrics.density).dp + 24.dp
+
 /** Keep the buttons at their final coordinates throughout the system bar animation. */
 @Composable
 internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) {
@@ -560,11 +567,11 @@ internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) 
     }
     val metrics = ui.geometry
     val unit = metrics.unit / metrics.density
-    val target = Modifier.size((64f * unit).dp, (44f * unit).dp)
+    val target = Modifier.size((64f * unit).dp, (EditTargetHeight * unit).dp)
     val button = Modifier.size((64f * unit).dp, (26f * unit).dp)
     Row(
         modifier = modifier.fillMaxWidth().padding(
-            start = (25f * unit).dp, end = (25f * unit).dp, top = (10f * unit).dp,
+            start = (25f * unit).dp, end = (25f * unit).dp, top = (EditBarTop * unit).dp,
         ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,

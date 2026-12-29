@@ -58,6 +58,7 @@ import io.github.neoruaa.glasmio.glass.nativeControlGlass
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.BackdropLuminance
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberStaticLayerBackdrop
@@ -328,12 +329,16 @@ internal fun Modifier.iosSceneBlur(radius: () -> Float) = drawWithCache {
 }
 
 /** Modal glass samples the rendered icons as well as the wallpaper, outside its own layer. */
+@SuppressLint("RestrictedApi")
 @Composable
-internal fun rememberIosScene(underlay: IosScene? = null): IosScene {
+internal fun rememberIosScene(underlay: IosScene? = null, captureHeight: Dp = Dp.Unspecified): IosScene {
     val icons = rememberLayerBackdrop()
     val backdrop = rememberSharedGlassBackdrop(underlay?.backdrop ?: LocalGlassBackdrop.current, icons)
-    return remember(icons, backdrop) {
-        IosScene(Modifier.layerBackdrop(icons, reuseContent = true).trackBackdropPosition(icons), backdrop)
+    return remember(icons, backdrop, captureHeight) {
+        val capture = Modifier.conditionalLayerBackdrop(
+            icons, captureEnabled = true, maxCaptureHeight = captureHeight, reuseContent = true,
+        ).trackBackdropPosition(icons)
+        IosScene(capture, backdrop)
     }
 }
 
