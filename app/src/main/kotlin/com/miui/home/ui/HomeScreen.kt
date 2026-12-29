@@ -707,25 +707,29 @@ private fun WorkspaceSurface(
     // A folder samples the desktop behind it. Keep its filter in window
     // coordinates and transform the two content layers independently.
     val fixedBackdrop = showingFolder != null || showEditPanel
-    val switcherFilter = if (metrics.ios) Modifier.iosSceneBlur(iosBackdropRadius) else Modifier
+    val switcherFilter = if (deckOpacity != null) Modifier.iosSceneBlur(iosBackdropRadius, opacity = {
+        val weight = switcherWeight(deckOpacity.value)
+        val opacity = 1f - .4f * weight - .05f * layer.blur * (1f - weight)
+        opacity * (activity.userPresent?.opacity ?: 1f)
+    }) else Modifier
     val homeSlice = if (assistantPage && overlay != null && !showTasks) {
         Modifier.iosAssistantHomeSlice(activity, overlay)
     } else Modifier
     Box(Modifier.fillMaxSize().then(gestures).then(handoff).then(homeSlice).then(switcherFilter).graphicsLayer {
-        val progress = if (sceneBlur) 0f else backgroundBlur()
-        if (!metrics.ios) setHomeBlur(22f * progress)
-        val opacity = if (deckOpacity != null) {
-            val weight = switcherWeight(deckOpacity.value)
-            1f - .4f * weight - .05f * layer.blur * (1f - weight)
-        } else 1f - .55f * progress
-        alpha = opacity * (activity.userPresent?.opacity ?: 1f)
+        if (!metrics.ios) {
+            val progress = if (sceneBlur) 0f else backgroundBlur()
+            setHomeBlur(22f * progress)
+            alpha = (1f - .55f * progress) * (activity.userPresent?.opacity ?: 1f)
+        }
         scaleX = if (fixedBackdrop) 1f else sceneScale()
         scaleY = scaleX
     }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
         Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.13f * zoom.shade)) })
-        val modalFilter = if (metrics.ios) Modifier.iosSceneBlur {
-            maxOf(9f * folderFallback(), 30f * stackBlur(), 30f * (spotlight?.blur ?: 0f))
-        } else Modifier
+        val folderOpacity = { 1f - .10f * folderMotion.backdrop }
+        val modalFilter = if (metrics.ios) Modifier.iosSceneBlur(
+            radius = { maxOf(9f * folderFallback(), 30f * stackBlur(), 30f * (spotlight?.blur ?: 0f)) },
+            opacity = folderOpacity,
+        ) else Modifier
         Box(Modifier.fillMaxSize().then(menuSample).then(modalFilter).graphicsLayer {
             if (!metrics.ios) {
                 val foreground = if (ui.menuAnchor != null) 16f else 19f
@@ -738,8 +742,8 @@ private fun WorkspaceSurface(
                 else -> 0f
             }
             val home = 1f - ui.drawerProgress
-            alpha = if (ui.panel == Panel.PAGES) 0f else
-                (1f - .10f * folderMotion.backdrop) * (1f - dim) * home * home * home
+            val fade = if (metrics.ios) 1f else folderOpacity()
+            alpha = if (ui.panel == Panel.PAGES) 0f else fade * (1f - dim) * home * home * home
             translationX = if (translateOverlay) direction * progress * size.width else 0f
             val overlayScale = if (overlayMode == Blur.BLACK) 1f - .1f * progress else 1f
             // ScreenLayerGetXController maps the desktop track from .95 to 1.

@@ -459,14 +459,15 @@ private fun Modifier.librarySearchBackdrop(progress: State<Float>) = clearAndSet
         val weight = progress.value
         scaleX = 1f + .05f * weight
         scaleY = scaleX
-        val bias = -.025f * weight * 255f
-        colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
+    }
+    .iosSceneBlur(radius = { 30f * progress.value }, filter = {
+        val bias = -.025f * progress.value * 255f
+        ColorFilter.colorMatrix(ColorMatrix().apply {
             this[0, 4] = bias
             this[1, 4] = bias
             this[2, 4] = bias
         })
-    }
-    .iosSceneBlur { 30f * progress.value }
+    })
 
 /** Replace the scrolled header with its feathered pixels. Keep source alpha intact. */
 private fun Modifier.libraryHeaderBlur(height: Dp, searching: Boolean) = drawWithCache {

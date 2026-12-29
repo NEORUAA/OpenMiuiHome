@@ -301,14 +301,21 @@ internal fun Modifier.iosAssistantHomeSlice(launcher: Launcher, assistant: Assis
     return layerBackdrop(foreground, reuseContent = true)
 }
 
-/** Blur one reduced scene at display cadence. Glass consumers reuse the same pixels. */
-internal fun Modifier.iosSceneBlur(radius: () -> Float) = drawWithCache {
+/** Apply the group opacity and color transform to the same layer that owns the blur.
+ * A separate alpha or color-filter layer would rasterize the entire scene twice. */
+internal fun Modifier.iosSceneBlur(
+    radius: () -> Float,
+    opacity: () -> Float = { 1f },
+    filter: (() -> ColorFilter?)? = null,
+) = drawWithCache {
     val reduced = obtainGraphicsLayer()
     val width = size.width
     val height = size.height
     onDrawWithContent {
         val px = radius() * density
-        if (px < 1f || width < 1f || height < 1f) {
+        val alpha = opacity().coerceIn(0f, 1f)
+        val color = filter?.invoke()
+        if (width < 1f || height < 1f || (px < 1f && alpha == 1f && color == null)) {
             drawContent()
             return@onDrawWithContent
         }
@@ -323,7 +330,9 @@ internal fun Modifier.iosSceneBlur(radius: () -> Float) = drawWithCache {
         reduced.record(size = sample) {
             scale(sx, sy, Offset.Zero) { this@onDrawWithContent.drawContent() }
         }
-        reduced.renderEffect = blurEffect(px / divisor)
+        reduced.renderEffect = if (px >= 1f) blurEffect(px / divisor) else null
+        reduced.alpha = alpha
+        reduced.colorFilter = color
         scale(1f / sx, 1f / sy, Offset.Zero) { drawLayer(reduced) }
     }
 }
