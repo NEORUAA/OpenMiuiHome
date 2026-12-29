@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,37 +137,103 @@ private data class AppLibraryPod(
     val apps: List<AppEntry>,
 )
 
-/** The floating Dock's accessory is separate from the user-controlled and recent lists. */
+private class LibraryContent(val apps: List<AppEntry>, val pods: List<AppLibraryPod>)
+
+private val LocalDockLibrary = compositionLocalOf<LibraryContent?> { null }
+
+/** Both presentations and the Dock use the same first category, even on the opening frame. */
+@Composable
+private fun rememberLibraryContent(ui: Interactions, state: HomeState, catalog: Catalog): LibraryContent {
+    val visibleApps = rememberIosApps(ui, state, catalog)
+    val drawerGroups = drawerCategories(catalog)
+    val suggestionsTitle = stringResource(R.string.ios_app_library_suggestions)
+    val recentTitle = stringResource(R.string.ios_app_library_recently_added)
+    val otherTitle = stringResource(R.string.ios_app_library_other)
+
+    val pods = remember(visibleApps, drawerGroups, suggestionsTitle, recentTitle, otherTitle) {
+        val suggestions = visibleApps.take(4)
+        val recentlyAdded = visibleApps
+            .sortedByDescending { it.info.firstInstallTime }
+            .take(8)
+        val byKey = visibleApps.associateBy { it.categoryKey }
+        val assigned = HashSet<String>(visibleApps.size)
+        val categoryPods = drawerGroups.mapNotNull { group ->
+            val members = group.members.mapNotNull { key ->
+                byKey[key]?.also { assigned += key }
+            }.sortedBy { it.title.lowercase() }
+            if (members.isEmpty()) null else AppLibraryPod("cat_${group.id}", group.title, members)
+        }
+        val uncategorized = visibleApps.filterNot { it.categoryKey in assigned }
+            .sortedBy { it.title.lowercase() }
+        buildList {
+            if (suggestions.isNotEmpty()) add(AppLibraryPod("suggestions", suggestionsTitle, suggestions))
+            if (recentlyAdded.isNotEmpty()) add(AppLibraryPod("recent", recentTitle, recentlyAdded))
+            addAll(categoryPods)
+            if (uncategorized.isNotEmpty()) add(AppLibraryPod("other", otherTitle, uncategorized))
+        }
+    }
+    return remember(visibleApps, pods) { LibraryContent(visibleApps, pods) }
+}
+
+@Composable
+internal fun WithDockLibrary(
+    ui: Interactions,
+    state: HomeState,
+    catalog: Catalog,
+    enabled: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val library = if (enabled) rememberLibraryContent(ui, state, catalog) else null
+    CompositionLocalProvider(LocalDockLibrary provides library, content = content)
+}
+
+/** SBHLibraryCategoryStackView.frameForStackedViewAtIndex, in logical leading coordinates. */
+internal fun iosLibraryStackFrame(front: Rect, index: Int): Rect {
+    val inset = front.height * .0625f * index.coerceIn(0, 2)
+    return Rect(front.left - inset, front.top + inset, front.right - 3f * inset, front.bottom - inset)
+}
+
+@Composable
+private fun LibraryIconFaces(apps: List<AppEntry>, side: Dp) {
+    // _innerIconEdgeSpacingFraction = 2/15, _innerIconInterSpacingFraction = 1/15.
+    val inset = side * (2f / 15f)
+    val small = side / 3f
+    val step = side - inset * 2 - small
+    Box(Modifier.size(side).clearAndSetSemantics {}) {
+        apps.forEachIndexed { index, entry ->
+            AppIcon(entry, small, Modifier.offset(inset + step * (index % 2), inset + step * (index / 2)))
+        }
+    }
+}
+
+/** The floating Dock's accessory is separate from the pinned and recent lists. */
 @Composable
 internal fun IosLibraryDockIcon(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geometry, count: Int) {
     val dock = metrics.iosMetrics?.floatingDock?.forCount(count) ?: return
-    val apps = remember(catalog, state.hidden) {
-        val hidden = catalog.hidden(state)
-        catalog.entries.asSequence().filterNot { it.key.key in hidden }.take(4).toList()
-    }
+    val content = LocalDockLibrary.current ?: rememberLibraryContent(ui, state, catalog)
     val label = stringResource(R.string.ios_app_library)
-    val side = (dock.icon / metrics.density).dp
-    val small = side * .32f
-    val inset = side * .12f
-    IosDesktopGlass(
-        modifier = Modifier.at(dock.lastIcon, metrics).semantics {
-            contentDescription = label
-        },
-        shape = ContinuousRoundedRectangle(side * IOS_ICON_CORNER_RATIO),
-        kind = IosGlass.Library,
-        onClick = if (ui.editing) null else ({
+    val apps = content.pods.firstOrNull()?.apps.orEmpty()
+    val layers = content.pods.size.coerceIn(1, 3)
+    Box(Modifier.at(dock.lastIcon, metrics).semantics { contentDescription = label }
+        .clickable(enabled = !ui.editing, interactionSource = null, indication = null) {
             val window = ui.appDock
             if (window != null) window.openLibrary() else {
                 ui.home.overviewMotion.close()
                 ui.homePressed()
                 ui.libraryOverlay = true
             }
-        }),
-    ) {
-        apps.forEachIndexed { index, entry ->
-            val step = side * .44f
-            AppIcon(entry, small, Modifier.align(Alignment.TopStart).clearAndSetSemantics {}
-                .offset(inset + step * (index % 2), inset + step * (index / 2)), dynamic = false)
+        }) {
+        val front = Rect(0f, 0f, dock.icon, dock.icon)
+        for (index in layers - 1 downTo 0) {
+            val frame = iosLibraryStackFrame(front, index)
+            val side = (frame.width / metrics.density).dp
+            IosDesktopGlass(
+                modifier = Modifier.at(frame, metrics),
+                shape = ContinuousRoundedRectangle(side * IOS_ICON_CORNER_RATIO),
+                kind = IosGlass.Library,
+            ) {
+                if (index == 0) LibraryIconFaces(apps, side)
+            }
         }
     }
 }
@@ -243,34 +310,9 @@ internal fun IosAppLibraryPage(
 ) {
     val badges by ui.home.badges.collectAsStateWithLifecycle()
     val showBadges = state.enabled(Preference.IOS_LIBRARY_BADGES)
-    val visibleApps = rememberIosApps(ui, state, catalog)
-    val drawerGroups = drawerCategories(catalog)
-    val suggestionsTitle = stringResource(R.string.ios_app_library_suggestions)
-    val recentTitle = stringResource(R.string.ios_app_library_recently_added)
-    val otherTitle = stringResource(R.string.ios_app_library_other)
-
-    val pods = remember(visibleApps, drawerGroups, suggestionsTitle, recentTitle, otherTitle) {
-        val suggestions = visibleApps.take(4)
-        val recentlyAdded = visibleApps
-            .sortedByDescending { it.info.firstInstallTime }
-            .take(8)
-        val byKey = visibleApps.associateBy { it.categoryKey }
-        val assigned = HashSet<String>(visibleApps.size)
-        val categoryPods = drawerGroups.mapNotNull { group ->
-            val members = group.members.mapNotNull { key ->
-                byKey[key]?.also { assigned += key }
-            }.sortedBy { it.title.lowercase() }
-            if (members.isEmpty()) null else AppLibraryPod("cat_${group.id}", group.title, members)
-        }
-        val uncategorized = visibleApps.filterNot { it.categoryKey in assigned }
-            .sortedBy { it.title.lowercase() }
-        buildList {
-            if (suggestions.isNotEmpty()) add(AppLibraryPod("suggestions", suggestionsTitle, suggestions))
-            if (recentlyAdded.isNotEmpty()) add(AppLibraryPod("recent", recentTitle, recentlyAdded))
-            addAll(categoryPods)
-            if (uncategorized.isNotEmpty()) add(AppLibraryPod("other", otherTitle, uncategorized))
-        }
-    }
+    val content = LocalDockLibrary.current ?: rememberLibraryContent(ui, state, catalog)
+    val visibleApps = content.apps
+    val pods = content.pods
 
     var expandedPod by remember { mutableStateOf<AppLibraryPod?>(null) }
     var presentedPod by remember { mutableStateOf<AppLibraryPod?>(null) }

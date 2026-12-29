@@ -78,6 +78,7 @@ import com.miui.home.theme.ios.IOS_HOME_OPACITY_RESPONSE
 import com.miui.home.theme.ios.IOS_HOME_BLUR_RADIUS_DP
 import com.miui.home.theme.ios.IOS_SWITCHER_BLUR_WEIGHT
 import com.miui.home.theme.ios.IOS_SWITCHER_DIMMING_ALPHA
+import com.miui.home.theme.ios.WithDockLibrary
 import com.miui.home.theme.ios.WithFolderScene
 import com.miui.home.theme.ios.WithIosScene
 import com.miui.home.theme.ios.WithIosEditMotion
@@ -170,7 +171,9 @@ fun HomeScreen(activity: Launcher) {
                 else shown.copy(workspace = resize.preview)
             key(ui) {
                 WithIosEditMotion(geometry, ui.editing) {
-                    WorkspaceSurface(ui, layout, installed, geometry) { preview.value }
+                    WithDockLibrary(ui, layout, installed, geometry.libraryIcon) {
+                        WorkspaceSurface(ui, layout, installed, geometry) { preview.value }
+                    }
                 }
             }
             if (pickingGrid) GridPicker(geometry, original, Grid.parse(proposed) ?: original,

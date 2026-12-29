@@ -54,6 +54,7 @@ import com.miui.home.theme.ios.iosGestureCardScale
 import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosPadGrid
 import com.miui.home.theme.ios.iosPadMetrics
+import com.miui.home.theme.ios.iosLibraryStackFrame
 import com.miui.home.theme.ios.iosFolderSlots
 import com.miui.home.theme.ios.iosFolderPreviewIndices
 import com.miui.home.theme.ios.iosDragEdge
@@ -217,6 +218,15 @@ class IosThemeTest {
         assertEquals(603.5f, mini.indicatorCenterY, 1f)
         assertEquals(87.5f, mini.dockIconX(1, 7) - mini.dockIconX(0, 7), .5f)
         assertEquals(108f, mini.dockIconX(7, 7) - mini.dockIconX(6, 7), .5f)
+        val front = requireNotNull(mini.floatingDock).lastIcon
+        assertEquals(front, iosLibraryStackFrame(front, 0))
+        val middle = iosLibraryStackFrame(front, 1)
+        val back = iosLibraryStackFrame(front, 2)
+        assertEquals(front.center.y, middle.center.y, 0f)
+        assertEquals(4.25f, front.left - middle.left, 0f)
+        assertEquals(51f, back.width, 0f)
+        assertEquals(8.5f, front.left - back.left, 0f)
+        assertEquals(back, iosLibraryStackFrame(front, 3))
         val clock = Item(1, "Clock", type = ItemType.WIDGET, cell = Cell(1, 0, 0))
         val bounds = mini.desktopBounds(clock)
         assertEquals(120f, bounds.width, .1f)
