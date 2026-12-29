@@ -143,6 +143,8 @@ internal data class IosDesktopMetrics(
     val floatingDock: IosFloatingDock? = null,
 ) {
     val iconCornerRadius: Float get() = iconSize * IOS_ICON_CORNER_RATIO
+    // SBHDefaultWidgetContinuousCornerRadius always starts from the small widget canvas.
+    val padWidgetCornerRadius: Float? get() = if (floatingDock == null) null else widgetSide * IOS_WIDGET_CORNER_RATIO
     val dockCenterY: Float get() = dockRect.center.y
     val firstIconLeft: Float get() = gridLeft + (cellWidth - iconSize) * .5f
     val smallWidgetWidth: Float get() = if (floatingDock == null) cellWidth + iconSize + widgetOvershoot else widgetSide

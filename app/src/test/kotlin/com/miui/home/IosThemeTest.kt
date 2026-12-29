@@ -222,6 +222,8 @@ class IosThemeTest {
         assertEquals(120f, bounds.width, .1f)
         assertEquals(mini.desktopBounds(clock.copy(type = ItemType.APP)).center, bounds.center)
         assertEquals(260f, mini.desktopBounds(clock.copy(spanX = 2)).width, .1f)
+        assertEquals(20.4f, requireNotNull(mini.padWidgetCornerRadius), .01f)
+        assertEquals(23.12f, requireNotNull(metrics(1180f, 820f, 4).padWidgetCornerRadius), .01f)
         val portrait = metrics(744f, 1133f, 7)
         assertEquals(49f, portrait.dockIconSize(7), 1f)
         assertEquals(63f, portrait.dockIconX(1, 7) - portrait.dockIconX(0, 7), 1f)

@@ -472,11 +472,12 @@ private class EditJitter {
 }
 
 private val LocalEditJitter = compositionLocalOf<EditJitter?> { null }
+internal val LocalIosPadWidgetRadius = compositionLocalOf<Dp?> { null }
 
 /** All icon layers use the same display frame. Only the individual animation phases differ. */
 @Composable
-internal fun WithIosEditMotion(ios: Boolean, editing: Boolean, content: @Composable () -> Unit) {
-    if (!ios) {
+internal fun WithIosEditMotion(metrics: Geometry, editing: Boolean, content: @Composable () -> Unit) {
+    if (!metrics.ios) {
         content()
         return
     }
@@ -493,7 +494,12 @@ internal fun WithIosEditMotion(ios: Boolean, editing: Boolean, content: @Composa
             animate(clock.strength, 0f, animationSpec = tween(300)) { value, _ -> clock.strength = value }
         }
     }
-    CompositionLocalProvider(LocalEditJitter provides clock.takeIf { active }, content = content)
+    val radius = metrics.iosMetrics?.padWidgetCornerRadius?.let { (it / metrics.density).dp }
+    CompositionLocalProvider(
+        LocalEditJitter provides clock.takeIf { active },
+        LocalIosPadWidgetRadius provides radius,
+        content = content,
+    )
 }
 
 private fun jitterValue(time: Long, phase: Int, duration: Int): Float {

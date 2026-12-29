@@ -168,7 +168,7 @@ fun HomeScreen(activity: Launcher) {
             val layout = if (resize == null || !ui.editing || resize.preview.grid != original) shown
                 else shown.copy(workspace = resize.preview)
             key(ui) {
-                WithIosEditMotion(geometry.ios, ui.editing) {
+                WithIosEditMotion(geometry, ui.editing) {
                     WorkspaceSurface(ui, layout, installed, geometry) { preview.value }
                 }
             }

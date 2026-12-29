@@ -48,6 +48,7 @@ import com.miui.home.model.Item
 import com.miui.home.ui.Interactions
 import com.miui.home.ui.StackWidgetContent
 import com.miui.home.ui.at
+import com.miui.home.ui.workspaceRadius
 import com.miui.home.widget.Weather
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -116,7 +117,8 @@ internal fun IosWidgetStack(
     val members = ui.launcherState.workspace.children(stack.id)
     if (ui.stackPanel?.id == stack.id) return
     if (members.isEmpty()) return
-    val shape = remember(width, height) { ContinuousRoundedRectangle(minOf(width, height) * IOS_WIDGET_CORNER_RATIO) }
+    val radius = workspaceRadius(stack, width, height)
+    val shape = remember(radius) { ContinuousRoundedRectangle(radius) }
     if (members.size == 1) {
         Box(Modifier.at(ui.geometry.cellBounds(stack), ui.geometry)) {
             IosDesktopGlass(

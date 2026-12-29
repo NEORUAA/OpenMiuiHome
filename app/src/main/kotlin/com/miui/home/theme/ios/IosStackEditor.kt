@@ -120,7 +120,7 @@ internal class IosStackEditor(private val metrics: Geometry, stack: Item) {
         val progress = panel.frame.style.coerceIn(0f, 1f)
         val frame = lerp(source, aperture, progress)
         val density = metrics.density
-        val radius = minOf(source.width, source.height) * IOS_WIDGET_CORNER_RATIO
+        val radius = desktop.padWidgetCornerRadius ?: (minOf(source.width, source.height) * IOS_WIDGET_CORNER_RATIO)
         val concentric = radius * scale + (aperture.width - source.width * scale) * .5f
         val shape = ContinuousRoundedRectangle(((radius + (concentric - radius) * progress) / density).dp)
         val offset = IntOffset(frame.left.roundToInt(), frame.top.roundToInt())
