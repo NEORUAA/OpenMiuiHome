@@ -40,6 +40,8 @@ import com.miui.home.theme.ios.iosGenieAmountY
 import com.miui.home.theme.ios.iosGenieRowResponse
 import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosFolderSlots
+import com.miui.home.theme.ios.IosStackPosition
+import com.miui.home.theme.ios.iosStackStep
 import com.miui.home.theme.ios.iosStackWidgetScale
 import com.miui.home.theme.ios.optics
 import com.miui.home.theme.ios.withIosLayout
@@ -249,6 +251,17 @@ class IosThemeTest {
 
     @Test
     fun iosStackWidgetScaleMatchesIos27Law() {
+        val position = IosStackPosition(listOf(11L, 12L, 13L), 11L)
+        for (expected in listOf(12L, 13L, 11L)) {
+            position.offset = -100f
+            val step = iosStackStep(position.offset, 0f, 160f, 1f)
+            assertEquals(expected, position.select(step, 160f))
+            assertEquals(60f, position.offset, 0f)
+        }
+        assertEquals(13L, position.select(-1, 160f))
+        assertEquals(-100f, position.offset, 0f)
+        assertEquals(0, iosStackStep(15f, 0f, 160f, 1f))
+        assertEquals(-1, iosStackStep(30f, 1200f, 160f, 1f))
         val widthDp = 158f
         val heightDp = 158f
         assertEquals(1f, iosStackWidgetScale(widthDp, heightDp, 0f, tracking = false), 1e-4f)
