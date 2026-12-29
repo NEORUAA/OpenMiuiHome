@@ -92,11 +92,8 @@ import com.miui.home.recents.SpringMotion
 import com.miui.home.ui.AppIcon
 import com.miui.home.ui.IconLabel
 import com.miui.home.ui.Interactions
-import com.miui.home.ui.LocalHomeInk
 import com.miui.home.ui.Panel
 import com.miui.home.ui.pressScale
-import io.github.neoruaa.glasmio.glass.render.BackdropLuminance
-import io.github.neoruaa.glasmio.glass.render.rememberBackdropLuminance
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -168,7 +165,7 @@ internal fun iosSearchFrame(
     return IntRect(left, top, left + width, top + height)
 }
 
-internal class IosSearchMotion(val pillLuminance: BackdropLuminance) {
+internal class IosSearchMotion {
     var pillSize by mutableStateOf(IntSize.Zero)
     var keyboardHeight by mutableIntStateOf(0)
     var tracking by mutableStateOf(false)
@@ -198,11 +195,6 @@ internal class IosSearchMotion(val pillLuminance: BackdropLuminance) {
     // keyboard are outside that view and dismissing a settled search never moves it.
     val iconOffset get() = pull * FULL_REVEAL
     val contentOffset get() = iconOffset - ICON_TRAVEL * (1f - docking) + contentCarry
-
-    fun pillInk(fallback: Color): Color {
-        val luminance = pillLuminance.value ?: return fallback
-        return if (luminance > .5f) Color.Black else Color.White
-    }
 
     fun track(offset: Float) {
         target = offset / FULL_REVEAL
@@ -308,8 +300,7 @@ private fun Modifier.searchPortal(
 @Composable
 internal fun rememberIosSearchMotion(ui: Interactions): IosSearchMotion {
     IosSearchWindow(ui)
-    val luminance = rememberBackdropLuminance()
-    val motion = remember(ui, ui.geometry.size, luminance) { IosSearchMotion(luminance) }
+    val motion = remember(ui, ui.geometry.size) { IosSearchMotion() }
     DisposableEffect(ui, motion) {
         ui.homeSearch = motion
         onDispose { ui.homeSearch = null }
@@ -450,7 +441,7 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
     val keyboardController = LocalSoftwareKeyboardController.current
     val focused = LocalWindowInfo.current.isWindowFocused
     var keyboardShown by remember { mutableStateOf(false) }
-    val ink = motion.pillInk(LocalHomeInk.current)
+    val ink = iosPillInk()
     val hasPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing &&
         motion.pillSize.width > 0 && motion.pillSize.height > 0
     val iconSize = (metrics.icon / metrics.density).dp.coerceAtMost(64.dp)

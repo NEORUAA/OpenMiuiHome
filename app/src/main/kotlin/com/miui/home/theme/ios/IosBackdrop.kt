@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -64,6 +67,7 @@ import io.github.neoruaa.glasmio.glass.render.effects.colorFilter
 import io.github.neoruaa.glasmio.glass.render.effects.lens
 import io.github.neoruaa.glasmio.glass.render.highlight.Highlight
 import io.github.neoruaa.glasmio.glass.render.highlight.HighlightStyle
+import io.github.neoruaa.glasmio.glass.render.rememberBackdropLuminance
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -174,6 +178,7 @@ internal fun Modifier.iosGlassHighlight(shape: Shape): Modifier = then(remember(
  * without allocating or redrawing a second wallpaper backdrop.
  */
 internal val LocalIosWallpaperLayer = staticCompositionLocalOf<GraphicsLayer?> { null }
+internal val LocalIosPillLuminance = compositionLocalOf<BackdropLuminance?> { null }
 
 /**
  * Installs Glasmio's [GlasmioTheme] and a single-pass static wallpaper backdrop (`staticContent = true`,
@@ -207,6 +212,11 @@ internal fun IosWallpaperBackdropHost(
         ),
     ) {
         val backdrop = rememberStaticLayerBackdrop()
+        // The resting pill covers a fixed wallpaper region. Invalidate its sample only when
+        // the wallpaper or display configuration changes, even if the pager disposes the Dock.
+        val pillLuminance = if (wallpaperImage != null) {
+            key(wallpaperImage, LocalConfiguration.current) { rememberBackdropLuminance() }
+        } else null
         GlasmioBackdropProvider(backdrop = backdrop) {
             Box(Modifier.fillMaxSize()) {
                 Box(
@@ -231,6 +241,7 @@ internal fun IosWallpaperBackdropHost(
                 CompositionLocalProvider(
                     LocalIosAppearance provides true,
                     LocalIosWallpaperLayer provides if (wallpaperImage != null) backdrop.graphicsLayer else null,
+                    LocalIosPillLuminance provides pillLuminance,
                 ) {
                     content()
                 }
