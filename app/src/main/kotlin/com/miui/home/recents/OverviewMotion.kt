@@ -24,12 +24,17 @@ import com.miui.home.theme.ios.IOS_OVERVIEW_RESPONSE
 import com.miui.home.theme.ios.IOS_DECK_STYLE
 import com.miui.home.theme.ios.IOS_DECK_COPLANAR_GAP_DP
 import com.miui.home.theme.ios.IosDeckHome
+import com.miui.home.theme.ios.IOS_GRID_RADIUS_DP
+import com.miui.home.theme.ios.IosGridSwitcher
 import com.miui.home.theme.ios.iosHomeGestureScale
 import com.miui.home.ui.launcherUnit
 
 internal fun HomeApplication.cardRadius(fullscreenRadius: Float, scale: Float): Float {
     if (!isLauncherTablet()) return fullscreenRadius * scale
     val view = launcherWindow?.get()?.decorView
+    if (state.value?.iosHome == true) {
+        return IOS_GRID_RADIUS_DP * (view?.resources ?: resources).displayMetrics.density
+    }
     return 20f * (view?.resources ?: resources).launcherUnit(view?.display?.mode)
 }
 
@@ -132,6 +137,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
     var drag by mutableStateOf<OverviewDrag?>(null)
     var beginDeckHome: ((Float) -> IosDeckHome?)? = null
     var deckHome by mutableStateOf<IosDeckHome?>(null)
+    var floatingDockHeight by mutableFloatStateOf(0f)
     var rotation by mutableStateOf<WindowRotation?>(null)
         private set
     var dock by mutableStateOf<WindowDock?>(null)
@@ -156,7 +162,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
         if (inline || height == 0) return
         // Start composing the adjacent cards off-screen while the finger
         // still controls only the workspace. Reveal them on the hold edge.
-        val ios = app.state.value?.iosAppearance == true && !app.isLauncherTablet()
+        val ios = app.state.value?.iosHome == true
         val preview = drag ?: OverviewDrag(ios = ios).also {
             stopHomeAnimation()
             app.transitions.gestures?.prepareOverview()
@@ -173,7 +179,8 @@ internal class OverviewMotion(private val app: HomeApplication) {
             val unit = resources.launcherUnit(view?.display?.mode)
             val width = view?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
             val spacing = if (ios) IOS_DECK_COPLANAR_GAP_DP else 60f
-            HomeHoldMotion(spacing * unit / width.coerceAtLeast(1), ios).also { pullMotion = it }
+            HomeHoldMotion(spacing * unit / width.coerceAtLeast(1), ios, grid = ios && app.isLauncherTablet())
+                .also { pullMotion = it }
         }
         if (holding) preview.fraction = fraction
         aimPull(motion, fraction, holding, startX, x)
@@ -263,10 +270,10 @@ internal class OverviewMotion(private val app: HomeApplication) {
         app.overview.value = true
         app.wallpaperMotion.animateTo(WallpaperMotion.OVERVIEW)
         if (pull != null) {
-            val spring = if (app.state.value?.iosAppearance == true) {
+            val spring = if (app.state.value?.iosHome == true) {
                 SpringMotion(IOS_OVERVIEW_DAMPING, IOS_OVERVIEW_RESPONSE)
             } else SpringMotion(.84, .335)
-            val duration = if (app.state.value?.iosAppearance == true) .68f else .49f
+            val duration = if (app.state.value?.iosHome == true) .68f else .49f
             val animator = ValueAnimator.ofFloat(0f, duration)
             animator.duration = (duration * 1000f * (app.state.value?.durationScale ?: 1f)).toLong()
             animator.interpolator = LinearInterpolator()
@@ -297,7 +304,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
 
     /** Drop the previous deck before Shell hands the window back to the application. */
     fun finishTaskLaunch(taskId: Int) {
-        if (inline && app.state.value?.iosAppearance == true && !app.isLauncherTablet() &&
+        if (inline && app.state.value?.iosHome == true &&
             app.transitions.motion.openingTask == taskId) {
             close(animateWallpaper = false)
         }
@@ -309,16 +316,18 @@ internal class OverviewMotion(private val app: HomeApplication) {
         val resources = view?.resources ?: app.resources
         val width = screen.width().toFloat()
         val height = screen.height().toFloat()
-        val unit = resources.launcherUnit(display?.mode)
-        val pad = if (app.isLauncherTablet()) {
-            val insets = view?.rootWindowInsets
-            PadTaskGrid(width, height, unit,
-                insets?.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars())?.top ?: 0,
-                insets?.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())?.bottom ?: 0,
-                drag.taskCount == 1)
-        } else null
         val state = app.state.value
-        val recentsStyle = if (state?.iosAppearance == true && pad == null) IOS_DECK_STYLE else state?.get(Preference.RECENTS)
+        val tablet = app.isLauncherTablet()
+        val iosGrid = tablet && state?.iosHome == true
+        val unit = if (iosGrid) resources.displayMetrics.density else resources.launcherUnit(display?.mode)
+        val pad = if (tablet) {
+            val insets = view?.rootWindowInsets
+            val status = insets?.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars())?.top ?: 0
+            val navigation = insets?.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())?.bottom ?: 0
+            val ios = if (iosGrid) IosGridSwitcher(width, height, unit, status, floatingDockHeight) else null
+            PadTaskGrid(width, height, unit, status, navigation, drag.taskCount == 1, ios)
+        } else null
+        val recentsStyle = if (state?.iosHome == true && pad == null) IOS_DECK_STYLE else state?.get(Preference.RECENTS)
         val layout = RecentLayout(recentsStyle, width, height, unit,
             app.navigationActions.options.value.buttons, pad)
         return drag.destination(layout, screen, resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)

@@ -13,6 +13,8 @@ import com.miui.home.theme.ios.IOS_DECK_CENTER_Y_RATIO
 import com.miui.home.theme.ios.IOS_DECK_SHADOW_RADIUS_DP
 import com.miui.home.theme.ios.IOS_DECK_DEPTH_STEP
 import com.miui.home.theme.ios.IosDeckFling
+import com.miui.home.theme.ios.IOS_GRID_RADIUS_DP
+import com.miui.home.theme.ios.IosGridSwitcher
 import com.miui.home.theme.ios.IOS_DECK_EXP_COEFF_B
 import com.miui.home.theme.ios.IOS_DECK_EXP_TRANSLATION_DP
 import com.miui.home.theme.ios.IOS_DECK_HEADER_HEIGHT_DP
@@ -214,7 +216,11 @@ internal fun leavesHomeHold(bottomDistance: Float, dx: Float) = bottomDistance <
 
 /** The preview and the workspace blur have separate Folme tracks. Retarget
  * their live values so the same pointer can reverse a slide-out. */
-internal class HomeHoldMotion(private val inset: Float, private val ios: Boolean = false) {
+internal class HomeHoldMotion(
+    private val inset: Float,
+    private val ios: Boolean = false,
+    private val grid: Boolean = false,
+) {
     private val horizontal = SpringValue(0f)
     private val vertical = SpringValue(.5f)
     private val zoom = SpringValue(if (ios) .8f else 1f)
@@ -229,6 +235,11 @@ internal class HomeHoldMotion(private val inset: Float, private val ios: Boolean
 
     fun aim(fraction: Float, held: Boolean, startX: Float = .5f, x: Float = startX) {
         holding = held
+        if (grid) {
+            horizontal.aim(if (held) 1f else 0f, flyIn)
+            background.aim(if (held) 1f else 0f, iosShade)
+            return
+        }
         if (ios) {
             val scale = if (held) iosGestureCardScale(fraction, fromHome = true) else .8f
             val trailingEdge = .5f + (x - startX) - (.5f + inset) * scale
@@ -524,27 +535,28 @@ internal class PadTaskGrid(
     statusBar: Int,
     navigationBar: Int,
     single: Boolean,
+    val ios: IosGridSwitcher? = null,
 ) {
     private val portrait = height >= width
     private val available = (height - statusBar).coerceAtLeast(1f)
     private val spacing = available * if (portrait) .048f else .036f
-    val rows = if (single) 1 else 2
-    val header = 42.67f * unit
-    val gap = width * if (portrait) .04f else .026f
+    val rows = if (single && ios == null) 1 else 2
+    val header = ios?.header ?: (42.67f * unit)
+    val gap = ios?.gap ?: (width * if (portrait) .04f else .026f)
     // Size the content in the inset task bounds, then scale the full snapshot
     // about that same center. The gesture line is part of the snapshot.
     private val content = ((available * (1f - .10f - .22f) - spacing) / 2f - header)
         .coerceAtLeast(1f) * if (single) 1.1f else 1f
-    val scale = (content / (height - navigationBar).coerceAtLeast(1f)).coerceAtMost(1f)
+    val scale = ios?.scale ?: (content / (height - navigationBar).coerceAtLeast(1f)).coerceAtMost(1f)
     val cardWidth = width * scale
     val cardHeight = height * scale
     private val overhang = (cardHeight - content) / 2f
-    val rowGap = (spacing - 2f * overhang).coerceAtLeast(0f)
-    val top = (statusBar + available * (if (single) .268f else .10f) - overhang).coerceAtLeast(0f)
+    val rowGap = ios?.rowGap ?: (spacing - 2f * overhang).coerceAtLeast(0f)
+    val top = ios?.top ?: (statusBar + available * (if (single) .268f else .10f) - overhang).coerceAtLeast(0f)
     val bottom = (height - top - rows * (header + cardHeight) - (rows - 1) * rowGap).coerceAtLeast(0f)
-    val start = if (single) (width - cardWidth) / 2 else width * if (portrait) .053f else .031f
-    val end = if (single) start else width * if (portrait) .053f else .034f
-    val radius = 20f * unit
+    val start = ios?.gap ?: if (single) (width - cardWidth) / 2 else width * if (portrait) .053f else .031f
+    val end = ios?.gap ?: if (single) start else width * if (portrait) .053f else .034f
+    val radius = (if (ios != null) IOS_GRID_RADIUS_DP else 20f) * unit
 
     fun left(index: Int) = width - end - cardWidth - index / rows * (cardWidth + gap)
     fun imageTop(index: Int) = top + header + index % rows * (cardHeight + header + rowGap)
@@ -556,6 +568,7 @@ internal class RecentLayout(
     val pad: PadTaskGrid? = null,
 ) {
     val iosDeck = pad == null && style == IOS_DECK_STYLE
+    val iosGrid = pad?.ios != null
     val stack = pad == null && (style == "stack" || iosDeck)
     val vertical = pad == null && style == "vertical"
     private val landscape = width > height

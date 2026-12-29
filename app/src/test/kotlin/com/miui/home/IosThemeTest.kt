@@ -11,6 +11,7 @@ import com.miui.home.model.Preference
 import com.miui.home.model.Workspace
 import com.miui.home.recents.RecentFling
 import com.miui.home.recents.HomeHoldMotion
+import com.miui.home.recents.PadTaskGrid
 import com.miui.home.recents.RecentLayout
 import com.miui.home.recents.TransitionMotion
 import com.miui.home.recents.WallpaperSpring
@@ -27,6 +28,7 @@ import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
 import com.miui.home.theme.ios.GenieAnimation
 import com.miui.home.theme.ios.IosDeckDrag
 import com.miui.home.theme.ios.IosDeckHome
+import com.miui.home.theme.ios.IosGridSwitcher
 import com.miui.home.theme.ios.IosGlass
 import com.miui.home.theme.ios.IosStackPosition
 import com.miui.home.theme.ios.GenieRect
@@ -234,6 +236,36 @@ class IosThemeTest {
             assertTrue(full.dockRect.left >= 7.5f && full.dockRect.right <= width - 7.5f)
             assertTrue(full.dockIconX(count + 3, count) + full.dockIconSize(count) / 2 <= full.dockRect.right)
         }
+    }
+
+    @Test
+    fun padGridSwitcherPlacesTheSameTwoRowsAboveTheDockInBothOrientations() {
+        fun grid(width: Float, height: Float, dock: Float, single: Boolean = false): PadTaskGrid {
+            val metrics = IosGridSwitcher(width, height, 1f, 24, dock)
+            return PadTaskGrid(width, height, 1f, 24, 0, single, metrics)
+        }
+        val mini = grid(1133f, 744f, 115f)
+        assertEquals(340f, mini.cardWidth, .01f)
+        assertEquals(48f, mini.gap, .01f)
+        assertEquals(45f, mini.header, .01f)
+        assertEquals(10f, mini.radius, 0f)
+        assertEquals(mini.left(0), mini.left(1), .01f)
+        assertEquals(mini.cardWidth + 48f, mini.left(0) - mini.left(2), .01f)
+        assertEquals(68.5f, mini.imageTop(1) - mini.imageTop(0) - mini.cardHeight, .01f)
+        assertEquals(mini.top + 115f, mini.bottom, .01f)
+        val upright = grid(744f, 1133f, 85f, single = true)
+        assertEquals(2, upright.rows)
+        assertEquals(223f, upright.cardWidth, .01f)
+        assertEquals(44.5f, upright.gap, .01f)
+        assertEquals(74f, upright.rowGap + upright.header, .01f)
+        assertEquals(58.5f, grid(1366f, 1024f, 115f).gap, .01f)
+        val hold = HomeHoldMotion(0f, ios = true, grid = true)
+        hold.aim(.3f, true)
+        repeat(90) { hold.advance(1f / 120f) }
+        assertEquals(1f, hold.left, .001f)
+        hold.aim(0f, false)
+        repeat(90) { hold.advance(1f / 120f) }
+        assertEquals(0f, hold.left, .001f)
     }
 
     @Test

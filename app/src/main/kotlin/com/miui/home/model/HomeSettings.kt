@@ -79,6 +79,7 @@ data class HomeState(
 ) {
     val appearance get() = get(Preference.APPEARANCE)
     val iosAppearance get() = appearance == "ios"
+    internal val iosHome get() = iosAppearance && !simple && !laptop
     val mode get() = get(Preference.MODE)
     val drawer get() = mode == "drawer"
     val laptop get() = mode == LAPTOP

@@ -121,7 +121,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
         ) {
             if (wallpaper) {
                 val homeState by context.home.state.collectAsStateWithLifecycle()
-                val iosActive = homeState?.let { it.iosAppearance && !it.simple && !it.laptop } == true
+                val iosActive = homeState?.iosHome == true
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
                 val wallpaperImage = wallpaperSample(fullSize = true)
                 val image = wallpaperImage?.bitmap

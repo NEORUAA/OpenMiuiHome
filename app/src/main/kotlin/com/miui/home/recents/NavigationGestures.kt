@@ -183,9 +183,9 @@ class NavigationGestures(
     private fun signalOverview() {
         if (holdFeedbackSent) return
         holdFeedbackSent = true
-        // On the phone deck the pause haptic commits this gesture. UP can carry
+        // On iOS the pause haptic commits this gesture. UP can carry
         // an unrelated final velocity sample as the finger rolls off the glass.
-        overviewConfirmed = holding && padSwipe == null && service.home.state.value?.iosAppearance == true
+        overviewConfirmed = holding && service.home.state.value?.iosHome == true
         service.home.haptics.play(HomeHaptics.Effect.RECENTS)
     }
 

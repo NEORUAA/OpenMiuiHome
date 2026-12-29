@@ -71,6 +71,7 @@ import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_DAMPING
 import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_RESPONSE
 import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_RESPONSE
 import com.miui.home.theme.ios.IOS_DECK_HOME_RESPONSE
+import com.miui.home.theme.ios.IOS_GRID_HOME_RESPONSE
 import com.miui.home.theme.ios.IOS_HOME_SCALE_DAMPING
 import com.miui.home.theme.ios.IOS_HOME_SCALE_RESPONSE
 import com.miui.home.theme.ios.IOS_HOME_OPACITY_RESPONSE
@@ -280,7 +281,11 @@ private fun WorkspaceSurface(
     // A paused launcher can resume with an unfinished exit spring. Only an explicit
     // dismissal to Home owns that tail. Launching a card retires the deck immediately.
     val retireDeck = metrics.ios && !overview.inline && !overview.exitingToHome && drag == null
-    val entryResponse = if (overview.inline) IOS_CRITICALLY_DAMPED_RESPONSE.toFloat() else IOS_DECK_HOME_RESPONSE
+    val entryResponse = when {
+        overview.inline -> IOS_CRITICALLY_DAMPED_RESPONSE.toFloat()
+        metrics.tablet -> IOS_GRID_HOME_RESPONSE
+        else -> IOS_DECK_HOME_RESPONSE
+    }
     val entered by animateFloatAsState(if (overview.inline) 1f else 0f, when {
         drag != null || retireDeck -> androidx.compose.animation.core.snap()
         metrics.ios -> spring(1f, 39.47842f / (entryResponse * entryResponse), .0005f)
@@ -332,6 +337,10 @@ private fun WorkspaceSurface(
     val backgroundBlur = { maxOf(layer.blur, overviewProgress.coerceIn(0f, 1f)) }
     val navOptions by ui.home.navigationActions.options.collectAsStateWithLifecycle()
     val overviewDock = metrics.tablet && (state.laptop || !navOptions.buttons)
+    if (metrics.tablet && metrics.ios) SideEffect {
+        overview.floatingDockHeight = if (overviewDock) metrics.size.height - metrics.dockY + metrics.dockHeight * .5f
+            else metrics.navigation.toFloat()
+    }
     // Home and the inline app switcher share one navigation surface through the entire gesture.
     if (activity.primary && metrics.ios && !navOptions.buttons && !navOptions.hidden && !activity.pickingGrid) {
         IosHomeGestureBar(activity.window)

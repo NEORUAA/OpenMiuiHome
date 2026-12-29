@@ -103,7 +103,7 @@ class Geometry internal constructor(
     val grid = state.workspace.grid
     val laptop = state.laptop && !secondary
     internal val tablet = !secondary && !state.simple && (laptop || padIcon != null)
-    val ios = !secondary && !laptop && !state.simple && state.iosAppearance
+    val ios = !secondary && state.iosHome
     private val half = split != null && size.width > size.height
     private val usableWidth = if (half) requireNotNull(split).bounds.width() else size.width
     private val centerX = split?.bounds?.exactCenterX() ?: size.width * .5f
@@ -449,7 +449,7 @@ internal fun rememberGeometry(
     val lineHidden = !secondary && actions.hidden
     val navButtons = !secondary && actions.buttons
     val tablet = remember(context) { context.isLauncherTablet() }
-    val pinned = if (tablet && state.iosAppearance && !state.laptop) {
+    val pinned = if (tablet && state.iosHome) {
         val catalog by context.home.catalog.collectAsStateWithLifecycle()
         rememberVisibleChildren(state, catalog, HOTSEAT).size
     } else 0
@@ -461,7 +461,7 @@ internal fun rememberGeometry(
             val corners = context.home.screenCorners()
             max(corners.bottomLeft, corners.bottomRight)
         } else 0f
-        val points = if (tablet && state.iosAppearance && !state.laptop && !state.simple) density.density else unit
+        val points = if (tablet && state.iosHome) density.density else unit
         Geometry(size, density.density, status, navigation, state, secondary, points, lineHidden,
             relays, mirror, pad?.icon(state.iconScale, half), recentDock, pad?.small == true, split,
             pad?.icon(state.iconScale), navButtons, radius, pinned)

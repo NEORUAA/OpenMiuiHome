@@ -6,6 +6,46 @@ import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal const val IOS_GRID_HOME_RESPONSE = .39f
+internal const val IOS_GRID_RADIUS_DP = 10f
+internal const val IOS_GRID_HEADER_GAP_DP = 16f
+internal const val IOS_GRID_HEADER_ICON_DP = 29f
+internal const val IOS_GRID_SHADOW_RADIUS_DP = 16f
+internal const val IOS_GRID_SHADOW_OPACITY = .11f
+internal const val IOS_GRID_SHADOW_Y_DP = 8f
+internal const val IOS_GRID_TOUCH_SCALE = 1.08f
+
+/** SBGridLayoutSwitcherModifier uses two rows, a pixel-rounded 30% scale and
+ * centers the combined snapshot and header area above the visible floating dock. */
+internal class IosGridSwitcher(
+    width: Float,
+    height: Float,
+    unit: Float,
+    statusBar: Int,
+    dockHeight: Float,
+) {
+    private val portrait = height >= width
+    private val long = maxOf(width, height) / unit
+    private val large = long >= 1366f
+    private val medium = long >= 1112f
+    val header = (IOS_GRID_HEADER_ICON_DP + IOS_GRID_HEADER_GAP_DP) * unit
+    val gap = unit * when {
+        large -> if (portrait) 57f else 58.5f
+        medium -> if (portrait) 44.5f else 48f
+        else -> if (portrait) 42.5f else 44f
+    }
+    private val spacing = unit * when {
+        large -> if (portrait) 91f else 84f
+        medium -> if (portrait) 74f else 68.5f
+        else -> if (portrait) 68f else 63f
+    }
+    val rowGap = spacing - header
+    private val available = (height - dockHeight).coerceAtLeast(1f)
+    private val maxHeight = ((available - statusBar - header - spacing) * .5f).coerceAtLeast(1f)
+    val scale = min((width * .30f).roundToInt() / width, maxHeight / height)
+    val top = ((available - 2f * height * scale - spacing - header) * .5f).coerceAtLeast(0f)
+}
+
 /** The widget-enabled root grid, expressed as center distances instead of four edge insets. */
 private data class PadGrid(
     val pitch: Float,
