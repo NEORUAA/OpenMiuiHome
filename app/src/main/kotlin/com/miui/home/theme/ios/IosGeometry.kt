@@ -30,6 +30,23 @@ internal fun iosFolderSlots(size: IntSize, unit: Float, rtl: Boolean): List<Rect
     }
 }
 
+/**
+ * Assign the closed preview to the visible folder page. Reserve identity matches first:
+ * a predicted icon may belong to another page, and a large preview may exceed nine slots.
+ * Null entries are page-only icons. Trailing entries are preview-only icons.
+ */
+internal fun iosFolderPreviewIndices(preview: List<Long>, page: List<Long>): List<Int?> {
+    val remaining = preview.indices.associateByTo(linkedMapOf()) { preview[it] }
+    val matches = page.map { remaining.remove(it) }
+    val unmatched = remaining.values.iterator()
+    return buildList {
+        for (slot in matches) {
+            add(slot ?: if (unmatched.hasNext()) unmatched.next() else null)
+        }
+        for (slot in unmatched) add(slot)
+    }
+}
+
 // SBHIconDragAutoScrollAssistant uses a 50-point touch region on phones.
 internal fun iosDragEdge(x: Float, width: Float, unit: Float): Int = when {
     x < 30f * unit -> -1

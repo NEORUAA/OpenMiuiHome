@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -258,15 +259,6 @@ internal fun IosFolderSurface(
             }
         }
     }
-    val previewIdToSlot = remember(ordered, closedSlotRects) {
-        buildMap {
-            ordered.forEachIndexed { idx, child ->
-                if (idx < closedSlotRects.size) put(child.id, closedSlotRects[idx])
-            }
-        }
-    }
-    val fallbackSlot = closedSlotRects.lastOrNull() ?: source
-
     val moving = ui.draggingId
     val outside = ui.outsideFolder
     LaunchedEffect(moving, outside, closing) {
@@ -290,6 +282,10 @@ internal fun IosFolderSurface(
         order.chunked(9).ifEmpty { listOf(emptyList()) }
     }
     val pageCount = pages.size
+    val zoomPage = currentPage.coerceIn(pages.indices)
+    val previewIndices = remember(ordered, closedSlotRects.size, pages[zoomPage]) {
+        iosFolderPreviewIndices(ordered.take(closedSlotRects.size).map { it.id }, pages[zoomPage].map { it.id })
+    }
     var pagePosition by remember(folder.id) { mutableFloatStateOf(0f) }
     var pageAnimJob by remember(folder.id) { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
@@ -455,32 +451,43 @@ internal fun IosFolderSurface(
                         .fillMaxWidth(),
                 ) {
                     pages.forEachIndexed { pageIndex, pageItems ->
-                        if (pageIndex !in visiblePageRange) return@forEachIndexed
+                        val zooming = pageIndex == zoomPage
+                        if (!zooming && pageIndex !in visiblePageRange) return@forEachIndexed
                         Box(Modifier.fillMaxSize().graphicsLayer {
-                            val shift = (pageIndex - pagePosition) * cardWidthPx
+                            // Resolve a partially swiped page back into one closed preview.
+                            val position = zoomPage + (pagePosition - zoomPage) * motion.plate
+                            val shift = (pageIndex - position) * cardWidthPx
                             translationX = if (rtl) -shift else shift
+                            if (!zooming) alpha = motion.plate
                         }) {
-                            for (index in 0 until 9) {
-                                val item = pageItems.getOrNull(index)
-                                val miniature = if (closing && pageIndex != 0 && pageIndex == currentPage) ordered.getOrNull(index) else null
-                                if (item == null && miniature == null || item?.id == moving && moving != null) continue
-                                key(item?.id ?: miniature?.id) {
+                            val count = if (zooming && !motion.expanded) previewIndices.size else pageItems.size
+                            for (index in 0 until count) {
+                                val item = pageItems.getOrNull(index)?.takeUnless { it.id == moving }
+                                val previewIndex = if (zooming) previewIndices[index] else null
+                                val miniature = previewIndex?.let { ordered[it] }?.takeUnless { it.id == moving }
+                                val face = item ?: miniature ?: continue
+                                key(pageIndex, face.id) {
                                     val row = index / 3
                                     val col = index % 3
-                                    val destination = folderCellBounds(gridBounds, index, 3, cellHeightPx, iconPx,
-                                        scroll = 0f, rtl = rtl, iconInset = iconTopOffsetPx)
+                                    val previewSlot = previewIndex?.let { closedSlotRects[it] }
+                                    val destination = if (index < 9) {
+                                        folderCellBounds(gridBounds, index, 3, cellHeightPx, iconPx,
+                                            scroll = 0f, rtl = rtl, iconInset = iconTopOffsetPx)
+                                    } else {
+                                        // Additional multi-cell thumbnails retain their own relative centers.
+                                        Rect(requireNotNull(previewSlot).center.project(source, gridBounds), iconPx / 2)
+                                    }
+                                    val slot = previewSlot ?: Rect(destination.center.project(gridBounds, source),
+                                        iconPx * .5f * minOf(source.width / gridBounds.width, source.height / gridBounds.height))
                                     val target = animateOffsetAsState(
                                         destination.topLeft, spring(.9f, 420f), label = "Folder placement",
                                     )
-                                    val slot = if (pageIndex == 0) previewIdToSlot[item?.id] ?: fallbackSlot
-                                        else closedSlotRects.getOrElse(index) { fallbackSlot }
-                                    val showMiniature = miniature != null && miniature.id != item?.id
-                                    val face = item ?: requireNotNull(miniature)
+                                    val crossfade = zooming && miniature?.id != item?.id
                                     val entry = remember(catalog, face) { catalog.resolve(face) }
                                     val badge = if (state.enabled(Preference.BADGES) && entry != null) {
                                         badges[badgeKey(entry.packageName, face.profile)] ?: 0
                                     } else 0
-                                    val tap = if (closing) Modifier else Modifier.itemBounds(ui, face).shortcutPress(ui, face)
+                                    val tap = if (closing || item == null) Modifier else Modifier.itemBounds(ui, face).shortcutPress(ui, face)
                                         .semantics { onLongClick { ui.longPress(face); true } }
                                     val jiggle = if (!closing) Modifier.iosJiggle(face) else Modifier
                                     Column(
@@ -494,7 +501,7 @@ internal fun IosFolderSurface(
                                             }
                                             .width(cellWidthDp)
                                             .graphicsLayer {
-                                                val progress = motion.position(row, col)
+                                                val progress = if (zooming) motion.position(row, col) else 1f
                                                 val centerX = (target.value.x + (iconPx - cellWidthPx) * .5f).roundToInt() + size.width * .5f
                                                 val centerY = target.value.y.roundToInt() + iconPx * .5f
                                                 translationX = (slot.center.x - centerX) * (1f - progress)
@@ -509,13 +516,13 @@ internal fun IosFolderSurface(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
                                         Box(Modifier.size(iconDp)) {
-                                            if (showMiniature) {
-                                                AppIcon(catalog.resolve(requireNotNull(miniature)), iconDp,
+                                            if (crossfade && miniature != null && !motion.expanded) {
+                                                AppIcon(catalog.resolve(miniature), iconDp,
                                                     Modifier.graphicsLayer { alpha = 1f - motion.plate },
                                                     item = miniature)
                                             }
                                             if (item != null) {
-                                                val blend = if (pageIndex == 0) Modifier else Modifier.graphicsLayer { alpha = motion.plate }
+                                                val blend = if (crossfade) Modifier.graphicsLayer { alpha = motion.plate } else Modifier
                                                 AppIcon(entry, iconDp, tap.then(blend), item, progress = downloads[entry?.packageName]?.percent)
                                                 if (badge > 0) IosNotificationBadge(badge, iconDp,
                                                     Modifier.graphicsLayer { alpha = motion.plate })
@@ -561,6 +568,11 @@ internal fun IosFolderSurface(
         }
     }
 }
+
+private fun Offset.project(from: Rect, to: Rect) = Offset(
+    to.left + (x - from.left) / from.width * to.width,
+    to.top + (y - from.top) / from.height * to.height,
+)
 
 @Composable
 private fun IosFolderMorphShell(

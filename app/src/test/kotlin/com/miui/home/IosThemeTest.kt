@@ -50,6 +50,7 @@ import com.miui.home.theme.ios.iosGenieRowResponse
 import com.miui.home.theme.ios.iosGestureCardScale
 import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosFolderSlots
+import com.miui.home.theme.ios.iosFolderPreviewIndices
 import com.miui.home.theme.ios.iosDragEdge
 import com.miui.home.theme.ios.iosDragPeek
 import com.miui.home.theme.ios.iosPodIconDelay
@@ -161,6 +162,28 @@ class IosThemeTest {
         assertFalse(libraryOnly.addsNewApps())
         assertTrue(libraryOnly.addsNewApps("desktop"))
         assertTrue(libraryOnly.addsNewApps("drawer"))
+    }
+
+    @Test
+    fun folderZoomReservesSharedIconsBeforePairingUnmatchedFaces() {
+        val first = (1L..9L).toList()
+        val predicted = listOf(12L, 15L, 1L, 10L, 11L, 13L, 14L)
+        assertEquals(
+            listOf(2, 0, 1, 3, 4, 5, 6, null, null),
+            iosFolderPreviewIndices(predicted, first),
+        )
+        val ranked = predicted + (1L..24L).filterNot { it in predicted }
+        for (size in listOf(0, 3, 6, 7, 9, 12, 13, 21)) {
+            val preview = ranked.take(size)
+            for (page in (1L..24L).chunked(9)) {
+                val slots = iosFolderPreviewIndices(preview, page)
+                assertEquals(maxOf(size, page.size), slots.size)
+                assertEquals(preview.indices.toList(), slots.filterNotNull().sorted())
+                for ((index, id) in page.withIndex()) {
+                    if (id in preview) assertEquals(preview.indexOf(id), slots[index])
+                }
+            }
+        }
     }
 
     @Test
