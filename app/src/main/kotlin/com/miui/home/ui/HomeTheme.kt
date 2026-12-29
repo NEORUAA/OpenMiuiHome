@@ -119,7 +119,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
         ) {
             if (wallpaper) {
                 val homeState by context.home.state.collectAsStateWithLifecycle()
-                val iosActive = homeState?.iosAppearance == true
+                val iosActive = homeState?.let { it.iosAppearance && !it.simple && !it.laptop } == true
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
                 val wallpaperImage = wallpaperSample(fullSize = true)
                 val image = wallpaperImage?.bitmap
@@ -382,7 +382,7 @@ fun Glass(
 
 private val effects = android.util.LruCache<Int, androidx.compose.ui.graphics.RenderEffect>(48)
 
-private fun blurEffect(radius: Int) = effects[radius] ?:
+internal fun blurEffect(radius: Int) = effects[radius] ?:
     RenderEffect.createBlurEffect(radius.toFloat(), radius.toFloat(), Shader.TileMode.CLAMP)
         .asComposeRenderEffect().also { effects.put(radius, it) }
 

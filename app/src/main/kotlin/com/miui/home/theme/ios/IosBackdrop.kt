@@ -1,35 +1,155 @@
 package com.miui.home.theme.ios
 
 import android.annotation.SuppressLint
+import android.os.Build
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kyant.capsule.ContinuousRoundedRectangle
+import com.miui.home.ui.blurEffect
 import com.miui.home.ui.drawWallpaper
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.glass.nativeControlGlass
+import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberStaticLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.drawBackdrop
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.render.effects.colorFilter
+import io.github.neoruaa.glasmio.glass.render.effects.lens
+import io.github.neoruaa.glasmio.glass.render.highlight.Highlight
+import io.github.neoruaa.glasmio.glass.render.highlight.HighlightStyle
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** True when the active launcher surface is rendering with the Glasmio iOS 27.2 theme. */
 internal val LocalIosAppearance = staticCompositionLocalOf { false }
+
+internal enum class IosGlass { Dock, Search, Folder, Library, Widget, CloseBox }
+
+/** UIView+SBH uses the medium dock variant only for the platter, and automatic size for the pill. */
+internal data class IosGlassOptics(val radius: Float, val height: Float, val amount: Float, val opacity: Float)
+
+internal fun IosGlass.optics(extent: Float, dark: Boolean): IosGlassOptics = when (this) {
+    IosGlass.Dock -> IosGlassOptics(.75f, 20f, 60f, .2f)
+    IosGlass.Search -> IosGlassOptics(.75f, min(20f, extent * .2f), min(60f, extent * if (dark) .44f else .4f), .2f)
+    IosGlass.Widget -> IosGlassOptics(1f, 20f, 60f, 0f)
+    IosGlass.CloseBox -> IosGlassOptics(.75f, 0f, 0f, 0f)
+    IosGlass.Folder, IosGlass.Library -> IosGlassOptics(.75f, min(20f, extent * .36f), min(60f, extent * .65f), 0f)
+}
+
+/** Convert the Glasmio Clear face to the measured glassBackground luminance and chroma endpoints. */
+private fun IosGlass.face(dark: Boolean, expanded: Float): ColorFilter {
+    fun matrix(black: Float, white: Float, saturation: Float, fill: Float = 0f): ColorFilter {
+        val gain = 1f - fill
+        val luma = (white - black) / (1.08f - .125f)
+        val chroma = saturation / 1.06f * gain
+        val delta = luma * gain - chroma
+        val r = .2126f * delta
+        val g = .7152f * delta
+        val b = .0722f * delta
+        val bias = 255f * (black - .125f * luma) * gain
+        return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+            r + chroma, g, b, 0f, bias,
+            r, g + chroma, b, 0f, bias,
+            r, g, b + chroma, 0f, bias,
+            0f, 0f, 0f, 1f, 0f,
+        )))
+    }
+    return when (this) {
+        IosGlass.Dock, IosGlass.Search -> if (dark) matrix(.075f, 1f, 1.06f, .1f) else matrix(.125f, 1.03f, 1.05f)
+        IosGlass.Folder -> matrix(.12f + .005f * expanded, .97f + .11f * expanded, 1.06f)
+        IosGlass.Library -> matrix(.12f, .97f, 1.06f)
+        IosGlass.Widget -> if (dark) matrix(.05f, .3f, .8f) else matrix(.12f, .8f, 1.2f)
+        IosGlass.CloseBox -> matrix(.15f, .96f, 1.06f)
+    }
+}
+
+private val clearEdge = Highlight.Default.copy(style = HighlightStyle.Default(
+    clear = true, blendMode = if (Build.VERSION.SDK_INT >= 36) BlendMode.SrcOver else BlendMode.Plus,
+))
+
+/** Shared Glasmio capture, SDF lens and coverage. The scene owns wallpaper blur and dimming. */
+@Composable
+internal fun IosDesktopGlass(
+    modifier: Modifier,
+    shape: Shape,
+    kind: IosGlass,
+    expanded: Float = 0f,
+    contentAlignment: Alignment = Alignment.Center,
+    onClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit = {},
+) {
+    val backdrop = LocalGlassBackdrop.current
+    val dark = GlasmioTheme.colors.isDark
+    val layer = remember(backdrop, shape, kind, dark, expanded) {
+        val face = kind.face(dark, expanded)
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            samplingScale = { _, _ -> if (kind == IosGlass.Widget) .25f else .5f },
+            effects = {
+                val profile = kind.optics(size.minDimension / density, dark)
+                nativeControlGlass(dark, 1f, material = NavigationGlassMaterial.Clear) {
+                    blur(profile.radius * density)
+                    lens(profile.height * density, profile.amount * density, refractionOpacity = profile.opacity)
+                }
+                colorFilter(face)
+            },
+            shadow = null,
+            highlight = { clearEdge },
+        )
+    }
+    val action = if (onClick == null) Modifier else Modifier.clickable(
+        interactionSource = null, indication = null, onClick = onClick,
+    )
+    Box(modifier.then(layer).then(action), contentAlignment = contentAlignment, content = content)
+}
+
+/** Use GlassSurface's one-point key/fill mask above the artwork, below badges and edit controls. */
+@Composable
+internal fun Modifier.iosGlassHighlight(shape: Shape): Modifier = then(remember(shape) {
+    // RuntimeXfermode is available on API 36+. On 35 use the same SDF in additive mode.
+    Modifier.drawBackdrop(
+        backdrop = emptyBackdrop(),
+        shape = { shape },
+        effects = {},
+        highlight = { clearEdge },
+        shadow = null,
+        onDrawBackdrop = {},
+    )
+})
 
 /**
  * Shared single-record static wallpaper [GraphicsLayer] owned by [IosWallpaperBackdropHost] so
@@ -100,6 +220,50 @@ internal fun IosWallpaperBackdropHost(
             }
         }
     }
+}
+
+internal class IosScene(val capture: Modifier, val backdrop: Backdrop)
+
+/** Blur one reduced scene at display cadence. Glass consumers reuse the same pixels. */
+internal fun Modifier.iosSceneBlur(radius: () -> Float) = drawWithCache {
+    val reduced = obtainGraphicsLayer()
+    val width = size.width
+    val height = size.height
+    onDrawWithContent {
+        val px = radius() * density
+        if (px < 1f || width < 1f || height < 1f) {
+            drawContent()
+            return@onDrawWithContent
+        }
+        val divisor = when {
+            px < 4f -> 1f
+            px < 12f -> 2f
+            else -> 4f
+        }
+        val sample = IntSize((width / divisor).roundToInt().coerceAtLeast(1), (height / divisor).roundToInt().coerceAtLeast(1))
+        val sx = sample.width / width
+        val sy = sample.height / height
+        reduced.record(size = sample) {
+            scale(sx, sy, Offset.Zero) { this@onDrawWithContent.drawContent() }
+        }
+        reduced.renderEffect = blurEffect((px / divisor).roundToInt())
+        scale(1f / sx, 1f / sy, Offset.Zero) { drawLayer(reduced) }
+    }
+}
+
+/** Modal glass samples the rendered icons as well as the wallpaper, outside its own layer. */
+@Composable
+internal fun rememberIosScene(underlay: IosScene? = null): IosScene {
+    val icons = rememberLayerBackdrop()
+    val backdrop = rememberSharedGlassBackdrop(underlay?.backdrop ?: LocalGlassBackdrop.current, icons)
+    return remember(icons, backdrop) {
+        IosScene(Modifier.layerBackdrop(icons, reuseContent = true).trackBackdropPosition(icons), backdrop)
+    }
+}
+
+@Composable
+internal fun WithIosScene(scene: IosScene?, content: @Composable () -> Unit) {
+    if (scene == null) content() else GlasmioBackdropProvider(scene.backdrop, content)
 }
 
 /** Shared Clear Liquid Glass surface helper for iOS 27.2 desktop chrome. */

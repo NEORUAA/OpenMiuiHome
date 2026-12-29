@@ -28,6 +28,7 @@ import com.miui.home.theme.ios.GenieRect
 import com.miui.home.theme.ios.IOS_GENIE_CLOSING_RESPONSE
 import com.miui.home.theme.ios.IOS_GENIE_OPENING_RESPONSE
 import com.miui.home.theme.ios.IosDesktopMetrics
+import com.miui.home.theme.ios.IosGlass
 import com.miui.home.theme.ios.genieHostViewportForIcon
 import com.miui.home.theme.ios.genieParametersForIcon
 import com.miui.home.theme.ios.iosCloseLayoutResponse
@@ -40,6 +41,7 @@ import com.miui.home.theme.ios.iosGenieRowResponse
 import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosFolderSlots
 import com.miui.home.theme.ios.iosStackWidgetScale
+import com.miui.home.theme.ios.optics
 import com.miui.home.theme.ios.withIosLayout
 import com.miui.home.theme.ios.IosUnlockProjection
 import com.miui.home.theme.ios.iosUnlockResponse
@@ -160,6 +162,12 @@ class IosThemeTest {
         assertEquals(48f, slots[1].left - slots[0].left, 0f)
         assertEquals(29f, slots.first().left, 0f)
         assertEquals(slots[2], iosFolderSlots(IntSize(192, 192), unit, true).first())
+        assertEquals(.75f, IosGlass.Dock.optics(93.33f, false).radius, 0f)
+        assertEquals(60f, IosGlass.Dock.optics(93.33f, false).amount, 0f)
+        assertEquals(12f, IosGlass.Search.optics(30f, false).amount, .001f)
+        assertEquals(13.2f, IosGlass.Search.optics(30f, true).amount, .001f)
+        assertEquals(41.6f, IosGlass.Folder.optics(64f, false).amount, .001f)
+        assertEquals(17.28f, IosGlass.Library.optics(48f, true).height, .001f)
         assertEquals(201f, compact.firstIconTop, .5f)
         assertEquals(285f, compact.rowHeight, .5f)
         assertEquals(477f, compact.smallWidgetWidth, 1f)

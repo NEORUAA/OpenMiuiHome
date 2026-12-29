@@ -53,6 +53,7 @@ import com.miui.home.model.*
 import com.miui.home.theme.ios.IosDockPlatter
 import com.miui.home.theme.ios.IosEditRemoveBadge
 import com.miui.home.theme.ios.IosSearchAndPageIndicator
+import com.miui.home.theme.ios.iosGlassHighlight
 import com.miui.home.theme.ios.iosJiggle
 import com.miui.home.widget.*
 import java.time.LocalDateTime
@@ -260,13 +261,16 @@ internal fun WidgetSurface(
     ui: Interactions, item: Item, width: Dp, height: Dp, now: LocalDateTime, weather: Weather?, modifier: Modifier,
     visible: Boolean = true,
 ) {
+    val face = if (ui.geometry.ios && !item.isClock()) {
+        modifier.iosGlassHighlight(RoundedRectangle(workspaceRadius(item, width, height)))
+    } else modifier
     when {
-        ui.launcherState.simple && item.isClock() -> SimpleClock(now, weather, modifier, ui.activity::openPackage)
-        item.gadget?.clearButton == true -> MemoryGadget(ui, item, modifier)
-        item.gadget?.searchBar == true -> SearchGadget(ui, item, modifier)
-        item.type == ItemType.SERVICE_DELIVERY -> SuggestionWidget(ui, item, now, weather, modifier)
+        ui.launcherState.simple && item.isClock() -> SimpleClock(now, weather, face, ui.activity::openPackage)
+        item.gadget?.clearButton == true -> MemoryGadget(ui, item, face)
+        item.gadget?.searchBar == true -> SearchGadget(ui, item, face)
+        item.type == ItemType.SERVICE_DELIVERY -> SuggestionWidget(ui, item, now, weather, face)
         item.type == ItemType.MAML || item.gadget?.clockSize != null || item.gadget == Gadget.Theme -> {
-            SystemMamlWidget(ui, item, modifier, pageVisible = visible) { surface, loading ->
+            SystemMamlWidget(ui, item, face, pageVisible = visible) { surface, loading ->
                 if (item.gadget == Gadget.FlipClock) {
                     // Legacy "flip" archives have no MAML scene. Keep the clock's touch target.
                     Spacer(surface.pressScale { ui.open(item) })
@@ -279,10 +283,10 @@ internal fun WidgetSurface(
             val page = if (item.onDesktop) item.cell.screen else {
                 ui.launcherState.workspace.items.firstOrNull { it.id == item.cell.container }?.cell?.screen
             }
-            HostedWidget(item, ui.activity.widgets, width, height, modifier, visible && page == ui.activePage && !ui.editing,
+            HostedWidget(item, ui.activity.widgets, width, height, face, visible && page == ui.activePage && !ui.editing,
                 geometry = ui.geometry)
         }
-        else -> ThemeSurface(ui, item, now, weather, modifier)
+        else -> ThemeSurface(ui, item, now, weather, face)
     }
 }
 

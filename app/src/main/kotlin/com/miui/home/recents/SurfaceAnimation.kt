@@ -340,8 +340,9 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val wid
             var layer: SurfaceControl? = null
             return runCatching {
                 val scaled = if (widget == null) {
-                    val corner = if (app.state.value?.iosAppearance == true) IOS_ICON_CORNER_RATIO else ICON_BLOOM_RADIUS
-                    surfaceIcon(bitmap, side, app.widgetMaterials.material.value.glass, corner)
+                    val ios = app.state.value?.iosAppearance == true
+                    val corner = if (ios) IOS_ICON_CORNER_RATIO else ICON_BLOOM_RADIUS
+                    surfaceIcon(bitmap, side, !ios && app.widgetMaterials.material.value.glass, corner)
                 } else bitmap
                 val hardware = if (scaled.config == Bitmap.Config.HARDWARE) scaled
                     else scaled.copy(Bitmap.Config.HARDWARE, false) ?: return null

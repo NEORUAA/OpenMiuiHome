@@ -86,8 +86,10 @@ import com.miui.home.model.horizontalSplit
 import com.miui.home.model.toIconBitmap
 import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
 import com.miui.home.theme.ios.IosFolderIcon
+import com.miui.home.theme.ios.IosIconLabel
 import com.miui.home.theme.ios.IosNotificationBadge
 import com.miui.home.theme.ios.LocalIosAppearance
+import com.miui.home.theme.ios.iosGlassHighlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -136,6 +138,10 @@ fun IconLabel(
     newInstall: Boolean = false,
 ) {
     val font = with(LocalDensity.current) { size.toSp() }
+    if (LocalIosAppearance.current) {
+        IosIconLabel(text, font, modifier, color, newInstall)
+        return
+    }
     val style = TextStyle(shadow = if (color == Color.White) Shadow(Color(0x66000000),
         androidx.compose.ui.geometry.Offset(0f, 1f), 4f) else null)
     if (newInstall) {
@@ -269,13 +275,14 @@ fun AppIcon(
     val shape = remember(corner) { RoundedRectangle(corner) }
     Box(modifier.size(size)) {
         val image = bitmap
+        val face = if (ios) Modifier.fillMaxSize().iosGlassHighlight(shape) else Modifier.fillMaxSize()
         when {
             artwork != null && !artwork.masked -> Image(
-                artwork.image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                artwork.image.asImageBitmap(), null, face, contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
             )
-            image != null -> IconImage(image, corner, Modifier.fillMaxSize(), item != null && LocalWorkspaceMaterial.current.glass)
+            image != null -> IconImage(image, corner, face, !ios && item != null && LocalWorkspaceMaterial.current.glass)
             else -> Box(
-                Modifier.fillMaxSize().background(Color.White.copy(alpha = .42f), shape),
+                face.background(Color.White.copy(alpha = .42f), shape),
                 contentAlignment = Alignment.Center
             ) {
                 val first = entry?.title?.firstOrNull() ?: item?.title?.firstOrNull()
