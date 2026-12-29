@@ -665,6 +665,20 @@ internal class RecentLayout(
         return index + (depth - origin) / step
     }
 
+    fun pageAfterDeckRemoval(page: Float, removed: Int, count: Int): Float {
+        if (count <= 2) return 0f
+        val centered = (page - pageBias).roundToInt().coerceIn(0, count - 1)
+        val next = if (removed < centered) centered - 1 else centered.coerceAtMost(count - 2)
+        return pageForIndex(next, count - 1)
+    }
+
+    fun interpolatedDeckShift(rank: Float, page: Float, delta: Float, count: Int): Float {
+        fun position(index: Float) = shift(index, page, depth(index, page, count), count)
+        val lower = floor(rank + delta)
+        val from = position(lower)
+        return from + (position(lower + 1f) - from) * (rank + delta - lower)
+    }
+
     fun top(count: Int): Float {
         val ratio = when {
             count <= columns -> .62f

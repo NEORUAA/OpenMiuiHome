@@ -42,6 +42,7 @@ import com.miui.home.theme.ios.iosClosePositionDamping
 import com.miui.home.theme.ios.iosClosePositionResponse
 import com.miui.home.theme.ios.iosDeckMagnification
 import com.miui.home.theme.ios.iosDeckDimming
+import com.miui.home.theme.ios.iosDeckDismisses
 import com.miui.home.theme.ios.iosDeckHeaderOpacity
 import com.miui.home.theme.ios.iosDeckTitleAlpha
 import com.miui.home.theme.ios.iosGenieAmountY
@@ -421,6 +422,17 @@ class IosThemeTest {
         val single = IosDeckDrag(deck, 0, 0f, 100f, 112f, 0L).move(200f, 220L)
         assertTrue(single > .05f && single < .2f)
         assertEquals(0f, RecentFling(deck, single, 1200f, 0).target)
+
+        // The kill scroll view targets a whole page. Slow, short lifts must settle back.
+        assertFalse(iosDeckDismisses(155f, 0f, 676f, .7f))
+        assertFalse(iosDeckDismisses(40f, 1250f, 676f, .7f))
+        assertTrue(iosDeckDismisses(155f, 900f, 676f, .7f))
+        assertTrue(iosDeckDismisses(349f, 0f, 676f, .7f))
+        assertFalse(iosDeckDismisses(349f, -800f, 676f, .7f))
+        assertEquals(0f, deck.pageAfterDeckRemoval(deck.pageForIndex(1, 8), 0, 8))
+        assertEquals(6f, deck.pageAfterDeckRemoval(7f, 7, 8))
+        assertEquals(deck.shift(1f, 0f, deck.depth(1f, 0f, 8)) * .5f,
+            deck.interpolatedDeckShift(1f, 0f, -.5f, 8), .001f)
     }
 
     @Test

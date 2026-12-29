@@ -12,6 +12,7 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -102,7 +103,10 @@ import com.miui.home.launcher.Launcher
 import com.miui.home.model.Preference
 import com.miui.home.theme.ios.IOS_DECK_ICON_LABEL_GAP_DP
 import com.miui.home.theme.ios.iosDeckDimming
+import com.miui.home.theme.ios.iosDeckDismisses
 import com.miui.home.theme.ios.iosDeckHeaderOpacity
+import com.miui.home.theme.ios.iosDeckPagingSpring
+import com.miui.home.theme.ios.iosRubberBand
 import com.miui.home.theme.ios.IOS_DECK_HEADER_SNAPSHOT_GAP_DP
 import com.miui.home.theme.ios.IOS_DECK_KILL_STIFFNESS
 import com.miui.home.theme.ios.IOS_DECK_SHADOW_ALPHA
@@ -416,6 +420,7 @@ private fun ComponentActivity.OverviewContent(
             scaleY = scaleX
         }
         val cardHeight = pageHeight * layout.scale
+        val lifts = if (layout.iosDeck) remember(layout) { mutableStateMapOf<Int, Float>() } else null
         val drawTask: @Composable (RecentTask, Int, Modifier, () -> Float) -> Unit = { entry, index, modifier, depth ->
             TaskCard(repository, entry, index, entry.locked(state), entry.blurred(blurred), cardHeight,
                 if (selected?.task?.id == entry.id) modifier.graphicsLayer { alpha = 0f } else modifier,
@@ -423,7 +428,7 @@ private fun ComponentActivity.OverviewContent(
                     focusTask = null
                     selected = it
                 }, { dismiss(listOf(entry)) },
-                { protect(entry) }, depth, layout, corners, visible, splitStage != null && !entry.dockable) { departing ->
+                { protect(entry) }, depth, layout, corners, visible, splitStage != null && !entry.dockable, lifts) { departing ->
                 leaving = if (departing) leaving + entry.id else leaving - entry.id
             }
         }
@@ -486,7 +491,7 @@ private fun ComponentActivity.OverviewContent(
                 else -> 0
             }
             RecentCarousel(entries, layout, initialPage, keyboardFocus?.taskId ?: focusTask, drag, visible,
-                host::takeCards, leaving, cards, progress, home.transitions.motion, drawTask)
+                host::takeCards, leaving, cards, progress, home.transitions.motion, lifts, drawTask)
         }
         if (selected == null && (visible || hideStatus && !tablet)) {
             val reveal = Modifier.graphicsLayer {
@@ -565,8 +570,9 @@ private fun ComponentActivity.OverviewContent(
 private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentTask, index: Int, locked: Boolean, blurred: Boolean, height: Dp, modifier: Modifier,
     open: (Rect) -> Unit, options: (SelectedTask) -> Unit, dismiss: suspend () -> Boolean, lock: () -> Unit,
     depth: () -> Float, layout: RecentLayout, corners: TaskCorners, interactive: Boolean,
-    unsupported: Boolean, onLeaving: (Boolean) -> Unit) {
+    unsupported: Boolean, lifts: MutableMap<Int, Float>?, onLeaving: (Boolean) -> Unit) {
     val verticalGrid = layout.vertical
+    val iosDeck = layout.iosDeck
     val motion = home.overviewMotion
     val running = task.contains(motion.drag?.taskId)
     val capture = running && motion.inline
@@ -593,12 +599,26 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
     val scope = rememberCoroutineScope()
     val velocity = remember(task.id) { VelocityTracker() }
     var killDistance by remember(task.id) { mutableFloatStateOf(0f) }
+    var tracking by remember(task.id) { mutableStateOf(false) }
+    val paging = if (iosDeck) remember(layout) { iosDeckPagingSpring(layout.width / layout.unit) } else null
+    if (lifts != null) DisposableEffect(lifts, task.id) {
+        onDispose { lifts.remove(task.id) }
+    }
+    fun place(value: Float) {
+        displacement = value
+        if (lifts != null && !locked) {
+            if (value >= 0f) lifts.remove(task.id)
+            else lifts[task.id] = (-value / killDistance.coerceAtLeast(1f)).coerceAtMost(1f)
+        }
+    }
     fun startDrag() {
         restoring?.cancel()
         motion.takeCards()
         velocity.resetTracking()
-        if (layout.iosDeck) killDistance = (cardBounds()?.top ?: (layout.centerY - layout.cardHeight * .5f))
-            .coerceAtLeast(1f)
+        if (iosDeck) {
+            tracking = true
+            killDistance = layout.centerY / layout.magnification(depth()) + layout.cardHeight * .5f
+        }
     }
     fun updateDisplacement(delta: Float, threshold: Float) {
         val previous = displacement
@@ -609,14 +629,16 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
     }
     fun restore(speed: Float = 0f) {
         restoring?.cancel()
+        tracking = false
         restoring = scope.launch {
-            animate(displacement, 0f, speed, spring(.85f, 510f)) { value, _ -> displacement = value }
+            animate(displacement, 0f, speed, paging ?: spring(.85f, 510f)) { value, _ -> place(value) }
         }
     }
     fun glideOut(target: Float, speed: Float) {
         if (leaving) return
         leaving = true
-        onLeaving(true)
+        tracking = false
+        if (!iosDeck) onLeaving(true)
         scope.launch {
             var removed = false
             try {
@@ -624,13 +646,13 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                 if (target < 0f) exit.updateBounds(lowerBound = target)
                 else exit.updateBounds(upperBound = target)
                 val carry = if (target * speed > 0f) speed else 0f
-                val exitSpec = if (layout.iosDeck) spring<Float>(1f, IOS_DECK_KILL_STIFFNESS) else spring(.87f, 540f)
-                exit.animateTo(target * 1.25f, exitSpec, initialVelocity = carry) {
-                    displacement = value
+                val exitSpec = paging ?: spring(.87f, 540f)
+                exit.animateTo(if (iosDeck) target else target * 1.25f, exitSpec, initialVelocity = carry) {
+                    place(value)
                 }
                 removed = dismiss()
             } finally {
-                onLeaving(false)
+                if (!iosDeck) onLeaving(false)
                 if (!removed) {
                     leaving = false
                     restore()
@@ -645,11 +667,13 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             alpha = (1f - abs(displacement) / size.width).coerceIn(0f, 1f)
         } else {
             translationY = displacement
-            alpha = (1f + displacement / size.height).coerceIn(0f, 1f)
+            if (!iosDeck) alpha = (1f + displacement / size.height).coerceIn(0f, 1f)
         }
     }
-    val card = if (!interactive) position else position.pointerInput(locked, task.id, verticalGrid, leaving) {
+    val card = if (!interactive) position else position.pointerInput(locked, task.id, layout, leaving) {
         if (leaving) return@pointerInput
+        var rawOffset = 0f
+        var lastMove = 0L
         if (verticalGrid) {
             detectHorizontalDragGestures(
                 onDragStart = { startDrag() },
@@ -666,31 +690,52 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                 velocity.addPosition(change.uptimeMillis, Offset(displacement, 0f))
             }
         } else detectVerticalDragGestures(
-            onDragStart = { startDrag() },
+            onDragStart = {
+                startDrag()
+                rawOffset = displacement
+            },
             onDragCancel = { restore() },
             onDragEnd = {
-                val speed = velocity.calculateVelocity().y
-                val threshold = if (layout.iosDeck) killDistance else 68.dp.toPx()
-                if (displacement < -threshold && !locked) {
-                    glideOut(-size.height.toFloat(), speed)
+                val held = iosDeck && SystemClock.uptimeMillis() - lastMove > 60L
+                val speed = if (held) 0f else velocity.calculateVelocity().y
+                val remove = if (iosDeck) {
+                    iosDeckDismisses(-displacement, -speed, killDistance, layout.unit * layout.scale)
+                } else displacement < -68.dp.toPx()
+                if (remove && !locked) {
+                    glideOut(if (iosDeck) -killDistance else -size.height.toFloat(), speed)
                 } else {
-                    if (!layout.iosDeck && displacement > 65.dp.toPx()) lock()
+                    if (!iosDeck && displacement > 65.dp.toPx()) lock()
                     restore(speed)
                 }
             }
         ) { change, amount ->
             change.consume()
-            val damped = if (locked && amount < 0 || layout.iosDeck && displacement >= 0f && amount > 0f) amount * .24f else amount
-            updateDisplacement(damped,
-                if (layout.iosDeck) killDistance else if (displacement < 0f) 68.dp.toPx() else 65.dp.toPx())
+            if (iosDeck) {
+                rawOffset += amount
+                lastMove = change.uptimeMillis
+                val offset = when {
+                    rawOffset > 0f -> iosRubberBand(rawOffset, layout.cardHeight)
+                    locked -> -iosRubberBand(-rawOffset, layout.cardHeight)
+                    else -> rawOffset.coerceAtLeast(-killDistance)
+                }
+                place(offset)
+            } else {
+                updateDisplacement(if (locked && amount < 0f) amount * .24f else amount,
+                    if (displacement < 0f) 68.dp.toPx() else 65.dp.toPx())
+            }
             velocity.addPosition(change.uptimeMillis, Offset(0f, displacement))
         }
     }
-    val iosDeck = layout.iosDeck
     val pressInteraction = remember(task.id) { MutableInteractionSource() }
     val pressed by pressInteraction.collectIsPressedAsState()
+    val highlighted = iosDeck && (pressed || tracking)
+    val titleVisibility = if (iosDeck) animateFloatAsState(
+        if (tracking || leaving) 0f else 1f,
+        spring(1f, IOS_DECK_KILL_STIFFNESS),
+        label = "Card title visibility",
+    ) else null
     val touchScale by animateFloatAsState(
-        targetValue = if (iosDeck && pressed) IOS_DECK_TOUCHED_SCALE else 1f,
+        targetValue = if (highlighted) IOS_DECK_TOUCHED_SCALE else 1f,
         animationSpec = spring(IOS_DECK_TOUCH_DAMPING, IOS_DECK_TOUCH_STIFFNESS),
         label = "IosCardTouchScale",
     )
@@ -715,7 +760,8 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             compositingStrategy = CompositingStrategy.ModulateAlpha
             val reveal = motion.drag?.settling?.let { (it * 2f).coerceIn(0f, 1f) } ?: 1f
             alpha = if (iosDeck) {
-                reveal * iosDeckHeaderOpacity(depth()) * (1f - home.transitions.motion.taskExpansion)
+                reveal * iosDeckHeaderOpacity(depth()) * (1f - home.transitions.motion.taskExpansion) *
+                    (titleVisibility?.value ?: 1f)
             } else reveal * (1f - ((-depth() - .35f) * 6f).coerceIn(0f, 1f))
         }, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(iconGap)) {
@@ -740,10 +786,10 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         val shadow = if (iosDeck) {
             val cardShape = WindowCorners(corners.radius).shape()
             Modifier.dropShadow(cardShape) {
-                radius = (if (pressed) IOS_DECK_TOUCHED_SHADOW_RADIUS_DP else IOS_DECK_SHADOW_RADIUS_DP).dp.toPx()
+                radius = (if (highlighted) IOS_DECK_TOUCHED_SHADOW_RADIUS_DP else IOS_DECK_SHADOW_RADIUS_DP).dp.toPx()
                 color = Color.Black
-                alpha = if (pressed) IOS_DECK_TOUCHED_SHADOW_ALPHA else IOS_DECK_SHADOW_ALPHA
-                offset = if (pressed) Offset(0f, 25.dp.toPx()) else Offset.Zero
+                alpha = if (highlighted) IOS_DECK_TOUCHED_SHADOW_ALPHA else IOS_DECK_SHADOW_ALPHA
+                offset = if (highlighted) Offset(0f, 25.dp.toPx()) else Offset.Zero
             }
         } else Modifier
         val image = Modifier.fillMaxWidth().height(height).onPlaced { coordinates = it }.then(shadow).graphicsLayer {

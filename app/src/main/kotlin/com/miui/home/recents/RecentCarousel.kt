@@ -44,6 +44,7 @@ internal fun RecentCarousel(
     modifier: Modifier = Modifier,
     visibility: () -> Float,
     windows: HomeMotion,
+    lifts: Map<Int, Float>?,
     content: @Composable (RecentTask, Int, Modifier, () -> Float) -> Unit,
 ) {
     if (entries.isEmpty()) return
@@ -72,13 +73,20 @@ internal fun RecentCarousel(
         }
     }
     val lastPage = (entries.count { it.id !in leaving } - 1).coerceAtLeast(0)
-    LaunchedEffect(lastPage) {
-        if (page > lastPage) {
+    val ids = remember(entries, lifts != null) { if (lifts != null) entries.map { it.id } else emptyList() }
+    var previousIds by remember(layout, initialPage) { mutableStateOf(ids) }
+    LaunchedEffect(lastPage, ids) {
+        if (layout.iosDeck && ids.size < previousIds.size) {
+            animation?.cancel()
+            val removed = previousIds.indexOfFirst { it !in ids }
+            page = layout.pageAfterDeckRemoval(page, removed, previousIds.size).coerceAtMost(lastPage.toFloat())
+        } else if (page > lastPage) {
             animation?.cancel()
             animation = scope.launch {
                 animate(page, lastPage.toFloat(), animationSpec = spring(.88f, 395f)) { value, _ -> page = value }
             }
         }
+        previousIds = ids
     }
 
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -162,11 +170,31 @@ internal fun RecentCarousel(
             entries.forEachIndexed { index, task ->
                 key(task.id) {
                     if (slots[index] in range || task.id in leaving) {
-                        val rank by animateFloatAsState(slots[index].toFloat(), spring(.88f, 395f), label = "Task placement")
+                        val placement = if (layout.iosDeck) null else animateFloatAsState(
+                            slots[index].toFloat(), spring(.88f, 395f), label = "Task placement")
+                        // SBSwipeToKillSwitcherModifier interpolates the neighboring frames themselves.
+                        // Interpolating ranks would feed a linear finger displacement into an exponential.
+                        val shiftBy = if (lifts != null) remember(ids, index, lifts, initialPage, layout) {
+                            derivedStateOf {
+                                var delta = 0f
+                                lifts.forEach { (id, fraction) ->
+                                    val removed = ids.indexOf(id)
+                                    if (removed >= 0 && removed != index) {
+                                        val next = layout.pageAfterDeckRemoval(page, removed, ids.size)
+                                        delta += (page - next - if (removed < index) 1f else 0f) * fraction
+                                    }
+                                }
+                                delta
+                            }
+                        } else null
                         Box(Modifier.width(cardWidth).zIndex(-index.toFloat()).graphicsLayer {
                             compositingStrategy = CompositingStrategy.ModulateAlpha
-                            val depth = layout.depth(rank, page, lastPage + 1)
-                            translationX = layout.shift(rank, page, depth, lastPage + 1) * direction
+                            val rank = placement?.value ?: index.toFloat()
+                            val delta = shiftBy?.value ?: 0f
+                            val depth = layout.depth(rank + delta, page, lastPage + 1)
+                            val shift = if (delta == 0f) layout.shift(rank, page, depth, lastPage + 1)
+                                else layout.interpolatedDeckShift(rank, page, delta, lastPage + 1)
+                            translationX = shift * direction
                             scaleX = layout.magnification(depth)
                             scaleY = scaleX
                             translationY = layout.centerY - layout.height / 2 -
@@ -194,7 +222,8 @@ internal fun RecentCarousel(
                             }
                         }) {
                             content(task, index, Modifier.fillMaxWidth()) {
-                                layout.depth(rank, page, lastPage + 1) * (drag?.settling ?: 1f)
+                                val rank = placement?.value ?: index.toFloat()
+                                layout.depth(rank + (shiftBy?.value ?: 0f), page, lastPage + 1) * (drag?.settling ?: 1f)
                             }
                         }
                     }

@@ -1,10 +1,13 @@
 package com.miui.home.theme.ios
 
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
 import com.miui.home.recents.RecentLayout
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.sign
+import kotlin.math.sqrt
 
 /**
  * SBDeckSwitcherModifier tracks a point on the foremost card under the finger.
@@ -148,4 +151,22 @@ internal class IosDeckFling(
         val decay = -1000f * ln(IOS_DECK_DECELERATION)
         val shortDecay = -1000f * ln(.985f)
     }
+}
+
+/** The vertical scroll view pages over the whole snapshot plus the gap above it. */
+internal fun iosDeckDismisses(up: Float, upSpeed: Float, travel: Float, point: Float): Boolean {
+    if (up >= travel) return true
+    if (up < 62f * point) return false
+    val threshold = 300f * point
+    return upSpeed > threshold || upSpeed >= -threshold && up >= travel * .5f
+}
+
+internal fun iosDeckPagingSpring(widthDp: Float): SpringSpec<Float> {
+    // UIScrollView applies pull and then friction once per ms. Match its decay
+    // and spring frequency in the host's continuous-time integrator.
+    val width = widthDp.coerceIn(0f, 1024f)
+    val pull = .000359090909f - width * .000000184659091f
+    val friction = .966818182f + width * .00000994318182f
+    val stiffness = pull * sqrt(friction) * 1_000_000f
+    return spring(-500f * ln(friction) / sqrt(stiffness), stiffness)
 }
