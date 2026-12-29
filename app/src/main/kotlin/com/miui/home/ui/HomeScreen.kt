@@ -78,6 +78,7 @@ import com.miui.home.theme.ios.IOS_HOME_OPACITY_RESPONSE
 import com.miui.home.theme.ios.IOS_HOME_BLUR_RADIUS_DP
 import com.miui.home.theme.ios.IOS_SWITCHER_BLUR_WEIGHT
 import com.miui.home.theme.ios.IOS_SWITCHER_DIMMING_ALPHA
+import com.miui.home.theme.ios.WithFolderScene
 import com.miui.home.theme.ios.WithIosScene
 import com.miui.home.theme.ios.WithIosEditMotion
 import com.miui.home.theme.ios.LocalIosWallpaperLayer
@@ -867,7 +868,9 @@ private fun WorkspaceSurface(
                     scaleX = zoom.scale * sceneScale()
                     scaleY = scaleX
                 }) {
-                    WithIosScene(scene) { FolderSurface(ui, showingFolder, state, catalog, metrics, folderMotion) }
+                    WithFolderScene(scene, folderMotion) {
+                        FolderSurface(ui, showingFolder, state, catalog, metrics, folderMotion)
+                    }
                 }
             }
         }

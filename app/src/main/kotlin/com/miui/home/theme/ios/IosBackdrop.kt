@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
@@ -51,6 +52,7 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.miui.home.R
 import com.miui.home.launcher.AssistantOverlay
 import com.miui.home.launcher.Launcher
+import com.miui.home.ui.FolderMotion
 import com.miui.home.ui.Geometry
 import com.miui.home.ui.WallpaperBlurLayer
 import com.miui.home.ui.at
@@ -68,6 +70,8 @@ import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.BackdropLuminance
 import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberStaticLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.drawBackdrop
@@ -426,6 +430,29 @@ internal fun rememberIosScene(underlay: IosScene? = null, captureHeight: Dp = Dp
 @Composable
 internal fun WithIosScene(scene: IosScene?, content: @Composable () -> Unit) {
     if (scene == null) content() else GlasmioBackdropProvider(scene.backdrop, content)
+}
+
+/** SBFolderIconImageView samples the wallpaper. SBFolderBackgroundView sees the blurred
+ * workspace as it opens. Mix those sources before a single clear lens, including reversals. */
+@Composable
+internal fun WithFolderScene(scene: IosScene?, motion: FolderMotion, content: @Composable () -> Unit) {
+    if (scene == null) {
+        content()
+        return
+    }
+    val wallpaper = LocalGlassBackdrop.current
+    val workspace = rememberBackdrop(scene.backdrop) { drawScene ->
+        val alpha = (motion.backdrop * 255f).roundToInt()
+        if (alpha == 255) {
+            drawScene()
+        } else if (alpha > 0) {
+            val canvas = drawContext.canvas.nativeCanvas
+            val checkpoint = canvas.saveLayerAlpha(null, alpha)
+            drawScene()
+            canvas.restoreToCount(checkpoint)
+        }
+    }
+    GlasmioBackdropProvider(rememberCombinedBackdrop(wallpaper, workspace), content)
 }
 
 /** Shared Clear Liquid Glass surface helper for iOS 27.2 desktop chrome. */
