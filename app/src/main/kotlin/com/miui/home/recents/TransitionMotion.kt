@@ -360,8 +360,7 @@ internal class TransitionMotion(
         else -> SpringMotion(.95 - .13 * y, response)
     }
     private val dimension = if (ios) when {
-        overview -> SpringMotion(IOS_CRITICALLY_DAMPED_DAMPING, IOS_CRITICALLY_DAMPED_RESPONSE)
-        opening -> center
+        overview || opening -> center
         else -> SpringMotion(IOS_CLOSE_SCALE_DAMPING, iosCloseScaleResponse(y))
     } else if (opening) center else SpringMotion(.9, response)
     private val rounding = if (ios) when {

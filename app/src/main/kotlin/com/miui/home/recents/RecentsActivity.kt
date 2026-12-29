@@ -101,6 +101,8 @@ import com.miui.home.model.isLauncherTablet
 import com.miui.home.launcher.Launcher
 import com.miui.home.model.Preference
 import com.miui.home.theme.ios.IOS_DECK_ICON_LABEL_GAP_DP
+import com.miui.home.theme.ios.iosDeckDimming
+import com.miui.home.theme.ios.iosDeckHeaderOpacity
 import com.miui.home.theme.ios.IOS_DECK_HEADER_SNAPSHOT_GAP_DP
 import com.miui.home.theme.ios.IOS_DECK_KILL_STIFFNESS
 import com.miui.home.theme.ios.IOS_DECK_SHADOW_ALPHA
@@ -404,8 +406,7 @@ private fun ComponentActivity.OverviewContent(
             val amount = if (drag == null) progress() else 1f
             val dock = host.dock
             if (layout.iosDeck) {
-                val expansion = home.transitions.motion.taskExpansion
-                alpha = (1f - expansion) * (1f - (selected?.progress?.value ?: 0f))
+                alpha = 1f - (selected?.progress?.value ?: 0f)
                 return@graphicsLayer
             }
             val opacity = amount * (1f - home.transitions.motion.taskExpansion) * if (dock?.selected != null) 0f else 1f
@@ -712,9 +713,10 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         Row(Modifier.height(headerHeight).padding(start = leading, top = if (iosDeck) headerBottom else 0.dp,
             bottom = headerBottom).graphicsLayer {
             compositingStrategy = CompositingStrategy.ModulateAlpha
-            val distance = if (iosDeck) 0f else ((-depth() - .35f) * 6f).coerceIn(0f, 1f)
             val reveal = motion.drag?.settling?.let { (it * 2f).coerceIn(0f, 1f) } ?: 1f
-            alpha = reveal * (1f - distance)
+            alpha = if (iosDeck) {
+                reveal * iosDeckHeaderOpacity(depth()) * (1f - home.transitions.motion.taskExpansion)
+            } else reveal * (1f - ((-depth() - .35f) * 6f).coerceIn(0f, 1f))
         }, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(iconGap)) {
             if (task.panes.isEmpty()) TaskHeaderIcon(task, depth, iconSize, iosDeck)
@@ -744,9 +746,13 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                 offset = if (pressed) Offset(0f, 25.dp.toPx()) else Offset.Zero
             }
         } else Modifier
-        val image = Modifier.fillMaxWidth().height(height).onPlaced { coordinates = it }.graphicsLayer {
-            alpha = if (home.transitions.motion.openingTask == task.id) 0f else 1f
-        }.then(shadow)
+        val image = Modifier.fillMaxWidth().height(height).onPlaced { coordinates = it }.then(shadow).graphicsLayer {
+            alpha = when {
+                home.transitions.motion.openingTask == task.id -> 0f
+                iosDeck && running -> (((motion.drag?.settling ?: 1f) - .92f) * 12.5f).coerceIn(0f, 1f)
+                else -> 1f
+            }
+        }
         val actions = if (!interactive || leaving) image else image.semantics {
             customActions = listOf(CustomAccessibilityAction(privacy) {
                 home.edit { state -> state.toggleEntry(Preference.BLURRED, task.packageName) }
@@ -763,12 +769,12 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         } else Modifier
         if (unsupported) {
             Box(actions.then(focus), contentAlignment = Alignment.TopCenter) {
-                TaskImage(task, preview, blurred, corners, Modifier.fillMaxSize(), depth)
+                TaskImage(task, preview, blurred, corners, Modifier.fillMaxSize(), depth, if (iosDeck) index else null)
                 Text(stringResource(R.string.task_no_split), color = Color.White, fontSize = 12.sp,
                     modifier = Modifier.padding(8.dp).background(Color.Black.copy(.32f), ContinuousCapsule)
                         .padding(horizontal = 10.dp, vertical = 7.dp))
             }
-        } else TaskImage(task, preview, blurred, corners, actions.then(focus), depth)
+        } else TaskImage(task, preview, blurred, corners, actions.then(focus), depth, if (iosDeck) index else null)
     }
 }
 
@@ -983,10 +989,11 @@ internal fun TaskPreviewImage(frame: TaskPreview, title: String?, blurred: Boole
 
 @Composable
 internal fun TaskImage(task: RecentTask, frame: TaskPreview?, blurred: Boolean, corners: TaskCorners,
-    modifier: Modifier, depth: () -> Float = { 0f }) {
+    modifier: Modifier, depth: () -> Float = { 0f }, deckIndex: Int? = null) {
     val background = if (isSystemInDarkTheme()) Color(0xFF26262A) else Color(0xFFF7F7F8)
     val surface = if (frame != null) modifier.semantics { contentDescription = task.title } else modifier
-    fun dim() = .5f * ((-depth() - .23f) * 2.5f).coerceIn(0f, 1f)
+    fun dim() = if (deckIndex != null) iosDeckDimming(deckIndex, depth())
+        else .5f * ((-depth() - .23f) * 2.5f).coerceIn(0f, 1f)
     if (frame != null && !blurred) {
         val rotation = LocalOverviewRotation.current?.rootRotation ?: LocalView.current.display?.rotation ?: 0
         val shader = remember { RuntimeShader(TASK_SNAPSHOT) }

@@ -154,6 +154,9 @@ internal fun RecentCarousel(
             if (hidden > 0f) translationX = -direction * layout.deckExitDistance(page, lastPage + 1) * hidden
         } else Modifier
         Box(gestures.then(deck), contentAlignment = Alignment.Center) {
+            val opening = if (layout.iosDeck) windows.openingTask?.let { id ->
+                entries.indexOfFirst { it.contains(id) }.takeIf { it >= 0 }
+            } else null
             // Preserve task identity across the moving preload window. A departing
             // card owns its dismissal until the task service has answered.
             entries.forEachIndexed { index, task ->
@@ -169,15 +172,25 @@ internal fun RecentCarousel(
                             translationY = layout.centerY - layout.height / 2 -
                                 if (layout.iosDeck) layout.header * scaleY / 2f else 0f
                             alpha = layout.cardAlpha(index, depth)
-                            if (drag != null) enterOverview(layout, drag, index, rtl)
-                            if (layout.iosDeck && windows.openingTask == task.id) {
-                                // Follow the actual Shell leash, including any interrupted gesture.
-                                windows.openingTaskPose?.let { pose ->
-                                    scaleX = pose.width / layout.cardWidth
-                                    scaleY = pose.height / layout.cardHeight
-                                    translationX = pose.x - layout.width * .5f
-                                    translationY = pose.y - layout.height * .5f - layout.header * scaleY * .5f
-                                }
+                            val entering = layout.iosDeck && drag?.fromHome == false && index == 0
+                            val pose = if (entering || index == opening) windows.liveTaskPose(task.id) else null
+                            if (pose != null) {
+                                // Keep the header and shadow attached to the Shell window in both directions.
+                                scaleX = pose.width / layout.cardWidth
+                                scaleY = pose.height / layout.cardHeight
+                                translationX = pose.x - layout.width * .5f
+                                translationY = pose.y - layout.height * .5f - layout.header * scaleY * .5f
+                            } else if (opening != null) {
+                                // SBCoplanarSwitcherModifier moves the other windows out with the selected one.
+                                val t = windows.taskExpansion
+                                val stride = layout.width + IOS_DECK_COPLANAR_GAP_DP * layout.unit
+                                translationX += (direction * (opening - index) * stride - translationX) * t
+                                val full = 1f / layout.scale
+                                translationY -= (layout.header * full * .5f + translationY) * t
+                                scaleX += (full - scaleX) * t
+                                scaleY = scaleX
+                            } else if (drag != null) {
+                                enterOverview(layout, drag, index, rtl)
                             }
                         }) {
                             content(task, index, Modifier.fillMaxWidth()) {

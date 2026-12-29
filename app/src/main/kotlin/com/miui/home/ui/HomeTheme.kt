@@ -382,9 +382,14 @@ fun Glass(
 
 private val effects = android.util.LruCache<Int, androidx.compose.ui.graphics.RenderEffect>(48)
 
-internal fun blurEffect(radius: Int) = effects[radius] ?:
-    RenderEffect.createBlurEffect(radius.toFloat(), radius.toFloat(), Shader.TileMode.CLAMP)
-        .asComposeRenderEffect().also { effects.put(radius, it) }
+internal fun blurEffect(radius: Int) = blurEffect(radius.toFloat())
+
+internal fun blurEffect(radius: Float): androidx.compose.ui.graphics.RenderEffect {
+    // Keep sub-pixel steps on downsampled scenes. A whole texel can cover four screen pixels.
+    val key = (radius * 8f).roundToInt().coerceAtLeast(1)
+    return effects[key] ?: RenderEffect.createBlurEffect(key / 8f, key / 8f, Shader.TileMode.CLAMP)
+        .asComposeRenderEffect().also { effects.put(key, it) }
+}
 
 internal fun androidx.compose.ui.graphics.GraphicsLayerScope.setHomeBlur(radiusDp: Float) {
     val radius = (radiusDp * density).roundToInt()

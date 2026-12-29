@@ -30,6 +30,9 @@ internal const val IOS_OVERVIEW_RESPONSE = 0.531
 
 internal const val IOS_BACKDROP_BLUR_DAMPING = .776
 internal const val IOS_BACKDROP_BLUR_RESPONSE = .574
+internal const val IOS_HOME_OPACITY_RESPONSE = .23f
+internal const val IOS_HOME_BLUR_RADIUS_DP = 20f
+internal const val IOS_SWITCHER_BLUR_WEIGHT = .6f
 
 internal const val IOS_HOME_SCALE_DAMPING = .88
 internal const val IOS_HOME_SCALE_RESPONSE = .70
@@ -89,6 +92,12 @@ internal fun iosGestureCardCenter(fraction: Float, fromHome: Boolean): Float {
     val offset = if (fromHome) IOS_DECK_CENTER_Y_RATIO - .5f else -.2f
     return .5f + offset * fraction / (.5f - offset)
 }
+
+internal fun iosDeckHeaderOpacity(depth: Float): Float =
+    1f - ((-depth - .285f) * 4.5f).coerceIn(0f, 1f)
+
+internal fun iosDeckDimming(index: Int, depth: Float): Float =
+    if (index == 0) 0f else (-depth - .152f).coerceIn(0f, 1f)
 
 internal fun iosDeckHeaderInset(widthDp: Float) = when {
     widthDp >= 418f -> 36f

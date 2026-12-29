@@ -915,7 +915,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 following = inherited ?: WindowSample(WindowPose.frame(RectF(screen), corners, 1f), 1f)
                 inherited = null
                 val first = requireNotNull(following)
-                app.transitions.motion.begin(motionKey, first, true, app.state.value?.durationScale ?: 1f)
+                app.transitions.motion.begin(motionKey, first, true, app.state.value?.durationScale ?: 1f, ios = iosPhone)
                 drawDrag(first)
             }
             if (frameTime == 0L && !released) {

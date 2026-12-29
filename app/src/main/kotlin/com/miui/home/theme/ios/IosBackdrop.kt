@@ -246,7 +246,7 @@ internal fun Modifier.iosSceneBlur(radius: () -> Float) = drawWithCache {
         reduced.record(size = sample) {
             scale(sx, sy, Offset.Zero) { this@onDrawWithContent.drawContent() }
         }
-        reduced.renderEffect = blurEffect((px / divisor).roundToInt())
+        reduced.renderEffect = blurEffect(px / divisor)
         scale(1f / sx, 1f / sy, Offset.Zero) { drawLayer(reduced) }
     }
 }

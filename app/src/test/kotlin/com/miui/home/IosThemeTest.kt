@@ -41,6 +41,8 @@ import com.miui.home.theme.ios.iosCloseLayoutResponse
 import com.miui.home.theme.ios.iosClosePositionDamping
 import com.miui.home.theme.ios.iosClosePositionResponse
 import com.miui.home.theme.ios.iosDeckMagnification
+import com.miui.home.theme.ios.iosDeckDimming
+import com.miui.home.theme.ios.iosDeckHeaderOpacity
 import com.miui.home.theme.ios.iosDeckTitleAlpha
 import com.miui.home.theme.ios.iosGenieAmountY
 import com.miui.home.theme.ios.iosGenieRowResponse
@@ -360,6 +362,10 @@ class IosThemeTest {
             assertEquals(left[index], x / 3, .6f)
         }
         assertEquals(0f, mini.cardAlpha(3, -.54f))
+        assertEquals(1f, iosDeckHeaderOpacity(-.285f))
+        assertEquals(.55f, iosDeckHeaderOpacity(-.385f), .001f)
+        assertEquals(0f, iosDeckDimming(0, -.31f))
+        assertEquals(.158f, iosDeckDimming(1, -.31f), .001f)
 
         // Default HyperOS stack layout remains unchanged.
         val hyper = RecentLayout("stack", width, height, unit, buttons = true)
@@ -454,6 +460,7 @@ class IosThemeTest {
 
         val overviewIos = TransitionMotion(opening = true, relativeY = 0.5f, overview = true, ios = true)
         assertTrue(overviewIos.size(overviewIos.duration * 0.5f) in 0f..1f)
+        assertEquals(overviewIos.center(.16f), overviewIos.size(.16f), .0001f)
         val card = TransitionMotion(opening = true, relativeY = .5f, ios = true, fromTask = true)
         val source = screen.copy(width = screen.width * .7f, height = screen.height * .7f)
         val growing = card.travel(.15f, WindowSample(source, 0f), screen)
