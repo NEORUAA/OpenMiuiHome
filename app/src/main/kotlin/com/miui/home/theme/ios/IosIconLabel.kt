@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import io.github.neoruaa.glasmio.core.IosTypography
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -77,11 +78,11 @@ private fun Modifier.legibility(ink: Color, layout: () -> TextLayoutResult?) = d
     val maskHeight = ceil(size.height / density).toInt() + pad * 2
     // Cache only coverage at point resolution. Moving a page now draws one texture
     // per caption, and the foreground text stays at native display resolution.
-    val glyph = Bitmap.createBitmap(maskWidth - 2 * pad, maskHeight - 2 * pad, Bitmap.Config.ALPHA_8)
+    val glyph = createBitmap(maskWidth - 2 * pad, maskHeight - 2 * pad, Bitmap.Config.ALPHA_8)
     val canvas = Canvas(glyph.asImageBitmap())
     canvas.scale(1f / density, 1f / density)
     label.multiParagraph.paint(canvas, color = Color.White)
-    val mask = Bitmap.createBitmap(maskWidth, maskHeight, Bitmap.Config.ALPHA_8)
+    val mask = createBitmap(maskWidth, maskHeight, Bitmap.Config.ALPHA_8)
     val target = android.graphics.Canvas(mask)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     for (index in radii.indices) {

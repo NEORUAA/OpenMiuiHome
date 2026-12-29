@@ -247,12 +247,12 @@ internal class IosScene(val capture: Modifier, val backdrop: Backdrop)
  * The service keeps focus and touch ownership throughout the slide.
  */
 @Composable
-internal fun iosAssistantHomeSlice(launcher: Launcher, assistant: AssistantOverlay): Modifier {
+internal fun Modifier.iosAssistantHomeSlice(launcher: Launcher, assistant: AssistantOverlay): Modifier {
     val sliding by remember(assistant) {
         derivedStateOf { assistant.progress > 0f && assistant.progress < 1f }
     }
-    if (!sliding || assistant.blurMode == AssistantOverlay.Blur.NONE) return Modifier
-    val wallpaper = LocalIosWallpaperLayer.current ?: return Modifier
+    if (!sliding || assistant.blurMode == AssistantOverlay.Blur.NONE) return this
+    val wallpaper = LocalIosWallpaperLayer.current ?: return this
     val foreground = rememberLayerBackdrop()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     LifecycleStartEffect(launcher, wallpaper, rtl) {
@@ -290,7 +290,7 @@ internal fun iosAssistantHomeSlice(launcher: Launcher, assistant: AssistantOverl
             if (attached) manager.removeViewImmediate(page)
         }
     }
-    return Modifier.layerBackdrop(foreground, reuseContent = true)
+    return layerBackdrop(foreground, reuseContent = true)
 }
 
 /** Blur one reduced scene at display cadence. Glass consumers reuse the same pixels. */

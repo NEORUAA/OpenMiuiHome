@@ -700,7 +700,9 @@ private fun WorkspaceSurface(
     // coordinates and transform the two content layers independently.
     val fixedBackdrop = showingFolder != null || showEditPanel
     val switcherFilter = if (metrics.ios) Modifier.iosSceneBlur(iosBackdropRadius) else Modifier
-    val homeSlice = if (assistantPage && overlay != null && !showTasks) iosAssistantHomeSlice(activity, overlay) else Modifier
+    val homeSlice = if (assistantPage && overlay != null && !showTasks) {
+        Modifier.iosAssistantHomeSlice(activity, overlay)
+    } else Modifier
     Box(Modifier.fillMaxSize().then(gestures).then(handoff).then(homeSlice).then(switcherFilter).graphicsLayer {
         val progress = if (sceneBlur) 0f else backgroundBlur()
         if (!metrics.ios) setHomeBlur(22f * progress)
