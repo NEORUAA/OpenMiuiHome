@@ -41,6 +41,9 @@ import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosFolderSlots
 import com.miui.home.theme.ios.iosStackWidgetScale
 import com.miui.home.theme.ios.withIosLayout
+import com.miui.home.theme.ios.IosUnlockProjection
+import com.miui.home.theme.ios.iosUnlockResponse
+import com.miui.home.ui.Geometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -206,6 +209,34 @@ class IosThemeTest {
         assertEquals(117f, phone.dockCornerRadius, .5f)
         assertEquals(471f, phone.dockIconX(0, 2), .5f)
         assertEquals(2156f, phone.indicatorCenterY, .5f)
+    }
+
+    @Test
+    fun unlockProjectsIconsFromTheCoverSheetCenterAndMovesTheDockAsOneLayer() {
+        val center = Item(1, "Center", cell = Cell(1, 2, 3))
+        val outer = Item(2, "Corner", cell = Cell(1, 0, 5))
+        val dock = Item(3, "Dock", cell = Cell(0, 0, 0, HOTSEAT))
+        val workspace = Workspace(Grid(4, 6, 4), listOf(1), listOf(center, outer, dock))
+        val state = HomeState(workspace, mapOf(Preference.APPEARANCE to "ios"))
+        val geometry = Geometry(IntSize(1125, 2436), 3f, 150, 0, state)
+        val flight = IosUnlockProjection(geometry, workspace.items, rtl = false)
+        assertEquals(.42, iosUnlockResponse(0f), 1e-6)
+        assertEquals(.586, iosUnlockResponse(225f), .001)
+        assertEquals(iosUnlockResponse(366f), iosUnlockResponse(460f), 1e-6)
+        assertEquals(0f, flight.scale(center.id))
+        assertEquals(1f, flight.scale(dock.id))
+        assertEquals(1240f, flight.dockOffset, .5f)
+        flight.update(.155f)
+        assertEquals(1.94f, flight.scale(center.id), .04f)
+        assertTrue(flight.scale(outer.id) > flight.scale(center.id))
+        flight.update(.255f)
+        assertEquals(1.44f, flight.scale(outer.id), .04f)
+        assertEquals(30f, flight.dockOffset / 3f, 1f)
+        flight.update(.405f)
+        assertEquals(-13f, flight.dockOffset / 3f, .5f)
+        flight.update(flight.durationMillis / 1000f)
+        assertEquals(1f, flight.scale(outer.id), .002f)
+        assertEquals(0f, flight.dockOffset, .5f)
     }
 
     @Test

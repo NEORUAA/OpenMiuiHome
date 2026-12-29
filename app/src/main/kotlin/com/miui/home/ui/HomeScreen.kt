@@ -616,7 +616,10 @@ private fun WorkspaceSurface(
         }) {
             HorizontalPager(
                 state = pager,
-                modifier = Modifier.fillMaxSize().then(resize).then(fling.observe()),
+                modifier = Modifier.fillMaxSize().then(resize).then(fling.observe()).then(
+                    if (metrics.ios) Modifier.graphicsLayer { setHomeBlur(activity.userPresent?.iconBlur ?: 0f) }
+                    else Modifier,
+                ),
                 userScrollEnabled = !routePageDrag && !ui.inModal && ui.draggingId == null && ui.resizing == null &&
                     folder == null && overlay?.active != true,
                 beyondViewportPageCount = 1,
@@ -653,8 +656,12 @@ private fun WorkspaceSurface(
             if (activity.primary) layer.ReturningIcons(catalog, space, iconSize, aboveDock = false)
             if (showDock && !(state.laptop && ui.showingDrawer) && !(metrics.tablet && overview.inline)) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
-                    val visible = (if (offset != 0) 1f - pager.assistantProgress() else 1f) * (1f - libraryProgress)
+                    val visible = if (offset != 0) 1f - pager.assistantProgress() else 1f
                     alpha = if (metrics.tablet && !metrics.laptop) visible * (1f - folderMotion.backdrop) else visible
+                    if (metrics.ios) {
+                        translationX = -direction * size.width * libraryProgress
+                        translationY = activity.userPresent?.dockOffset ?: 0f
+                    }
                 }) {
                     if (!gridPreview && !externalDock) {
                         EditLayer(!showEditPanel, metrics, state.durationScale, dockZoom = zoom) {
