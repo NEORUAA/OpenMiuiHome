@@ -93,6 +93,10 @@ internal class IosFloatingDock(
     private val base = bottom - 8f * unit
     val rect = Rect(left, base - icon - 2f * padding, left + span, base)
     val radius = icon * IOS_ICON_CORNER_RATIO + padding
+    val shadowRadius = floorToScale(22.5f * icon / reference)
+    val shadowOffset = (3f * icon / reference * 2f / unit).roundToInt() * unit / 2f
+    // translationFromFullyPresentedFrame includes the top shadow outset.
+    val hiddenTranslation = bottom - rect.top + shadowRadius - shadowOffset
     val lastIcon: Rect get() {
         val right = rect.right - padding
         return Rect(right - icon, rect.top + padding, right, rect.bottom - padding)

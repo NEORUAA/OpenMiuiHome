@@ -78,6 +78,7 @@ import com.miui.home.theme.ios.IOS_HOME_OPACITY_RESPONSE
 import com.miui.home.theme.ios.IOS_HOME_BLUR_RADIUS_DP
 import com.miui.home.theme.ios.IOS_SWITCHER_BLUR_WEIGHT
 import com.miui.home.theme.ios.IOS_SWITCHER_DIMMING_ALPHA
+import com.miui.home.theme.ios.LocalDockLibraryMotion
 import com.miui.home.theme.ios.WithDockLibrary
 import com.miui.home.theme.ios.WithFolderScene
 import com.miui.home.theme.ios.WithIosScene
@@ -216,13 +217,10 @@ private fun WorkspaceSurface(
     val pager = rememberPagerState(initialPage = defaultPage) { count }
     val fling = remember(pager, metrics.unit) { WorkspaceFling(pager, metrics.unit) }
     val page = space.screens.getOrNull(pager.currentPage - offset) ?: if (pager.currentPage < offset) -1L else space.nextScreen
-    val modalLibrary = if (metrics.libraryIcon) animateFloatAsState(
-        if (ui.libraryOverlay) 1f else 0f, spring(1f, 39.47842f / (.4698f * .4698f), .0005f),
-        label = "Dock library",
-    ) else null
-    val presentingLibrary by remember(modalLibrary) { derivedStateOf { (modalLibrary?.value ?: 0f) > 0f } }
+    val modalLibrary = LocalDockLibraryMotion.current
+    val presentingLibrary = modalLibrary != null && (ui.libraryOverlay || modalLibrary.visible)
     LaunchedEffect(metrics.libraryIcon) { if (!metrics.libraryIcon) ui.libraryOverlay = false }
-    SideEffect { ui.inAppLibrary = hasAppLibrary && (pager.currentPage == appLibraryPage || ui.libraryOverlay) }
+    SideEffect { ui.inAppLibrary = hasAppLibrary && (pager.currentPage == appLibraryPage || presentingLibrary) }
     val scope = rememberCoroutineScope()
     val duration = (320 * state.durationScale).roundToInt()
     val folder = space.items.firstOrNull { it.id == ui.folderId && it.isFolder }
@@ -535,12 +533,14 @@ private fun WorkspaceSurface(
     }
     LaunchedEffect(folder, ui.folderId) { if (folder == null) ui.folderId = null }
     LaunchedEffect(state.locked) { if (state.locked && ui.editing) ui.homePressed() }
-    val libraryProgress by remember(pager, hasAppLibrary, appLibraryPage, modalLibrary) {
+    val libraryPageProgress by remember(pager, hasAppLibrary, appLibraryPage) {
         derivedStateOf {
             if (!hasAppLibrary) 0f
-            else maxOf(modalLibrary?.value ?: 0f,
-                (pager.currentPage + pager.currentPageOffsetFraction - (appLibraryPage - 1)).coerceIn(0f, 1f))
+            else (pager.currentPage + pager.currentPageOffsetFraction - (appLibraryPage - 1)).coerceIn(0f, 1f)
         }
+    }
+    val libraryProgress by remember(pager, hasAppLibrary, appLibraryPage, modalLibrary) {
+        derivedStateOf { maxOf(libraryPageProgress, modalLibrary?.background ?: 0f) }
     }
     val showDock by remember(pager, offset, hasAppLibrary, appLibraryPage) {
         derivedStateOf {
@@ -781,12 +781,12 @@ private fun WorkspaceSurface(
                 modifier = Modifier.fillMaxSize().then(resize).then(editBoundary).then(fling.observe()).then(
                     if (metrics.ios) Modifier.graphicsLayer {
                         translationY = (spotlight?.iconOffset ?: 0f) * metrics.unit
-                        alpha = 1f - (modalLibrary?.value ?: 0f)
+                        alpha = 1f - (modalLibrary?.background ?: 0f)
                         setHomeBlur(activity.userPresent?.iconBlur ?: 0f)
                     }
                     else Modifier,
                 ),
-                userScrollEnabled = !routePageDrag && !ui.inModal && ui.draggingId == null && ui.resizing == null &&
+                userScrollEnabled = !routePageDrag && !ui.inModal && !presentingLibrary && ui.draggingId == null && ui.resizing == null &&
                     folder == null && overlay?.active != true,
                 beyondViewportPageCount = 1,
                 flingBehavior = fling,
@@ -834,18 +834,23 @@ private fun WorkspaceSurface(
                     val visible = if (metrics.ios) 1f else 1f - leading
                     alpha = if (metrics.tablet && !metrics.laptop) visible * (1f - folderMotion.backdrop) else visible
                     if (metrics.ios) {
-                        if (metrics.tablet) alpha *= 1f - libraryProgress
+                        if (metrics.tablet) alpha *= 1f - libraryPageProgress
                         else translationX = direction * size.width * (leading - libraryProgress)
                         translationY = activity.userPresent?.dockOffset ?: 0f
                     }
                 }) {
                     if (!gridPreview && !externalDock) {
-                        EditLayer(metrics.ios || !showEditPanel, metrics, state.durationScale, dockZoom = zoom) {
+                        val offscreen = metrics.iosMetrics?.floatingDock?.hiddenTranslation ?: 0f
+                        EditLayer(metrics.ios || !showEditPanel, metrics, state.durationScale, dockZoom = zoom,
+                            dockTranslation = { offscreen * (modalLibrary?.dock ?: 0f) }) {
                             Hotseat(ui, state, catalog, metrics, showingFolder?.id)
                         }
                     }
                     if (metrics.tablet) {
-                        Box(Modifier.fillMaxSize().then(resize).offset { IntOffset(
+                        val indicator = if (modalLibrary == null) Modifier else Modifier.graphicsLayer {
+                            alpha = 1f - modalLibrary.background
+                        }
+                        Box(Modifier.fillMaxSize().then(indicator).then(resize).offset { IntOffset(
                             if (metrics.size.width > metrics.size.height) metrics.workspaceX.roundToInt() else 0, 0) }) {
                             Indicator(ui, state, metrics, pager, offset)
                         }

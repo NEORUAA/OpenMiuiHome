@@ -8,6 +8,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,7 +36,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
@@ -55,6 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -73,6 +76,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -81,6 +85,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalFocusManager
@@ -100,6 +105,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.miui.home.R
@@ -128,6 +134,7 @@ import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioSectionIndex
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -140,6 +147,7 @@ private data class AppLibraryPod(
 private class LibraryContent(val apps: List<AppEntry>, val pods: List<AppLibraryPod>)
 
 private val LocalDockLibrary = compositionLocalOf<LibraryContent?> { null }
+internal val LocalDockLibraryMotion = compositionLocalOf<IosLibraryMotion?> { null }
 
 /** Both presentations and the Dock use the same first category, even on the opening frame. */
 @Composable
@@ -183,8 +191,15 @@ internal fun WithDockLibrary(
     enabled: Boolean,
     content: @Composable () -> Unit,
 ) {
-    val library = if (enabled) rememberLibraryContent(ui, state, catalog) else null
-    CompositionLocalProvider(LocalDockLibrary provides library, content = content)
+    if (!enabled) {
+        content()
+        return
+    }
+    CompositionLocalProvider(
+        LocalDockLibrary provides rememberLibraryContent(ui, state, catalog),
+        LocalDockLibraryMotion provides remember(ui) { IosLibraryMotion() },
+        content = content,
+    )
 }
 
 /** SBHLibraryCategoryStackView.frameForStackedViewAtIndex, in logical leading coordinates. */
@@ -210,6 +225,7 @@ private fun LibraryIconFaces(apps: List<AppEntry>, side: Dp) {
 @Composable
 internal fun IosLibraryDockIcon(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geometry, count: Int) {
     val dock = metrics.iosMetrics?.floatingDock?.forCount(count) ?: return
+    if (LocalDockLibraryMotion.current?.visible == true) return
     val content = LocalDockLibrary.current ?: rememberLibraryContent(ui, state, catalog)
     val label = stringResource(R.string.ios_app_library)
     val apps = content.pods.firstOrNull()?.apps.orEmpty()
@@ -240,6 +256,7 @@ internal fun IosLibraryDockIcon(ui: Interactions, state: HomeState, catalog: Cat
 
 /** Mutable in-place geometry holder updated during layout without Compose state churn or map copies. */
 private class PodGeometryHolder {
+    var layoutOrigin: Offset = Offset.Zero
     var podRect: Rect = Rect.Zero
     var cluster: Rect? = null
     val slotRects: Array<Rect?> = arrayOfNulls(7)
@@ -306,7 +323,7 @@ internal fun IosAppLibraryPage(
     catalog: Catalog,
     metrics: Geometry,
     modifier: Modifier = Modifier,
-    presentation: State<Float>? = null,
+    presentation: IosLibraryMotion? = null,
 ) {
     val badges by ui.home.badges.collectAsStateWithLifecycle()
     val showBadges = state.enabled(Preference.IOS_LIBRARY_BADGES)
@@ -417,20 +434,32 @@ internal fun IosAppLibraryPage(
         }
     }
 
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val overlay = if (presentation == null) Modifier else {
-        val origin = requireNotNull(desktop.floatingDock).lastIcon
-        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val opening = ui.libraryOverlay
+        LaunchedEffect(presentation, opening) {
+            if (!opening && searching) dismissSearch()
+            val layout = snapshotFlow { gridState.layoutInfo }.first { it.viewportSize.height > 0 }
+            val displayed = layout.visibleItemsInfo
+            presentation.play(opening, displayed.firstOrNull()?.index ?: 0, displayed.size, state.durationScale)
+        }
         Modifier.clickable(interactionSource = null, indication = null) {
             if (searching) dismissSearch() else ui.libraryOverlay = false
-        }.graphicsLayer {
-            val fraction = presentation.value
-            val start = origin.width / size.width.coerceAtLeast(1f)
-            val x = if (rtl) size.width - origin.center.x else origin.center.x
-            transformOrigin = TransformOrigin(x / size.width, origin.center.y / size.height)
-            scaleX = start + (1f - start) * fraction
-            scaleY = scaleX
-            alpha = fraction
-        }
+        }.draggable(
+            state = rememberDraggableState { presentation.drag(it, metrics.unit) },
+            orientation = Orientation.Horizontal,
+            reverseDirection = rtl,
+            enabled = ui.menu == null && presentedPod == null && opening,
+            onDragStarted = {
+                if (searching) dismissSearch()
+                presentation.beginDrag()
+            },
+            onDragStopped = { speed ->
+                presentation.release(speed, metrics.size.width.toFloat(), metrics.unit) {
+                    ui.libraryOverlay = false
+                }
+            },
+        )
     }
     Box(modifier = modifier.fillMaxSize().then(overlay)) {
         Box(
@@ -478,7 +507,7 @@ internal fun IosAppLibraryPage(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     state = gridState,
-                    userScrollEnabled = !showingResults,
+                    userScrollEnabled = !showingResults && presentation?.wave == null,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = horizontalPadding,
@@ -489,22 +518,25 @@ internal fun IosAppLibraryPage(
                     horizontalArrangement = Arrangement.spacedBy(columnGap),
                     verticalArrangement = Arrangement.spacedBy(if (!pad) 10.dp else if (largePad) 36.dp else 26.dp),
                 ) {
-                    items(pods, key = { it.id }) { pod ->
+                    itemsIndexed(pods, key = { _, pod -> pod.id }) { index, pod ->
                         val isSelected = presentedPod?.id == pod.id
                         val holder = remember(pod.id) {
                             podGeometries.getOrPut(pod.id) { PodGeometryHolder() }
                         }
-                        IosCategoryPodCard(
-                            ui = ui,
-                            interactive = presentedPod == null && !showingResults,
-                            pod = pod,
-                            podSize = podSize,
-                            badgeFor = badgeFor,
-                            selected = isSelected,
-                            geometryHolder = holder,
-                            onLaunch = onLaunchEntry,
-                            onExpand = onExpandPod,
-                        )
+                        LibraryPodTransition(presentation, index, holder, metrics, podSize, pods.first().apps) { flight ->
+                            IosCategoryPodCard(
+                                ui = ui,
+                                interactive = presentedPod == null && !showingResults && presentation?.wave == null,
+                                pod = pod,
+                                podSize = podSize,
+                                badgeFor = badgeFor,
+                                selected = isSelected,
+                                geometryHolder = holder,
+                                onLaunch = onLaunchEntry,
+                                onExpand = onExpandPod,
+                                flight = flight,
+                            )
+                        }
                     }
                 }
             }
@@ -538,6 +570,12 @@ internal fun IosAppLibraryPage(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .graphicsLayer {
+                    if (presentation != null) {
+                        alpha = presentation.search
+                        scaleX = .945f + .055f * alpha
+                        scaleY = scaleX
+                        translationX = if (rtl) -presentation.pan else presentation.pan
+                    }
                     if (presentedPod != null) {
                         val z = motion.zoom.value
                         val s = 1f - 0.20f * z
@@ -709,6 +747,61 @@ private fun IosAppLibrarySearchBar(
     }
 }
 
+/** SBHLibraryZoomAnimator moves X with layout, and Y with the depth transform. The unscaled
+ * grid cell is the target so the moving content can never feed its projection back into layout. */
+@Composable
+private fun LibraryPodTransition(
+    presentation: IosLibraryMotion?,
+    index: Int,
+    holder: PodGeometryHolder,
+    metrics: Geometry,
+    podSize: Dp,
+    dockApps: List<AppEntry>,
+    content: @Composable (LibraryPodFlight?) -> Unit,
+) {
+    if (presentation == null) {
+        content(null)
+        return
+    }
+    val flight = presentation.wave?.get(index)
+    val dock = requireNotNull(metrics.iosMetrics?.floatingDock)
+    val stackIndex = flight?.ordinal?.takeIf { it < 4 } ?: 0
+    val origin = iosLibraryStackFrame(dock.lastIcon, stackIndex)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val sourceX = if (rtl) metrics.size.width - origin.center.x else origin.center.x
+    Box(Modifier.zIndex(-index.toFloat()).onPlaced { holder.layoutOrigin = it.positionInRoot() }) {
+        Box(Modifier.graphicsLayer {
+            val pan = if (rtl) -presentation.pan else presentation.pan
+            if (flight == null) {
+                alpha = if (presentation.visible && presentation.wave == null) 1f else 0f
+                translationX = pan
+            } else {
+                val side = size.width.coerceAtLeast(1f)
+                val center = holder.layoutOrigin + Offset(side * .5f, side * .5f)
+                val scale = origin.width / side
+                transformOrigin = TransformOrigin(.5f, side * .5f / size.height.coerceAtLeast(1f))
+                scaleX = scale + (1f - scale) * flight.depth
+                scaleY = scaleX
+                translationX = (sourceX - center.x) * (1f - flight.position) + pan * flight.position
+                translationY = (origin.center.y - center.y) * (1f - flight.depth)
+                alpha = flight.alpha
+                outsets = LayerOutsets(16.dp)
+            }
+        }) {
+            content(flight)
+            if (flight != null && flight.ordinal < 3) {
+                IosDesktopGlass(
+                    modifier = Modifier.size(podSize).graphicsLayer { alpha = flight.source },
+                    shape = ContinuousRoundedRectangle(podSize * IOS_ICON_CORNER_RATIO),
+                    kind = IosGlass.Library,
+                ) {
+                    if (flight.ordinal == 0) LibraryIconFaces(dockApps, podSize)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun IosCategoryPodCard(
     ui: Interactions,
@@ -720,6 +813,7 @@ private fun IosCategoryPodCard(
     geometryHolder: PodGeometryHolder,
     onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
     onExpand: (AppLibraryPod) -> Unit,
+    flight: LibraryPodFlight?,
 ) {
     val cornerRadius = podSize * IOS_WIDGET_CORNER_RATIO
     val podShape = remember(cornerRadius) { ContinuousRoundedRectangle(cornerRadius) }
@@ -738,6 +832,9 @@ private fun IosCategoryPodCard(
         IosDesktopGlass(
             modifier = Modifier
                 .size(podSize)
+                .then(if (flight != null && flight.ordinal < 4) Modifier.graphicsLayer {
+                    alpha = flight.face
+                } else Modifier)
                 .onGloballyPositioned { coords ->
                     geometryHolder.podRect = Rect(coords.positionInRoot(), coords.size.toSize())
                 },
@@ -750,6 +847,10 @@ private fun IosCategoryPodCard(
                     // Cache the app faces together while the glass samples the moving wallpaper.
                     compositingStrategy = CompositingStrategy.Offscreen
                     alpha = if (selected && !hasMore) 0f else 1f
+                    if (flight != null) {
+                        scaleX = .875f + .125f * flight.position
+                        scaleY = scaleX
+                    }
                 }.padding(pad),
                 verticalArrangement = Arrangement.spacedBy(gap),
             ) {
@@ -792,7 +893,11 @@ private fun IosCategoryPodCard(
             }
         }
         Spacer(Modifier.height(4.dp))
-        IosIconLabel(pod.title, 12.sp, Modifier.fillMaxWidth(), Color.White)
+        val title = if (flight == null) Modifier else Modifier.graphicsLayer {
+            outsets = LayerOutsets(16.dp)
+            alpha = flight.position.coerceIn(0f, 1f)
+        }
+        IosIconLabel(pod.title, 12.sp, Modifier.fillMaxWidth().then(title), Color.White)
     }
 }
 

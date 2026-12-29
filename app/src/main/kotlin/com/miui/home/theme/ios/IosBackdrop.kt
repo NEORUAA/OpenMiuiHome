@@ -230,9 +230,8 @@ internal fun IosAppDockHost(metrics: Geometry, dark: Boolean, content: @Composab
                 if (!dock.empty) {
                     // SBFloatingDockPlatterView scales its outer shadow with the fitted icon list.
                     Box(Modifier.at(dock.rect, metrics).dropShadow(shape) {
-                        val scale = (dock.icon / metrics.icon).coerceAtMost(1f)
-                        this.radius = 22.5.dp.toPx() * scale
-                        offset = Offset(0f, 3.dp.toPx() * scale)
+                        this.radius = dock.shadowRadius
+                        offset = Offset(0f, dock.shadowOffset)
                         color = Color.Black
                         alpha = .15f
                     }) {

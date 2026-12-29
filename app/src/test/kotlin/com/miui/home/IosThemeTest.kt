@@ -55,6 +55,8 @@ import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosPadGrid
 import com.miui.home.theme.ios.iosPadMetrics
 import com.miui.home.theme.ios.iosLibraryStackFrame
+import com.miui.home.theme.ios.iosLibraryShouldDismiss
+import com.miui.home.theme.ios.IosLibraryWave
 import com.miui.home.theme.ios.iosFolderSlots
 import com.miui.home.theme.ios.iosFolderPreviewIndices
 import com.miui.home.theme.ios.iosDragEdge
@@ -203,6 +205,47 @@ class IosThemeTest {
         val normal = requireNotNull(restored.setting(Preference.APPEARANCE, "miuix"))
         assertEquals(original, normal.workspace)
         assertEquals(landscape, normal.savedLayouts.getValue("ios:pad:desktop").grid)
+    }
+
+    @Test
+    fun dockLibraryWavesUseVisibleTiersAndPreserveInterruptedPositions() {
+        val opening = IosLibraryWave(opening = true, first = 0, count = 11)
+        val front = requireNotNull(opening[0])
+        val last = requireNotNull(opening[10])
+        assertEquals(.503769f, front.duration, .00001f)
+        assertEquals(.12f, last.delay, .00001f)
+        assertEquals(opening[2]?.delay, opening[4]?.delay)
+        opening.sample(.058f)
+        assertTrue(front.depth > front.position)
+        assertEquals(0f, last.position, 0f)
+        assertEquals(1f, front.face, .0001f)
+        assertEquals(0f, front.source, .0001f)
+        assertEquals(0f, last.alpha, 0f)
+        val reverse = IosLibraryWave(false, 0, 11, previous = opening)
+        assertEquals(front.position, requireNotNull(reverse[0]).position, 0f)
+        assertEquals(front.depth, requireNotNull(reverse[0]).depth, 0f)
+        assertEquals(0f, requireNotNull(reverse[4]).delay, 0f)
+        assertEquals(opening.background, reverse.background, 0f)
+        reverse.sample(reverse.duration)
+        assertEquals(0f, requireNotNull(reverse[0]).position, .0001f)
+        assertEquals(0f, reverse.search, 0f)
+
+        val closing = IosLibraryWave(opening = false, first = 4, count = 9)
+        assertEquals(null, closing[3])
+        assertEquals(0, closing[4]?.ordinal)
+        assertEquals(.503602f, requireNotNull(closing[4]).duration, .00001f)
+        assertEquals(.10f, requireNotNull(closing[4]).delay, .00001f)
+        assertEquals(0f, requireNotNull(closing[11]).delay, 0f)
+        closing.sample(.21f)
+        assertEquals(0f, closing.search, 0f)
+        assertTrue(closing.background > 0f)
+        val panned = IosLibraryWave(false, 4, 9, translating = true)
+        assertEquals(.582732f, requireNotNull(panned[4]).duration, .00001f)
+        assertEquals(.165623f, requireNotNull(panned[11]).duration, .00001f)
+        assertFalse(iosLibraryShouldDismiss(250f, 900f, 1000f, 2f))
+        assertFalse(iosLibraryShouldDismiss(300f, -75f, 1000f, 2f))
+        assertTrue(iosLibraryShouldDismiss(251f, 0f, 1000f, 2f))
+        assertTrue(iosLibraryShouldDismiss(50f, 901f, 1000f, 2f))
     }
 
     @Test
