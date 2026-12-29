@@ -768,10 +768,16 @@ private fun WorkspaceSurface(
                     }
                 }
             ) { index ->
+                // Keep adjacent pages composed for the first drag frame. A fully hidden page
+                // still incurs HWUI layer work if its glass display lists reach the renderer.
+                val pageContent = if (metrics.ios) remember(pager, index) {
+                    val visible = derivedStateOf { abs(pager.currentPage - index + pager.currentPageOffsetFraction) < 1f }
+                    Modifier.drawWithContent { if (visible.value) drawContent() }
+                } else Modifier
                 if (index < offset) {
                     if (overlay == null && (!metrics.ios || assistantPage)) AssistantPage(ui, catalog, now, weather)
                 } else if (hasAppLibrary && index == appLibraryPage) {
-                    WithIosScene(filteredWallpaper) { IosAppLibraryPage(ui, state, catalog, metrics) }
+                    WithIosScene(filteredWallpaper) { IosAppLibraryPage(ui, state, catalog, metrics, pageContent) }
                 } else {
                     val id = space.screens.getOrNull(index - offset) ?: space.nextScreen
                     Box(Modifier.fillMaxSize().graphicsLayer {
@@ -783,7 +789,8 @@ private fun WorkspaceSurface(
                         scaleX = zoom.scale * (.95f + .05f * visibility)
                         scaleY = scaleX
                         translationY = zoom.shift
-                    }.pageEffect(pager, index, if (metrics.ios) "slide" else ui.previewEffect ?: state.get(Preference.EFFECT), metrics, direction)) {
+                    }.pageEffect(pager, index, if (metrics.ios) "slide" else ui.previewEffect ?: state.get(Preference.EFFECT), metrics, direction)
+                        .then(pageContent)) {
                         HomePage(ui, state, catalog, id, metrics, now, weather, showingFolder?.id,
                             folderExpansion = if (metrics.ios) ({ folderMotion.plate }) else null)
                         if (gridPreview) Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {})
