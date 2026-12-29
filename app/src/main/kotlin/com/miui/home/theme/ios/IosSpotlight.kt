@@ -147,13 +147,21 @@ internal fun iosSearchFrame(
 ): IntRect {
     // UIKit springs animate the bounds and center past both endpoints. Only opacity saturates.
     val bar = searchBarSize(viewport, unit)
+    val end = minOf(indicatorY, viewport.height - keyboard - 8f * unit - bar.height * .5f)
+    if (pill == IntSize.Zero) {
+        // Without a reference view SpringBoard starts the full field just below the viewport.
+        val origin = viewport.height + bar.height * .5f
+        val center = origin + (end - origin) * docking
+        val left = (viewport.width - bar.width) / 2
+        val top = (center - bar.height * .5f).roundToInt().coerceAtLeast(0)
+        return IntRect(left, top, left + bar.width, top + bar.height)
+    }
     val stretch = pull.coerceIn(0f, .5f)
     fun interpolate(start: Float, end: Int) = start + (end - start) * expansion
     val width = interpolate(pill.width * (1f + .2f * stretch), bar.width)
         .roundToInt().coerceIn(1, viewport.width.coerceAtLeast(1))
     val height = interpolate(pill.height * (1f + .23f * stretch), bar.height)
         .roundToInt().coerceIn(1, viewport.height.coerceAtLeast(1))
-    val end = minOf(indicatorY, viewport.height - keyboard - 8f * unit - bar.height * .5f)
     val center = indicatorY + offset * unit + (end - indicatorY) * docking
     val left = (viewport.width - width) / 2
     val top = (center - height * .5f).roundToInt().coerceIn(0, (viewport.height - height).coerceAtLeast(0))
@@ -390,9 +398,12 @@ internal fun rememberIosApps(ui: Interactions, state: HomeState, catalog: Catalo
 }
 
 private fun Window.setImeAdjustment(adjust: Int) {
-    val params = attributes
-    params.softInputMode = (params.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or adjust
-    attributes = params
+    val mode = (attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or adjust
+    // Window.setSoftInputMode(0) clears the override but leaves the old flags in LayoutParams.
+    if (mode == WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED) {
+        attributes.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+    }
+    setSoftInputMode(mode)
 }
 
 @Composable
@@ -440,7 +451,8 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
     val focused = LocalWindowInfo.current.isWindowFocused
     var keyboardShown by remember { mutableStateOf(false) }
     val ink = motion.pillInk(LocalHomeInk.current)
-    val hasPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing
+    val hasPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing &&
+        motion.pillSize.width > 0 && motion.pillSize.height > 0
     val iconSize = (metrics.icon / metrics.density).dp.coerceAtMost(64.dp)
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -545,8 +557,7 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
             }
             Spacer(Modifier.height(48.dp))
         }
-        val pill = motion.pillSize.takeIf { hasPill && it.width > 0 && it.height > 0 }
-            ?: with(density) { IntSize(30.dp.roundToPx(), 30.dp.roundToPx()) }
+        val pill = if (hasPill) motion.pillSize else IntSize.Zero
         val bar = searchBarSize(metrics.size, metrics.unit)
         Box(Modifier.layout { measurable, constraints ->
             val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)

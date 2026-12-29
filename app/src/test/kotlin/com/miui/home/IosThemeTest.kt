@@ -329,6 +329,11 @@ class IosThemeTest {
         assertEquals(56.5f, narrow.width / 3f, 1f)
         assertEquals(438.5f, wide.center.y / 3f, .5f)
         assertEquals(684.5f, narrow.center.y / 3f, .5f)
+
+        val withoutPill = iosSearchFrame(viewport, IntSize.Zero, 2043f, 1014, 3f, .75f, 0f)
+        assertEquals(viewport.height, withoutPill.top)
+        assertEquals(frames.last().size, withoutPill.size)
+        assertEquals(frames.last(), iosSearchFrame(viewport, IntSize.Zero, 2043f, 1014, 3f, 0f, 1f))
     }
 
     @Test

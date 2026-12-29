@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -200,6 +201,12 @@ internal fun IosSearchAndPageIndicator(
         }
     }
     val showSearchPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing
+    val search = ui.homeSearch
+    if (showSearchPill && search != null) {
+        DisposableEffect(search) {
+            onDispose { search.pillSize = IntSize.Zero }
+        }
+    }
     val showDots = ui.editing || !showSearchPill || paging || scrubbing
     if (homePageCount <= 1 && !showSearchPill && !ui.editing) return
     val mode by animateFloatAsState(
@@ -221,7 +228,6 @@ internal fun IosSearchAndPageIndicator(
     val unit = metrics.unit / metrics.density
     val hitHeight = (44f * unit).dp
     val y = metrics.indicatorY
-    val search = ui.homeSearch
     val centered by remember(pager) { derivedStateOf { pager.currentPageOffsetFraction == 0f } }
     val ink = search?.pillInk(LocalHomeInk.current) ?: LocalHomeInk.current
     val lastHomePage = (homePageCount - 1).coerceAtLeast(0)
@@ -343,7 +349,7 @@ internal fun IosSearchAndPageIndicator(
                 IosDesktopGlass(
                     modifier = Modifier
                         .height((30f * unit).dp)
-                        .onSizeChanged { search?.pillSize = it }
+                        .onSizeChanged { if (showSearchPill) search?.pillSize = it }
                         .graphicsLayer {
                             scaleX = pillScale
                             scaleY = pillScale
