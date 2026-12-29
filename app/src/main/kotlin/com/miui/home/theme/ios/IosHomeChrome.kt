@@ -57,6 +57,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets as ComposeInsets
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -496,20 +502,34 @@ internal fun IosEditRemoveBadge(
     }
 }
 
-/** Place the full hit targets below the system-owned status bar. */
+/** Release the system touch region while editing, retaining a fallback for pinned status bars. */
 @Composable
 internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) {
     val ink = LocalHomeInk.current
     if (!ui.home.overviewMotion.inline && ui.home.overviewMotion.drag == null) {
         ui.activity.SuppressStatusBarIcons()
+        LifecycleStartEffect(Unit) {
+            val window = ui.activity.window
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            val status = WindowInsetsCompat.Type.statusBars()
+            val restore = window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.statusBars()) != false
+            val behavior = controller.systemBarsBehavior
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(status)
+            onStopOrDispose {
+                controller.systemBarsBehavior = behavior
+                if (restore) controller.show(status)
+            }
+        }
     }
     val metrics = ui.geometry
     val unit = metrics.unit / metrics.density
+    val occupied = ComposeInsets.statusBars.getTop(LocalDensity.current) / metrics.density
     val target = Modifier.size((64f * unit).dp, (44f * unit).dp)
     val button = Modifier.size((64f * unit).dp, (26f * unit).dp)
     Row(
         modifier = modifier.fillMaxWidth().padding(
-            start = (25f * unit).dp, end = (25f * unit).dp, top = (metrics.status / metrics.density).dp,
+            start = (25f * unit).dp, end = (25f * unit).dp, top = maxOf(occupied, 10f * unit).dp,
         ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,

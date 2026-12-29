@@ -908,7 +908,9 @@ fun Modifier.homeGestures(
         if (state.editing && !metrics.ios && (start.y > metrics.size.height * .84f || start.y < metrics.status + 68.dp.toPx())) {
             return@awaitEachGesture
         }
-        if (metrics.ios && state.editing && start.y < metrics.status + 44f * metrics.unit) return@awaitEachGesture
+        if (metrics.ios && state.editing && start.y < (metrics.iosMetrics?.firstIconTop ?: metrics.top) - 12f * metrics.unit) {
+            return@awaitEachGesture
+        }
         var zoom = 1f
         var horizontal = false
         var vertical = false
