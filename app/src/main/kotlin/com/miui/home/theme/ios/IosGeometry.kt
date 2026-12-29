@@ -30,16 +30,20 @@ internal fun iosPadGrid(width: Float, height: Float): Grid {
 }
 
 /** SBHDefaultIconListLayoutProvider's miniature grid in the folder icon's local pixels. */
-internal fun iosFolderSlots(size: IntSize, unit: Float, rtl: Boolean): List<Rect> {
-    // _SBHDefaultNumberOfRowsAndColumnsInFolders returns 3 on phones.
-    // configureFolderIconConfiguration only consults the icon-size bucket for four rows.
-    val scale = min(unit, min(size.width, size.height) / 45f)
-    val edge = (13f * scale).roundToInt().coerceAtLeast(1)
-    val pitch = 16f * scale
-    return List(9) { index ->
-        val column = if (rtl) 2 - index % 3 else index % 3
-        val x = ((size.width - edge) * .5f + (column - 1) * pitch).roundToInt().toFloat()
-        val y = ((size.height - edge) * .5f + (index / 3 - 1) * pitch).roundToInt().toFloat()
+internal fun iosFolderSlots(size: IntSize, unit: Float, rtl: Boolean, pad: Boolean = false): List<Rect> {
+    val count = if (pad) 4 else 3
+    // configureFolderIconConfiguration selects 11+3 at 68/76 pt and 12+3.5 at 83.5 pt.
+    val wide = pad && min(size.width, size.height) >= 80f * unit
+    val side = if (!pad) 13f else if (wide) 12f else 11f
+    val step = if (!pad) 16f else if (wide) 15.5f else 14f
+    val scale = min(unit, min(size.width, size.height) / (side + step * (count - 1)))
+    val edge = (side * scale).roundToInt().coerceAtLeast(1)
+    val pitch = step * scale
+    val midpoint = (count - 1) * .5f
+    return List(count * count) { index ->
+        val column = if (rtl) count - 1 - index % count else index % count
+        val x = ((size.width - edge) * .5f + (column - midpoint) * pitch).roundToInt().toFloat()
+        val y = ((size.height - edge) * .5f + (index / count - midpoint) * pitch).roundToInt().toFloat()
         Rect(x, y, x + edge, y + edge)
     }
 }

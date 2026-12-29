@@ -220,6 +220,12 @@ class IosThemeTest {
         assertEquals(49f, portrait.dockIconSize(7), 1f)
         assertEquals(63f, portrait.dockIconX(1, 7) - portrait.dockIconX(0, 7), 1f)
         assertEquals(980f, portrait.indicatorCenterY, 1f)
+        val slots = iosFolderSlots(IntSize(136, 136), 2f, false, pad = true)
+        assertEquals(16, slots.size)
+        assertEquals(22f, slots.first().width, 0f)
+        assertEquals(28f, slots[4].top - slots[0].top, 0f)
+        assertEquals(slots[3], iosFolderSlots(IntSize(136, 136), 2f, true, pad = true).first())
+        assertEquals(24f, iosFolderSlots(IntSize(167, 167), 2f, false, pad = true).first().width, 0f)
         assertEquals(76f, metrics(744f, 1133f, 7, true).iconSize, 0f)
         assertEquals(84f, metrics(1024f, 1366f, 7, true).iconSize, 1f)
         for (width in listOf(470f, 600f, 744f, 834f, 1024f)) {

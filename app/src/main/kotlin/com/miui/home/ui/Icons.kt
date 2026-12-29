@@ -505,7 +505,7 @@ fun FolderIcon(
 ) {
     if (metrics.ios && folder.type == ItemType.FOLDER) {
         val preview = folderPreview(folder, children, catalog, prediction)
-        IosFolderIcon(folder, preview, catalog, width, height, modifier, interaction, badges, onOpen)
+        IosFolderIcon(folder, preview, catalog, width, height, metrics, modifier, interaction, badges, onOpen)
         return
     }
     val preview = folderPreview(folder, children, catalog, prediction)

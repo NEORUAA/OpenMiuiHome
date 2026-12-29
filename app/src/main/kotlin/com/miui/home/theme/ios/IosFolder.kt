@@ -110,7 +110,7 @@ import kotlin.math.roundToInt
 
 /**
  * Compact 1x1 iOS 27.2 folder icon (`SBFolderIconImageView.applyGlass` +
- * `configureFolderIconConfiguration`: 3x3 mini-grid on Clear Liquid Glass).
+ * `configureFolderIconConfiguration` uses the same grid for the resting icon and the flight).
  */
 @Composable
 internal fun IosFolderIcon(
@@ -119,6 +119,7 @@ internal fun IosFolderIcon(
     catalog: Catalog,
     width: Dp,
     height: Dp,
+    metrics: Geometry,
     modifier: Modifier = Modifier,
     interaction: Interactions? = null,
     badges: Map<String, Int> = emptyMap(),
@@ -129,9 +130,9 @@ internal fun IosFolderIcon(
     val side = minOf(width, height)
     val radius = side * IOS_ICON_CORNER_RATIO
     val size = IntSize((width.value * density).roundToInt(), (height.value * density).roundToInt())
-    val unit = interaction?.geometry?.unit ?: density
-    val slots = remember(size, unit, rtl) { iosFolderSlots(size, unit, rtl) }
-    val preview = remember(children) { children.take(9) }
+    val unit = metrics.unit
+    val slots = remember(size, unit, rtl, metrics.tablet) { iosFolderSlots(size, unit, rtl, metrics.tablet) }
+    val preview = remember(children, slots.size) { children.take(slots.size) }
     if (interaction != null) {
         DisposableEffect(interaction, folder.id, preview, slots) {
             val positions = preview.mapIndexed { index, item -> item.id to slots[index] }.toMap()
@@ -169,7 +170,7 @@ internal fun IosFolderIcon(
  * - Continuous width / height / corner-radius morph of the Clear Liquid Glass card (NO non-uniform
  *   stretch and NO alpha fade discontinuity at close; `alpha = 1f` throughout `0..1`)
  * - Icons travel individually with strictly uniform scale (`scaleX == scaleY`) between their exact
- *   closed folder preview slots and expanded 3x3 grid cells with ZERO inner clip (only the outer
+ *   closed folder preview slots and expanded grid cells with ZERO inner clip (only the outer
  *   continuously morphing glass container clips them, both during open/close flight and page swipes)
  * - Page indicator centered inside the bottom `pageControlAreaHeight` strip of the folder card
  * - Centered `34 sp` editable folder title above the expanded card
@@ -191,7 +192,7 @@ internal fun IosFolderSurface(
     val density = metrics.density
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
-    val source = remember(folder.id, metrics.size) {
+    val source = remember(folder.id, folder.cell, metrics.size, metrics.iosMetrics) {
         val slot = ui.workspaceBounds(folder)
         (slot ?: ui.bounds[folder.id])?.takeIf { !it.isEmpty }
             ?: metrics.desktopBounds(folder, metrics.showLabel(folder))
@@ -205,16 +206,26 @@ internal fun IosFolderSurface(
     val pitch = (metrics.cellWidth / density).dp
     val screenWidth = (metrics.size.width / density).dp
     val screenHeight = (metrics.size.height / density).dp
-    // The folder uses three desktop columns and centers its page control in the bottom strip.
-    val cardWidthDp = minOf(pitch * 4f - desktopIconDp, screenWidth - (32f * unit).dp)
-    val cardHeightDp = minOf(cardWidthDp + (51f * unit).dp, screenHeight * .72f)
-    val pageControlStripDp = (31f * unit).dp
-    val horizontalPadDp = ((cardWidthDp - pitch * 3f) / 2f).coerceAtLeast(0.dp)
-    val topPadDp = (9f * unit).dp
+    val pad = metrics.tablet
+    val largePad = pad && metrics.grid.dockCapacity == 26
+    val columns = if (pad) 4 else 3
+    val capacity = columns * columns
+    // configureFloatyFolderConfiguration overrides the calculated phone bounds with
+    // a square on iPad. The caption and the page indicator live outside the icon rows.
+    val reference = if (largePad) 617.dp else 487.dp
+    val cardWidthDp = if (pad) {
+        minOf(reference, screenWidth - 32.dp, screenHeight - (metrics.status / density + 116f).dp).coerceAtLeast(1.dp)
+    } else minOf(pitch * 4f - desktopIconDp, screenWidth - (32f * unit).dp)
+    val cardHeightDp = if (pad) cardWidthDp else minOf(cardWidthDp + (51f * unit).dp, screenHeight * .72f)
+    val cardRadius = if (pad) cardWidthDp * (if (largePad) 79f else 55f) / reference.value else IOS_FOLDER_EXPANDED_RADIUS
+    val titleInset = if (pad) 15f else 23f
+    val pageControlStripDp = if (pad) 36.dp else (31f * unit).dp
+    val horizontalPadDp = if (pad) 16.dp else ((cardWidthDp - pitch * 3f) / 2f).coerceAtLeast(0.dp)
+    val topPadDp = if (pad) 16.dp else (9f * unit).dp
     val gridWidthDp = cardWidthDp - horizontalPadDp * 2
     val gridHeightDp = cardHeightDp - topPadDp - pageControlStripDp
-    val cellWidthDp = gridWidthDp / 3f
-    val cellHeightDp = gridHeightDp / 3f
+    val cellWidthDp = gridWidthDp / columns
+    val cellHeightDp = gridHeightDp / columns
     val iconDp = minOf(desktopIconDp, cellWidthDp * .82f, (cellHeightDp - (22f * unit).dp).coerceAtLeast(1.dp))
     val iconTopOffsetDp = ((cellHeightDp - iconDp - (7f * unit).dp) * .5f).coerceAtLeast(0.dp)
     val iconPx = iconDp.value * density
@@ -231,13 +242,13 @@ internal fun IosFolderSurface(
     val expandedTopPx = cardCenterY - cardHeightPx * .5f
     val gridBounds = Rect(
         expandedLeftPx + horizontalPadPx, expandedTopPx + topPadPx,
-        expandedLeftPx + cardWidthPx - horizontalPadPx, expandedTopPx + topPadPx + 3f * cellHeightPx,
+        expandedLeftPx + cardWidthPx - horizontalPadPx, expandedTopPx + topPadPx + columns * cellHeightPx,
     )
     var currentPage by remember(folder.id) { mutableIntStateOf(0) }
     // The moving clip only exposes part of a page. Drag ranks use the expanded grid.
     val zone = remember(folder.id, children, gridBounds, iconTopOffsetPx, currentPage, rtl) {
-        FolderDropZone(folder.id, 3, cellHeightPx, children, rtl, iconTopOffsetPx,
-            firstSlot = currentPage * 9, initialBounds = gridBounds)
+        FolderDropZone(folder.id, columns, cellHeightPx, children, rtl, iconTopOffsetPx,
+            firstSlot = currentPage * capacity, initialBounds = gridBounds)
     }
     DisposableEffect(ui, zone) {
         ui.folderZone = zone
@@ -248,7 +259,7 @@ internal fun IosFolderSurface(
     val closedSlotRects = remember(folder.type, source, children.size, metrics.unit, metrics.tablet, metrics.icon, density, rtl) {
         if (folder.type == ItemType.FOLDER) {
             val size = IntSize(source.width.roundToInt(), source.height.roundToInt())
-            iosFolderSlots(size, metrics.unit, rtl).map { it.translate(source.topLeft) }
+            iosFolderSlots(size, metrics.unit, rtl, pad).map { it.translate(source.topLeft) }
         } else {
             val slots = FolderSlots(
                 folder.type, source.width, source.height, children.size,
@@ -273,13 +284,13 @@ internal fun IosFolderSurface(
             else ui.drag?.takeIf { it.item.isShortcut }?.let { zone.index(it.center, it.item) }
         }
     }
-    val pages = remember(children, moving, dropIndex) {
+    val pages = remember(children, moving, dropIndex, capacity) {
         val item = ui.drag?.item
         val target = dropIndex
         val order = if (item == null || target == null) children else {
             children.filterNot { it.id == item.id }.toMutableList().apply { add(target.coerceAtMost(size), item) }
         }
-        order.chunked(9).ifEmpty { listOf(emptyList()) }
+        order.chunked(capacity).ifEmpty { listOf(emptyList()) }
     }
     val pageCount = pages.size
     val zoomPage = currentPage.coerceIn(pages.indices)
@@ -415,10 +426,10 @@ internal fun IosFolderSurface(
             closing = closing,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .width(cardWidthDp - (46f * unit).dp)
+                .width((cardWidthDp - (2f * titleInset * unit).dp).coerceAtLeast(1.dp))
                 .offset {
-                    val titleTop = (expandedTopPx - 69f * metrics.unit).roundToInt()
-                    IntOffset((expandedLeftPx + 23f * metrics.unit).roundToInt(), titleTop)
+                    val titleTop = (expandedTopPx - (if (pad) 58f else 69f) * metrics.unit).roundToInt()
+                    IntOffset((expandedLeftPx + titleInset * metrics.unit).roundToInt(), titleTop)
                 }
                 .graphicsLayer {
                     val titleProgress = motion.titlePosition.coerceIn(0f, 1f)
@@ -427,8 +438,7 @@ internal fun IosFolderSurface(
                 },
         )
 
-        // Isolate `motion.plate` reads inside `IosFolderMorphShell` so all 9 icons, labels,
-        // and page controls NEVER recompose during open/close flight (draw-phase graphicsLayer only).
+        // Keep plate-size reads out of the per-icon placement and label composition.
         IosFolderMorphShell(
             motion = motion,
             source = source,
@@ -437,6 +447,7 @@ internal fun IosFolderSurface(
             sourceRadiusDp = sourceRadiusDp,
             cardWidthDp = cardWidthDp,
             cardHeightDp = cardHeightDp,
+            expandedRadius = cardRadius,
             cardCenterX = cardCenterX,
             cardCenterY = cardCenterY,
             expandedLeftPx = expandedLeftPx,
@@ -467,11 +478,11 @@ internal fun IosFolderSurface(
                                 val miniature = previewIndex?.let { ordered[it] }?.takeUnless { it.id == moving }
                                 val face = item ?: miniature ?: continue
                                 key(pageIndex, face.id) {
-                                    val row = index / 3
-                                    val col = index % 3
+                                    val row = index / columns
+                                    val col = index % columns
                                     val previewSlot = previewIndex?.let { closedSlotRects[it] }
-                                    val destination = if (index < 9) {
-                                        folderCellBounds(gridBounds, index, 3, cellHeightPx, iconPx,
+                                    val destination = if (index < capacity) {
+                                        folderCellBounds(gridBounds, index, columns, cellHeightPx, iconPx,
                                             scroll = 0f, rtl = rtl, iconInset = iconTopOffsetPx)
                                     } else {
                                         // Additional multi-cell thumbnails retain their own relative centers.
@@ -583,6 +594,7 @@ private fun IosFolderMorphShell(
     sourceRadiusDp: Dp,
     cardWidthDp: Dp,
     cardHeightDp: Dp,
+    expandedRadius: Dp,
     cardCenterX: Float,
     cardCenterY: Float,
     expandedLeftPx: Float,
@@ -594,7 +606,7 @@ private fun IosFolderMorphShell(
     val plate = motion.plate.coerceIn(0f, 1f)
     val currentW = (sourceWidthDp.value + (cardWidthDp.value - sourceWidthDp.value) * plate).dp
     val currentH = (sourceHeightDp.value + (cardHeightDp.value - sourceHeightDp.value) * plate).dp
-    val currentRadius = (sourceRadiusDp.value + (IOS_FOLDER_EXPANDED_RADIUS.value - sourceRadiusDp.value) * plate).dp
+    val currentRadius = (sourceRadiusDp.value + (expandedRadius.value - sourceRadiusDp.value) * plate).dp
     val currentCenterX = source.center.x + (cardCenterX - source.center.x) * plate
     val currentCenterY = source.center.y + (cardCenterY - source.center.y) * plate
     val currentLeftPx = currentCenterX - currentW.value * density * 0.5f
