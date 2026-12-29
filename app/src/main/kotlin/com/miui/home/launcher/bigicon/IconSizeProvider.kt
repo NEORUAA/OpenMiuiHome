@@ -109,7 +109,7 @@ class IconSizeProvider : HomeProvider() {
             }
             "getResourceInUse" -> {
                 if (!trustedCaller()) return null
-                val layouts = state.savedLayouts + (state.mode to state.workspace)
+                val layouts = state.savedLayouts + (state.layoutKey to state.workspace)
                 val data = JSONObject().apply {
                     put("mode", state.mode)
                     put("desktop", resources(layouts["desktop"]))

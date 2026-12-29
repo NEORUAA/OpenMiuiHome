@@ -38,7 +38,9 @@ import com.miui.home.theme.ios.iosDeckTitleAlpha
 import com.miui.home.theme.ios.iosGenieAmountY
 import com.miui.home.theme.ios.iosGenieRowResponse
 import com.miui.home.theme.ios.iosOpenResponse
+import com.miui.home.theme.ios.iosFolderSlots
 import com.miui.home.theme.ios.iosStackWidgetScale
+import com.miui.home.theme.ios.withIosLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -101,14 +103,65 @@ class IosThemeTest {
     }
 
     @Test
+    fun iosLayoutRoundTripsOverflowAndEditsWithoutChangingTheProviderLayout() {
+        val primary = Workspace(
+            Grid(5, 7), listOf(1L),
+            listOf(
+                Item(1L, "Folder", type = ItemType.LARGE_FOLDER, spanX = 2, spanY = 2),
+                Item(2L, "Child", cell = Cell(-1, 0, 0, 1L)),
+                Item(3L, "Stack", type = ItemType.STACK, cell = Cell(1, 3, 5), spanX = 2, spanY = 2),
+                Item(4L, "Clock", type = ItemType.WIDGET, widgetId = 42, cell = Cell(-1, 0, 0, 3)),
+                Item(5L, "Weather", type = ItemType.WIDGET, widgetId = 45, cell = Cell(-1, 1, 0, 3)),
+            ) + (0..4).map { Item(6L + it, "Dock", cell = Cell(0, it, 0, HOTSEAT)) } +
+                (0..29).map { Item(11L + it, "App") },
+        ).arrange()
+        val state = HomeState(primary, mapOf(Preference.APPEARANCE to "ios", Preference.SPEED to "2"))
+            .selectStackWidget(3, 5)
+        val ios = state.withIosLayout()
+        val layout = ios.workspace
+        assertEquals(Grid(4, 6, 4), layout.grid)
+        assertEquals(4, layout.children(HOTSEAT).size)
+        assertEquals(primary.items.map { it.id }.sorted(), layout.items.map { it.id }.sorted())
+        assertTrue(layout.items.filter { it.onDesktop }.all { it.fits(layout.grid) })
+        assertEquals(ItemType.FOLDER, layout.items.single { it.id == 1L }.type)
+        assertEquals(primary.children(1), layout.children(1))
+        assertEquals(primary.children(3), layout.children(3))
+        assertEquals(5L, ios.stackTop(3)?.id)
+        assertEquals(1f, ios.durationScale)
+        val changed = ios.copy(workspace = layout.rename(1, "Work")).selectStackWidget(3, 4)
+        val stored = changed.primaryLayout()
+        assertEquals(primary, stored.workspace)
+        assertEquals(changed, stored.withIosLayout())
+        val restored = requireNotNull(changed.setting(Preference.APPEARANCE, "miuix"))
+        assertEquals(primary, restored.workspace)
+        assertEquals(5L, restored.stackTop(3)?.id)
+        assertEquals(.75f, restored.durationScale)
+        assertEquals("Work", restored.savedLayouts.getValue("ios:desktop").items.single { it.id == 1L }.title)
+        val libraryOnly = requireNotNull(changed.setting(Preference.IOS_ADD_TO_HOME, "false"))
+        assertFalse(libraryOnly.addsNewApps())
+        assertTrue(libraryOnly.addsNewApps("desktop"))
+        assertTrue(libraryOnly.addsNewApps("drawer"))
+    }
+
+    @Test
     fun iosDesktopMetricsFollowsIconBucketsAndConcentricDock() {
         val unit = 3f
         val compact = IosDesktopMetrics.compute(
             size = IntSize((375 * unit).toInt(), (812 * unit).toInt()),
-            unit = unit, statusBar = (47 * unit).toInt(), navigationBar = (24 * unit).toInt(),
+            unit = unit, statusBar = (50 * unit).toInt(), navigationBar = 0,
             columns = 4, rows = 6, displayCornerRadiusPx = 44f * unit,
         )
-        assertEquals(60f * unit, compact.iconSize, 0.5f)
+        assertEquals(64f * unit, compact.iconSize, 0.5f)
+        val slots = iosFolderSlots(IntSize(192, 192), unit, false)
+        assertEquals(39f, slots.first().width, 0f)
+        assertEquals(48f, slots[1].left - slots[0].left, 0f)
+        assertEquals(29f, slots.first().left, 0f)
+        assertEquals(slots[2], iosFolderSlots(IntSize(192, 192), unit, true).first())
+        assertEquals(201f, compact.firstIconTop, .5f)
+        assertEquals(285f, compact.rowHeight, .5f)
+        assertEquals(477f, compact.smallWidgetWidth, 1f)
+        assertEquals(2043f, compact.indicatorCenterY, 1f)
+        assertEquals(2126f, compact.dockRect.top, 1f)
         assertEquals(compact.iconSize * IOS_ICON_CORNER_RATIO, compact.iconCornerRadius, 0.01f)
 
         val standard = IosDesktopMetrics.compute(
@@ -117,11 +170,7 @@ class IosThemeTest {
             columns = 4, rows = 6, displayCornerRadiusPx = 55f * unit,
         )
         assertEquals(64f * unit, standard.iconSize, 0.5f)
-        val expectedConcentric = maxOf(
-            55f * unit - 12f * unit,
-            standard.iconSize * IOS_ICON_CORNER_RATIO + standard.dockInnerPadding,
-        ).coerceAtMost(standard.dockRect.height * 0.5f)
-        assertEquals(expectedConcentric, standard.dockCornerRadius, 0.01f)
+        assertEquals(41f * unit, standard.dockCornerRadius, .5f)
 
         val large = IosDesktopMetrics.compute(
             size = IntSize((430 * unit).toInt(), (932 * unit).toInt()),
@@ -139,16 +188,24 @@ class IosThemeTest {
         assertEquals(gesture.dockRect.left, (393 * unit) - gesture.dockRect.right, 0.5f)
         assertEquals(gesture.dockRect.left, (852 * unit) - gesture.dockRect.bottom, 0.5f)
 
-        // Dock icons are symmetric and horizontally aligned with all 4 desktop columns.
+        // The modern dock keeps its additional icon inset even with empty slots.
         val x0 = standard.dockIconX(0, 4)
         val x3 = standard.dockIconX(3, 4)
         assertEquals(standard.dockRect.center.x, (x0 + x3) * 0.5f, 0.1f)
         assertEquals(standard.dockRect.center.x, standard.dockIconX(0, 1), 0.01f)
-        for (col in 0 until 4) {
-            val desktopCenterX = standard.gridLeft + (col + 0.5f) * standard.cellWidth
-            assertEquals(standard.dockIconX(col, 4), desktopCenterX, 0.5f)
-        }
+        assertEquals(standard.firstIconLeft + 19f + standard.iconSize / 2, x0, .5f)
         assertTrue(standard.dockIconSize(5) <= standard.iconSize)
+
+        val phone = IosDesktopMetrics.compute(IntSize(1206, 2622), 3f, 186, 0, 4, 6, 186f)
+        assertEquals(91f, phone.firstIconLeft, .5f)
+        assertEquals(270f, phone.firstIconTop, .5f)
+        assertEquals(301f, phone.rowHeight, .5f)
+        assertEquals(493f, phone.smallWidgetWidth, 1f)
+        assertEquals(51f, phone.dockRect.left, .5f)
+        assertEquals(2261f, phone.dockRect.top, .5f)
+        assertEquals(117f, phone.dockCornerRadius, .5f)
+        assertEquals(471f, phone.dockIconX(0, 2), .5f)
+        assertEquals(2156f, phone.indicatorCenterY, .5f)
     }
 
     @Test

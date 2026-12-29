@@ -2,18 +2,77 @@ package com.miui.home.theme.ios
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
+import com.miui.home.model.Grid
+import com.miui.home.model.HomeState
+import com.miui.home.model.Item
+import com.miui.home.model.ItemType
+import com.miui.home.model.Preference
+import com.miui.home.model.Workspace
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/**
- * Pure iOS 27.2 (`SpringBoardHome`) phone geometry derived from `SBHDefaultIconListLayoutProvider`
- * and `_SBHDefaultDockMetricsWithHorizontalListInset`.
- *
- * Uses the host workspace's column/row count without mutating persisted coordinates so switching
- * back to `miuix` preserves every item, folder, widget, and stack unchanged.
- */
+private val phoneGrid = Grid(4, 6, dockCapacity = 4)
+
+/** SBHDefaultIconListLayoutProvider's miniature grid in the folder icon's local pixels. */
+internal fun iosFolderSlots(size: IntSize, unit: Float, rtl: Boolean): List<Rect> {
+    // _SBHDefaultNumberOfRowsAndColumnsInFolders returns 3 on phones.
+    // configureFolderIconConfiguration only consults the icon-size bucket for four rows.
+    val scale = min(unit, min(size.width, size.height) / 45f)
+    val edge = (13f * scale).roundToInt().coerceAtLeast(1)
+    val pitch = 16f * scale
+    return List(9) { index ->
+        val column = if (rtl) 2 - index % 3 else index % 3
+        val x = ((size.width - edge) * .5f + (column - 1) * pitch).roundToInt().toFloat()
+        val y = ((size.height - edge) * .5f + (index / 3 - 1) * pitch).roundToInt().toFloat()
+        Rect(x, y, x + edge, y + edge)
+    }
+}
+
+/** The primary coordinates stay in favorites. Only the themed copy is edited on this surface. */
+internal fun HomeState.withIosLayout(): HomeState {
+    val key = "$appearance:$mode"
+    if (layoutOverride != null || key !in Preference.appearanceLayouts) return this
+    val saved = savedLayouts[key]
+    val projected = when {
+        saved == null -> workspace.iosPhoneGrid()
+        // The persistent grid format stores columns and rows only.
+        saved.grid.columns == phoneGrid.columns && saved.grid.rows == phoneGrid.rows ->
+            saved.copy(grid = phoneGrid).arrange()
+        else -> saved
+    }
+    var updated = preferences
+    if (saved == null) {
+        val prefix = "widget_stack_top_id_${mode}_"
+        for ((name, value) in preferences) {
+            if (name.startsWith(prefix)) updated = updated + ("widget_stack_top_id_${key}_${name.removePrefix(prefix)}" to value)
+        }
+    }
+    return copy(
+        workspace = projected,
+        preferences = updated,
+        savedLayouts = savedLayouts - key + (mode to workspace),
+        layoutOverride = key,
+    )
+}
+
+private fun Workspace.iosPhoneGrid(): Workspace {
+    // Keep bindings and container IDs intact, including legacy widgets that require a wider grid.
+    if (items.any { it.isWidget && !it.isSyncClock && (it.spanX > phoneGrid.columns || it.spanY > phoneGrid.rows) }) {
+        return this
+    }
+    val compact = items.map { item ->
+        when {
+            item.expandedFolder -> item.copy(type = ItemType.FOLDER, spanX = 1, spanY = 1)
+            item.isLargeIcon -> item.copy(spanX = 1, spanY = 1, attributes = item.attributes - "iconType")
+            else -> item
+        }
+    }
+    val reflow = grid.columns != phoneGrid.columns || grid.rows != phoneGrid.rows || compact != items
+    return copy(grid = phoneGrid, items = compact).arrange(compact = reflow).trimPages()
+}
+
 internal data class IosDesktopMetrics(
     val iconSize: Float,
     val cellWidth: Float,
@@ -23,43 +82,39 @@ internal data class IosDesktopMetrics(
     val dockRect: Rect,
     val dockCornerRadius: Float,
     val dockInnerPadding: Float,
-    val dockCenterY: Float,
     val indicatorCenterY: Float,
     val labelSizePx: Float,
     val labelGapPx: Float,
+    val firstIconTop: Float,
+    val widgetOvershoot: Float,
 ) {
     val iconCornerRadius: Float get() = iconSize * IOS_ICON_CORNER_RATIO
+    val dockCenterY: Float get() = dockRect.center.y
+    val firstIconLeft: Float get() = gridLeft + (cellWidth - iconSize) * .5f
+    val smallWidgetWidth: Float get() = cellWidth + iconSize + widgetOvershoot
+
+    fun desktopBounds(item: Item): Rect {
+        val extra = if (item.spanX > 1) widgetOvershoot else 0f
+        val x = firstIconLeft + item.cell.x * cellWidth - extra * .5f
+        val y = firstIconTop + item.cell.y * rowHeight
+        val width = (item.spanX - 1) * cellWidth + iconSize + extra
+        val height = (item.spanY - 1) * rowHeight + iconSize
+        return Rect(x, y, x + width, y + height)
+    }
 
     fun dockIconX(index: Int, count: Int): Float {
-        val slots = count.coerceAtLeast(1)
-        val innerLeft = dockRect.left + dockInnerPadding
-        val innerWidth = (dockRect.width - dockInnerPadding * 2f).coerceAtLeast(iconSize)
-        if (slots == 1) return dockRect.center.x
-        val step = if (slots <= 4) {
-            (innerWidth - iconSize) / (slots - 1).coerceAtLeast(1)
-        } else {
-            innerWidth / slots
-        }
-        return if (slots <= 4) {
-            innerLeft + iconSize * 0.5f + index * step
-        } else {
-            innerLeft + (index + 0.5f) * step
-        }
+        val slots = max(count, phoneGrid.dockCapacity)
+        val span = dockRect.width - dockInnerPadding * 2f - dockIconSize(count)
+        val step = span.coerceAtLeast(0f) / (slots - 1)
+        return dockRect.center.x + (index - (count - 1) / 2f) * step
     }
 
     fun dockIconSize(count: Int): Float {
-        val slots = count.coerceAtLeast(1)
-        if (slots <= 4) return iconSize
-        val innerWidth = (dockRect.width - dockInnerPadding * 2f).coerceAtLeast(1f)
-        val maxFit = (innerWidth - (slots - 1) * 8f) / slots
-        return min(iconSize, maxFit.coerceAtLeast(1f))
+        if (count <= phoneGrid.dockCapacity) return iconSize
+        return min(iconSize, (dockRect.width - dockInnerPadding * 2f) / count * .9f).coerceAtLeast(1f)
     }
 
     companion object {
-        /**
-         * Resolves iOS 27.2 phone metrics (`SBHDefaultIconSizeBucket`: 56 / 60 / 64 / 68 pt)
-         * and concentric Dock platter geometry (`_SBHDefaultDockMetricsWithHorizontalListInset`).
-         */
         fun compute(
             size: IntSize,
             unit: Float,
@@ -69,68 +124,89 @@ internal data class IosDesktopMetrics(
             rows: Int,
             displayCornerRadiusPx: Float = 44f * unit,
         ): IosDesktopMetrics {
-            val widthDp = size.width / unit.coerceAtLeast(1f)
-            val baseIconDp = when {
-                widthDp >= 428f -> 68f
-                widthDp >= 388f -> 64f
-                widthDp >= 360f -> 60f
+            val width = size.width.toFloat()
+            val height = (size.height - navigationBar).coerceAtLeast(1).toFloat()
+            val widthDp = width / unit
+            val radiusDp = displayCornerRadiusPx / unit
+            val wideCorners = radiusDp >= 58f
+            val modern = radiusDp >= 52f
+            val iconDp = when {
+                widthDp >= 418f -> 68f
+                widthDp >= 374f -> 64f
+                widthDp >= 350f -> 60f
                 else -> 56f
             }
-            val dockSideMargin = 12f * unit
-            val dockBottomMargin = if (navigationBar > 0) navigationBar + 8f * unit else dockSideMargin
-            val dockInnerPad = (baseIconDp * 0.235f * unit).coerceIn(13f * unit, 16f * unit)
-            val firstIconLeft = dockSideMargin + dockInnerPad
-            val innerSpan = (size.width - firstIconLeft * 2f).coerceAtLeast(1f)
-
-            val safeCols = columns.coerceAtLeast(1)
-            val safeRows = rows.coerceAtLeast(1)
-            val maxIconForCols = if (safeCols <= 4) {
-                (innerSpan / safeCols) * 0.80f
-            } else {
-                (innerSpan - (safeCols - 1) * 10f * unit) / safeCols
+            val sideDp = when {
+                wideCorners && widthDp >= 400f -> 17f
+                widthDp >= 418f || modern && widthDp < 388f -> 14f
+                widthDp >= 388f -> 12f
+                widthDp < 350f -> 8f
+                else -> 10f
             }
-            val iconSize = floor(min(baseIconDp * unit, maxIconForCols)).coerceAtLeast(1f)
-            val colSpacing = if (safeCols > 1) {
-                ((innerSpan - safeCols * iconSize) / (safeCols - 1)).coerceAtLeast(0f)
-            } else 0f
-            val cellWidth = iconSize + colSpacing
-            // Align desktop column 0 and last column flush with the Dock's outer icons.
-            val gridLeft = firstIconLeft - colSpacing * 0.5f
+            val usable = (height - statusBar).coerceAtLeast(1f)
+            // Short windows need a smaller vertical scale to reserve the label and search lanes.
+            val verticalUnit = min(unit, usable / ((iconDp + 22f) * rows + iconDp + 146f))
+            val side = (sideDp * verticalUnit).roundToInt().toFloat()
+            val maxByWidth = (width - (columns + 1) * 12f * unit) / columns
+            val icon = min(iconDp * verticalUnit, maxByWidth)
+                .roundToInt().coerceAtLeast(1).toFloat()
 
-            val dockHeight = iconSize + dockInnerPad * 2f
-            val dockBottom = size.height - dockBottomMargin
-            val dockTop = dockBottom - dockHeight
-            val dockRect = Rect(dockSideMargin, dockTop, size.width - dockSideMargin, dockBottom)
+            // SBHCalculateHorizontalInsetWithDynamicMargins and the pixel-rounded inter-column gap.
+            val listInset = ((width - columns * icon) * 1.04f / (columns + 1)).roundToInt().toFloat()
+            val gap = ((width - listInset * 2f - icon * columns) / (columns - 1).coerceAtLeast(1)).coerceAtLeast(0f)
+            val cell = icon + gap
+            val extraInset = if (wideCorners || modern && widthDp < 414f) (icon * .1f).roundToInt().toFloat() else 0f
+            val pad = (listInset + extraInset - side).coerceIn(0f, 24f * verticalUnit)
+            val dockBottom = height - side
+            val dock = Rect(side, dockBottom - icon - 2f * pad, width - side, dockBottom)
+            val adjustment = when {
+                wideCorners -> 6f
+                modern -> 2f
+                else -> 0f
+            }
+            val concentric = max(displayCornerRadiusPx - side, icon * IOS_ICON_CORNER_RATIO + listInset - side)
+            val radius = (concentric - adjustment * unit).coerceIn(0f, dock.height * .5f)
+            val label = min(12f * verticalUnit, icon * .22f)
+            val caption = label * 1.66f
+            val topPadding = when {
+                wideCorners -> 28f
+                modern -> 21f
+                widthDp < 388f -> 17f
+                else -> 20f
+            }
+            val top = statusBar + topPadding * verticalUnit
+            val pillMargin = if (wideCorners) 20f else 12.667f
+            val indicator = dock.top - (15f + pillMargin) * verticalUnit
 
-            // Concentric Dock corner radius from _SBHDefaultDockMetricsWithHorizontalListInset (0x1f8790b1c):
-            // max(displayCornerRadius - dockHorizontalInset, iconSize * 0.26 + dockInnerPad)
-            val concentricDisplay = (displayCornerRadiusPx - dockSideMargin).coerceAtLeast(0f)
-            val concentricIcon = iconSize * IOS_ICON_CORNER_RATIO + dockInnerPad
-            val dockCornerRadius = min(dockHeight * 0.5f, max(concentricDisplay, concentricIcon))
-
-            val searchAreaHeight = 44f * unit
-            val topInset = statusBar + 18f * unit
-            val gridBottomLimit = dockTop - searchAreaHeight
-            val availableGridHeight = (gridBottomLimit - topInset).coerceAtLeast(iconSize * safeRows)
-            val idealRowHeight = iconSize + 30f * unit
-            val rowHeight = min(idealRowHeight, availableGridHeight / safeRows)
-            val gridHeight = rowHeight * safeRows
-            val gridTop = topInset + ((availableGridHeight - gridHeight) * 0.35f).coerceAtLeast(0f)
-            val indicatorCenterY = (gridTop + gridHeight + dockTop) * 0.5f
-
+            // SBHDefaultWidgetOvershootForOrientation widens each edge by 6% of one icon.
+            val fullOvershoot = (icon * .06f).roundToInt() * 2f
+            val pitch = icon + floor(gap)
+            val available = (dock.top - top).coerceAtLeast(1f)
+            val occupancy = ((rows - 1) * (pitch + fullOvershoot) + icon) / available
+            val overshoot = when {
+                occupancy >= .95f -> 0f
+                occupancy >= .90f -> (fullOvershoot * .25f).roundToInt() * 2f
+                else -> fullOvershoot
+            }
+            val rowLimit = (indicator - 22f * verticalUnit - top - icon - caption) / (rows - 1).coerceAtLeast(1)
+            // Distribute only the extra height of displays taller than the phone reference canvas.
+            val surplus = (height - width * (874f / 402f)).coerceAtLeast(0f) / (rows + 1)
+            val row = min(pitch + overshoot + surplus, rowLimit).coerceAtLeast(1f)
+            val firstTop = top + min(surplus, (rowLimit - row).coerceAtLeast(0f))
             return IosDesktopMetrics(
-                iconSize = iconSize,
-                cellWidth = cellWidth,
-                rowHeight = rowHeight,
-                gridLeft = gridLeft,
-                gridTop = gridTop,
-                dockRect = dockRect,
-                dockCornerRadius = dockCornerRadius,
-                dockInnerPadding = dockInnerPad,
-                dockCenterY = dockRect.center.y,
-                indicatorCenterY = indicatorCenterY,
-                labelSizePx = 12f * unit,
-                labelGapPx = (4f * unit).roundToInt().toFloat(),
+                iconSize = icon,
+                cellWidth = cell,
+                rowHeight = row,
+                gridLeft = listInset - gap * .5f,
+                gridTop = firstTop - (row - icon - caption) * .5f,
+                dockRect = dock,
+                dockCornerRadius = radius.roundToInt().toFloat(),
+                dockInnerPadding = pad,
+                indicatorCenterY = indicator,
+                labelSizePx = label,
+                labelGapPx = label / 3f,
+                firstIconTop = firstTop,
+                widgetOvershoot = overshoot,
             )
         }
     }

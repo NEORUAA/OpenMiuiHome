@@ -128,7 +128,9 @@ class HomeDatabase(private val storage: Context) : SQLiteOpenHelper(storage, "op
                 db.rawQuery("SELECT mode,grid,defaultScreen FROM saved_layouts", null).use { cursor ->
                     while (cursor.moveToNext()) {
                         val mode = cursor.getString(0)
-                        if (mode !in Preference.choices.getValue(Preference.MODE) && mode != LAPTOP && mode != LAPTOP_APPS) continue
+                        val modes = Preference.choices.getValue(Preference.MODE)
+                        if (mode !in modes && mode != LAPTOP && mode != LAPTOP_APPS &&
+                            mode !in Preference.appearanceLayouts) continue
                         val savedGrid = Grid.parse(cursor.getString(1)) ?: continue
                         put(mode, readLayout(db, gridForMode(savedGrid, mode), cursor.getLong(2), mode))
                     }
@@ -380,7 +382,7 @@ class HomeDatabase(private val storage: Context) : SQLiteOpenHelper(storage, "op
     }
 
     fun save(before: HomeState?, after: HomeState) {
-        writableDatabase.transaction { writeChanges(before, after) }
+        writableDatabase.transaction { writeChanges(before?.primaryLayout(), after.primaryLayout()) }
     }
 
     private fun SQLiteDatabase.writeChanges(before: HomeState?, after: HomeState) {
@@ -430,7 +432,7 @@ class HomeDatabase(private val storage: Context) : SQLiteOpenHelper(storage, "op
         SQLiteDatabase.openOrCreateDatabase(destination, null).use { output ->
             output.transaction {
                 onCreate(this)
-                writeChanges(null, state)
+                writeChanges(null, state.primaryLayout())
                 version = VERSION
             }
         }

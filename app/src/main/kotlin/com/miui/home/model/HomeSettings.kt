@@ -4,6 +4,7 @@ object Preference {
     const val APPEARANCE = "appearance_style"
     const val IOS_SHOW_SEARCH = "ios_show_home_search"
     const val IOS_LIBRARY_BADGES = "ios_badges_in_app_library"
+    const val IOS_ADD_TO_HOME = "ios_add_to_home"
     const val MODE = "launcher_mode"
     internal const val BEFORE_SIMPLE = "mode_before_simple"
     const val NO_WORD = "no_word_model"
@@ -38,6 +39,7 @@ object Preference {
 
     val taskStyles = listOf("vertical", "horizontal", "stack")
     val tabletTaskStyles = taskStyles.take(2)
+    internal val appearanceLayouts = setOf("ios:desktop", "ios:drawer")
     val pageEffects = linkedMapOf(
         "1" to "slide", "2" to "fade", "3" to "carousel", "5" to "page",
         "7" to "stack", "8" to "rotate", "4" to "cube",
@@ -61,7 +63,7 @@ object Preference {
         DRAWER_CATEGORIES to true, SHOW_SUGGESTIONS to true, ADD_TO_HOME to true,
         COLOR_FILTER to false, COLOR_ANIMATION to false,
         BADGES to true, AUTO_SEARCH to false, MEMORY to false, DOCK_ASSISTANT to true, DOCK_SEARCH to true,
-        IOS_SHOW_SEARCH to true, IOS_LIBRARY_BADGES to false,
+        IOS_SHOW_SEARCH to true, IOS_LIBRARY_BADGES to false, IOS_ADD_TO_HOME to true,
     )
 }
 
@@ -69,13 +71,31 @@ data class HomeState(
     val workspace: Workspace,
     val preferences: Map<String, String> = emptyMap(),
     val savedLayouts: Map<String, Workspace> = emptyMap(),
+    internal val layoutOverride: String? = null,
 ) {
     val appearance get() = get(Preference.APPEARANCE)
     val iosAppearance get() = appearance == "ios"
     val mode get() = get(Preference.MODE)
     val drawer get() = mode == "drawer"
     val laptop get() = mode == LAPTOP
-    private fun stackKey(id: Long) = "widget_stack_top_id_${mode}_$id"
+    internal val layoutKey get() = layoutOverride ?: mode
+    private fun stackKey(id: Long) = "widget_stack_top_id_${layoutKey}_$id"
+
+    // The provider, backups and system preferences always see the primary layout.
+    internal fun primaryLayout(): HomeState {
+        val key = layoutOverride ?: return this
+        return copy(
+            workspace = savedLayouts.getValue(mode),
+            savedLayouts = savedLayouts - mode + (key to workspace),
+            layoutOverride = null,
+        )
+    }
+
+    internal fun addsNewApps(layout: String = layoutKey): Boolean = when {
+        layout in Preference.appearanceLayouts -> enabled(Preference.IOS_ADD_TO_HOME)
+        layout == "drawer" -> enabled(Preference.ADD_TO_HOME)
+        else -> true
+    }
 
     fun stackTop(id: Long, members: List<Item> = workspace.children(id)): Item? {
         val selected = preferences[stackKey(id)]?.toLongOrNull()
@@ -91,7 +111,7 @@ data class HomeState(
     }
 
     internal fun clearMissingStackSelections(): HomeState {
-        val prefix = "widget_stack_top_id_${mode}_"
+        val prefix = "widget_stack_top_id_${layoutKey}_"
         val missing = preferences.filter { (key, value) ->
             if (!key.startsWith(prefix)) return@filter false
             val stackId = key.removePrefix(prefix).toLongOrNull()
@@ -133,7 +153,7 @@ data class HomeState(
     }
 
     val hidden by lazy(LazyThreadSafetyMode.PUBLICATION) { entries(Preference.HIDDEN) }
-    val durationScale get() = when (get(Preference.SPEED)) {
+    val durationScale get() = if (layoutOverride != null) 1f else when (get(Preference.SPEED)) {
         "1" -> .86f
         "2" -> .75f
         else -> 1f
@@ -192,11 +212,14 @@ data class HomeState(
     }
 
     fun updateLayouts(transform: (String, Workspace) -> Workspace) = copy(
-        workspace = transform(mode, workspace),
+        workspace = transform(layoutKey, workspace),
         savedLayouts = savedLayouts.mapValues { (mode, layout) -> transform(mode, layout) }
     )
 
     fun setting(key: String, value: String): HomeState? {
+        if (layoutOverride != null && (key == Preference.MODE || key == Preference.APPEARANCE || key == Preference.GRID)) {
+            return primaryLayout().setting(key, value)
+        }
         if (laptop && (key == Preference.MODE || key == Preference.GRID)) return null
         if (key !in Preference.toggles && key !in Preference.choices && key !in setOf(
                 Preference.GRID, Preference.SCALE, Preference.DRAWER_ALPHA)) return null

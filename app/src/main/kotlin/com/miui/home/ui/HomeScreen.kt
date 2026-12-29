@@ -83,7 +83,7 @@ fun HomeScreen(activity: Launcher) {
         }
         return
     }
-    val ui = remember(activity, data.laptop) { Interactions(activity) }
+    val ui = remember(activity, data.laptop, data.layoutOverride) { Interactions(activity) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val available = IntSize(constraints.maxWidth, constraints.maxHeight)
         if (activity is SecondaryDisplayLauncher) {
