@@ -518,7 +518,7 @@ internal fun IosEditOverlayBar(
             modifier = Modifier.size(width = 58.dp, height = 30.dp),
             shape = ContinuousCapsule,
             material = NavigationGlassMaterial.Clear,
-            onClick = { ui.panel = Panel.WIDGETS },
+            onClick = ui::openWidgetPicker,
         ) {
             SfIcon(
                 systemName = "plus",

@@ -355,6 +355,10 @@ class Interactions internal constructor(
         }
     }
 
+    fun openWidgetPicker() {
+        if (!activity.assistantWidgets.openPicker()) panel = Panel.WIDGETS
+    }
+
     fun select(item: Item) {
         home.haptics.play(HomeHaptics.Effect.SELECT)
         selected = if (item.id in selected) selected - item.id else selected + item.id

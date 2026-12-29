@@ -299,9 +299,8 @@ private fun EditEntries(ui: Interactions) {
                 EditButton(R.string.wallpaper_effect, "wallpaper_effect", MiuixIcons.Symbol.Theme.toImageVector(), slot, size) {
                     ui.activity.wallpaper(true)
                 }
-                EditButton(R.string.widget, "widget_pick_add", MiuixIcons.Symbol.Widget.toImageVector(), slot, size) {
-                    if (!ui.activity.assistantWidgets.openPicker()) ui.panel = Panel.WIDGETS
-                }
+                EditButton(R.string.widget, "widget_pick_add", MiuixIcons.Symbol.Widget.toImageVector(),
+                    slot, size, ui::openWidgetPicker)
                 EditButton(R.string.home_settings, "setting", MiuixIcons.Symbol.Settings.toImageVector(), slot, size) {
                     ui.panel = Panel.SETTINGS
                 }
