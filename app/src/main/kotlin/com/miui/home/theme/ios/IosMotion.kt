@@ -60,14 +60,13 @@ internal const val IOS_DECK_TOUCHED_SHADOW_RADIUS_DP = 50f
 internal const val IOS_DECK_SHADOW_ALPHA = 0.18f
 internal const val IOS_DECK_TOUCHED_SHADOW_ALPHA = 0.22f
 internal const val IOS_DECK_TOUCHED_SCALE = 1.03f
-internal const val IOS_DECK_SNAP_STIFFNESS = 349.68f
 internal const val IOS_DECK_KILL_STIFFNESS = 631.65f
 internal const val IOS_DECK_TOUCH_DAMPING = 0.975f
 internal const val IOS_DECK_TOUCH_STIFFNESS = 322.3f
 internal const val IOS_DECK_DECELERATION = .993f
 
 /** BSUIConstrainValueWithRubberBand uses the same interval interpolator in both directions. */
-private fun iosRubberBand(distance: Float, range: Float): Float =
+internal fun iosRubberBand(distance: Float, range: Float): Float =
     range * (1f - 1f / (1f + distance * .55f / range))
 
 internal fun iosHomeGestureScale(distance: Float): Float = 1f - iosRubberBand(2f * distance.coerceAtLeast(0f), .145f)

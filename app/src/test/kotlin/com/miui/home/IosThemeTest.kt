@@ -25,6 +25,7 @@ import com.miui.home.theme.ios.IOS_DECK_HEADER_HEIGHT_DP
 import com.miui.home.theme.ios.IOS_DECK_STYLE
 import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
 import com.miui.home.theme.ios.GenieAnimation
+import com.miui.home.theme.ios.IosDeckDrag
 import com.miui.home.theme.ios.IosGlass
 import com.miui.home.theme.ios.IosStackPosition
 import com.miui.home.theme.ios.GenieRect
@@ -372,6 +373,48 @@ class IosThemeTest {
         val fling = RecentFling(deck, start = 1f, pixelsPerSecond = 2600f, lastPage = 3)
         assertTrue(fling.target in 0f..3f)
         assertEquals(fling.target, fling.position(fling.duration), 1e-3f)
+    }
+
+    @Test
+    fun deckKeepsTheGrabbedCardUnderTheFingerAndQuantizesAfterRelease() {
+        val deck = RecentLayout(IOS_DECK_STYLE, 375f, 812f, 1f)
+        fun edge(index: Int, page: Float): Float {
+            val depth = deck.depth(index.toFloat(), page, 8)
+            return (deck.width - deck.cardWidth * deck.magnification(depth)) / 2f +
+                deck.shift(index.toFloat(), page, depth)
+        }
+
+        // Same home entry, pan, hold and reversal as the phone recording.
+        val drag = IosDeckDrag(deck, 7, 0f, 80f, 95f, 0L)
+        assertEquals(0f, drag.move(95f, 0L), .001f)
+        val mid = drag.move(196f, 275L)
+        assertEquals(158f, edge(0, mid), 3f)
+        val held = drag.move(300f, 560L)
+        assertEquals(262.5f, edge(0, held), 3f)
+        assertEquals(76.5f, edge(1, held), 2f)
+        assertEquals(0f, drag.releaseSpeed(300f, 920L))
+        assertEquals(mid, drag.move(196f, 1210L), .001f)
+        val reversed = drag.move(80f, 1530L)
+        assertTrue(reversed < 0f)
+        assertEquals(0f, RecentFling(deck, reversed, 0f, 7).target)
+
+        // The partially exposed second card has much higher scroll gain.
+        val exposed = IosDeckDrag(deck, 7, 0f, 34f, 48f, 0L)
+        val back = exposed.move(275f, 460L)
+        assertEquals(231f, edge(1, back), 4f)
+        assertTrue(back > held)
+
+        val short = IosDeckDrag(deck, 7, 0f, 140f, 151f, 0L)
+        val after = short.move(180f, 260L)
+        val forward = RecentFling(deck, after, 0f, 7, short.direction)
+        assertEquals(deck.pageForIndex(1, 8), forward.target, .001f)
+        assertEquals(after, forward.position(0f), .001f)
+        assertEquals(209.5f, edge(0, forward.position(.2f)), 8f)
+        assertEquals(forward.target, forward.position(forward.duration), .001f)
+        assertEquals(0f, RecentFling(deck, after, 0f, 7, -1f).target)
+        val single = IosDeckDrag(deck, 0, 0f, 100f, 112f, 0L).move(200f, 220L)
+        assertTrue(single > .05f && single < .2f)
+        assertEquals(0f, RecentFling(deck, single, 1200f, 0).target)
     }
 
     @Test

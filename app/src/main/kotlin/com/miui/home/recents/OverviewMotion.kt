@@ -99,7 +99,7 @@ internal class OverviewDrag(
         val multiplier = layout.magnification(depth)
         val width = layout.cardWidth * multiplier
         val height = layout.cardHeight * multiplier
-        val offset = layout.shift(0f, page, depth)
+        val offset = layout.shift(0f, page, depth, taskCount)
         val x = when {
             layout.pad != null -> layout.pad.left(0)
             layout.vertical -> layout.gap

@@ -12,7 +12,7 @@ import com.miui.home.theme.ios.IOS_DECK_CARD_SCALE
 import com.miui.home.theme.ios.IOS_DECK_CENTER_Y_RATIO
 import com.miui.home.theme.ios.IOS_DECK_SHADOW_RADIUS_DP
 import com.miui.home.theme.ios.IOS_DECK_DEPTH_STEP
-import com.miui.home.theme.ios.IOS_DECK_DECELERATION
+import com.miui.home.theme.ios.IosDeckFling
 import com.miui.home.theme.ios.IOS_DECK_EXP_COEFF_B
 import com.miui.home.theme.ios.IOS_DECK_EXP_TRANSLATION_DP
 import com.miui.home.theme.ios.IOS_DECK_HEADER_HEIGHT_DP
@@ -646,13 +646,24 @@ internal class RecentLayout(
         return index + pageBias
     }
 
-    fun restingPage(page: Float, last: Int): Float {
+    fun restingPage(page: Float, last: Int, direction: Float = 0f): Float {
         val bounded = page.coerceIn(0f, last.toFloat())
         if (!iosDeck) return bounded.roundToInt().toFloat()
+        if (bounded == 0f || bounded == last.toFloat()) return bounded
         val lower = floor(bounded - pageBias).toInt().coerceIn(0, last)
         val a = pageForIndex(lower, last + 1)
         val b = pageForIndex((lower + 1).coerceAtMost(last), last + 1)
+        // A moving deck quantizes in the direction of travel, even on a short pan.
+        if (direction < 0f || bounded == a) return a
+        if (direction > 0f) return b
         return if (abs(a - bounded) < abs(b - bounded)) a else b
+    }
+
+    /** Inverse of the deck's exponential projection, with a linear tail below one point. */
+    fun pageForDeckOffset(index: Int, offset: Float): Float {
+        val distance = offset + width * baseline
+        val depth = ln(maxOf(distance, unit) / width) / perspective + minOf(0f, distance - unit) / width
+        return index + (depth - origin) / step
     }
 
     fun top(count: Int): Float {
@@ -683,7 +694,7 @@ internal class RecentLayout(
 
     fun depth(index: Float, page: Float, count: Int): Float {
         if (!stack) return 0f
-        if (iosDeck) return origin + step * (page - index)
+        if (iosDeck) return if (count == 1) origin else origin + step * (page - index)
         val extra = (if (compact) .9f else .15f) * page.coerceIn(0f, 1f) *
             ((count + 1f - page) / 3f).coerceIn(0f, 1f)
         return origin + step * (page + extra - index)
@@ -705,8 +716,9 @@ internal class RecentLayout(
         return 1f - ((-depth - .4f) * 4f).coerceIn(0f, 1f)
     }
 
-    fun shift(index: Float, page: Float, depth: Float): Float {
+    fun shift(index: Float, page: Float, depth: Float, count: Int = 2): Float {
         if (!stack) return (page - index) * stride
+        if (iosDeck && count == 1) return page * cardWidth * magnification(depth)
         return (exp(depth * perspective) - baseline) * width * magnification(depth)
     }
 
@@ -716,7 +728,7 @@ internal class RecentLayout(
             val rank = index.toFloat()
             val depth = depth(rank, page, count)
             val scale = magnification(depth)
-            val center = width * .5f + shift(rank, page, depth)
+            val center = width * .5f + shift(rank, page, depth, count)
             if (center - cardWidth * scale * .5f <= width) {
                 return center + (cardWidth * .5f + 2.8f * IOS_DECK_SHADOW_RADIUS_DP * unit) * scale
             }
@@ -731,22 +743,26 @@ internal class RecentLayout(
 }
 
 /** Predict the free fling, snap its endpoint, then fit the decay to that endpoint. */
-internal class RecentFling(layout: RecentLayout, private val start: Float, pixelsPerSecond: Float, lastPage: Int) {
+internal class RecentFling(
+    layout: RecentLayout,
+    private val start: Float,
+    pixelsPerSecond: Float,
+    lastPage: Int,
+    direction: Float = pixelsPerSecond,
+) {
+    private val deck = if (layout.iosDeck) IosDeckFling(layout, start, pixelsPerSecond, lastPage, direction) else null
     private val speed = if (layout.stack && !layout.iosDeck) pixelsPerSecond * 2f else pixelsPerSecond
     private val minimumSpeed = 45f
     private val decelerate = abs(speed) >= 1000f && start in 0f..lastPage.toFloat()
-    private val projection = when {
-        layout.iosDeck -> speed * IOS_DECK_DECELERATION / (1000f * (1f - IOS_DECK_DECELERATION))
-        decelerate -> (speed - sign(speed) * minimumSpeed) / 4.2f
-        else -> 0f
-    }
-    val target = layout.restingPage(start + projection / layout.stride, lastPage)
+    private val projection = if (decelerate) (speed - sign(speed) * minimumSpeed) / 4.2f else 0f
+    val target = deck?.target ?: layout.restingPage(start + projection / layout.stride, lastPage)
     val velocity = speed / layout.stride
     private val travel = (target - start) * layout.stride
     private val rate = if (travel * speed > 0f && decelerate) (abs(speed) - minimumSpeed) / abs(travel) else 0f
-    val duration = if (rate > 0f) ln(abs(speed) / minimumSpeed) / rate else 0f
+    val duration = deck?.duration ?: if (rate > 0f) ln(abs(speed) / minimumSpeed) / rate else 0f
 
     fun position(seconds: Float): Float {
+        if (deck != null) return deck.position(seconds)
         if (seconds >= duration) return target
         return start + velocity * (1f - exp(-rate * seconds)) / rate
     }

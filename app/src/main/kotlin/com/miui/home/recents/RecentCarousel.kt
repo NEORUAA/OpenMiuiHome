@@ -25,8 +25,8 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
-import com.miui.home.theme.ios.IOS_DECK_SNAP_STIFFNESS
 import com.miui.home.theme.ios.IOS_DECK_COPLANAR_GAP_DP
+import com.miui.home.theme.ios.IosDeckDrag
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -85,7 +85,7 @@ internal fun RecentCarousel(
         val cardWidth = maxWidth * layout.scale
         // Keep one full off-screen card on both sides so a drag never exposes
         // a new snapshot before its image has been fetched.
-        val range by remember(entries.size, stack, initialPage, interactive, drag) {
+        val range by remember(entries.size, layout, initialPage, interactive, drag) {
             derivedStateOf {
                 val first = (page.toInt() - 2).coerceAtLeast(0)
                 val neighbors = interactive || (drag?.neighborOpacity ?: 0f) > .1f
@@ -98,39 +98,55 @@ internal fun RecentCarousel(
         val takeCurrentCards by rememberUpdatedState(takeCards)
         val gestures = if (!interactive) area else area.pointerInput(layout, lastPage, rtl) {
             fun position(x: Float) = if (rtl) layout.width - x else x
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val tracker = VelocityTracker()
-                tracker.addPosition(down.uptimeMillis, down.position)
-                val first = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
-                    ?: return@awaitEachGesture
-                animation?.cancel()
-                takeCurrentCards()
-                val start = page
-                val downX = position(down.position.x)
-                var lastTime = first.uptimeMillis
-                tracker.addPosition(first.uptimeMillis, first.position)
-                page = layout.dragPage(start, downX, position(first.position.x), lastPage)
-                val released = horizontalDrag(first.id) { change ->
-                    lastTime = change.uptimeMillis
-                    tracker.addPosition(lastTime, change.position)
-                    page = layout.dragPage(start, downX, position(change.position.x), lastPage)
-                    change.consume()
-                }
-                val held = currentEvent.changes.first().uptimeMillis - lastTime >= 60
-                val velocity = if (released && !held) tracker.calculateVelocity().x * direction else 0f
-                val fling = RecentFling(layout, page, velocity, lastPage)
+            fun settle(velocity: Float, travel: Float) {
+                val fling = RecentFling(layout, page, velocity, lastPage, travel)
                 animation = scope.launch {
                     if (fling.duration > 0f) {
                         val duration = (fling.duration * 1000).roundToInt().coerceAtLeast(1)
                         animate(0f, fling.duration, animationSpec = tween(duration, easing = LinearEasing)) { t, _ ->
                             page = fling.position(t)
                         }
+                    } else if (layout.iosDeck) {
+                        page = fling.target
                     } else {
-                        val snapStiffness = if (layout.iosDeck) IOS_DECK_SNAP_STIFFNESS else 246.74f
-                        animate(page, fling.target, fling.velocity, spring(1f, snapStiffness)) { value, _ -> page = value }
+                        animate(page, fling.target, fling.velocity, spring(1f, 246.74f)) { value, _ -> page = value }
                     }
                 }
+            }
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val interrupted = layout.iosDeck && animation?.isActive == true
+                if (interrupted) animation?.cancel()
+                val tracker = VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
+                val first = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                if (first == null) {
+                    if (interrupted && animation?.isActive != true) settle(0f, 0f)
+                    return@awaitEachGesture
+                }
+                animation?.cancel()
+                takeCurrentCards()
+                val start = page
+                val downX = position(down.position.x)
+                val deckDrag = if (layout.iosDeck) IosDeckDrag(
+                    layout, lastPage, start, downX, position(first.position.x), first.uptimeMillis,
+                ) else null
+                fun track(x: Float, time: Long) = deckDrag?.move(x, time)
+                    ?: layout.dragPage(start, downX, x, lastPage)
+                var lastTime = first.uptimeMillis
+                tracker.addPosition(first.uptimeMillis, first.position)
+                page = track(position(first.position.x), first.uptimeMillis)
+                val released = horizontalDrag(first.id) { change ->
+                    lastTime = change.uptimeMillis
+                    tracker.addPosition(lastTime, change.position)
+                    page = track(position(change.position.x), lastTime)
+                    change.consume()
+                }
+                val upTime = currentEvent.changes.first().uptimeMillis
+                val fingerSpeed = if (released && upTime - lastTime < 60) tracker.calculateVelocity().x * direction else 0f
+                val velocity = deckDrag?.releaseSpeed(fingerSpeed, upTime) ?: fingerSpeed
+                val travel = if (released && velocity == 0f && deckDrag != null) deckDrag.direction else velocity
+                settle(velocity, travel)
             }
         }
         val deck = if (layout.iosDeck && drag == null) Modifier.graphicsLayer {
@@ -147,7 +163,7 @@ internal fun RecentCarousel(
                         Box(Modifier.width(cardWidth).zIndex(-index.toFloat()).graphicsLayer {
                             compositingStrategy = CompositingStrategy.ModulateAlpha
                             val depth = layout.depth(rank, page, lastPage + 1)
-                            translationX = layout.shift(rank, page, depth) * direction
+                            translationX = layout.shift(rank, page, depth, lastPage + 1) * direction
                             scaleX = layout.magnification(depth)
                             scaleY = scaleX
                             translationY = layout.centerY - layout.height / 2 -
