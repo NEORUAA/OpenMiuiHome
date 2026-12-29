@@ -402,8 +402,8 @@ internal fun EditHandle(ui: Interactions, item: Item, rect: Rect, metrics: Geome
 @Composable
 fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geometry, expandedFolder: Long?) {
     val dock = rememberVisibleChildren(state, catalog, HOTSEAT)
-    if (metrics.ios && (!metrics.tablet || metrics.dockEndIndex(dock.size) >= metrics.dockStartIndex)) {
-        IosDockPlatter(metrics)
+    if (metrics.ios && metrics.iosMetrics?.floatingDock?.empty != true) {
+        IosDockPlatter(metrics, inApp = ui.appDock != null)
     }
     if (metrics.tablet) DesktopDock(ui, metrics, dock.size)
     if (metrics.libraryIcon) IosLibraryDockIcon(ui, state, catalog, metrics, dock.size)

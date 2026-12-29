@@ -79,6 +79,7 @@ internal class IosFloatingDock(
     private val groups: Boolean,
     private val pinned: Int,
 ) {
+    val empty = pinned - first + trailing == 0
     private val count = (pinned - first + trailing).coerceAtLeast(1)
     private val divider = groups && pinned > first
     private val line = if (divider) unit else 0f

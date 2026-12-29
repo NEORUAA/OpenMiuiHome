@@ -32,7 +32,7 @@ import com.miui.home.model.AppEntry
 import com.miui.home.model.AppKey
 import com.miui.home.model.Item
 import com.miui.home.recents.PadDockPull
-import com.miui.home.theme.ios.IosWallpaperBackdropHost
+import com.miui.home.theme.ios.IosAppDockHost
 import com.miui.home.recents.SpringMotion
 import kotlin.math.abs
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -140,7 +140,7 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
                 Box(Modifier.fillMaxSize().wrapContentHeight(Alignment.Bottom, unbounded = true)
                     .height((size.height / geometry.density).dp).graphicsLayer { translationY = offset }) {
                     if (geometry.ios) {
-                        IosWallpaperBackdropHost(null, dark, { 1f }) {
+                        IosAppDockHost(geometry, dark) {
                             Hotseat(floating, model, catalog, geometry, null)
                         }
                     } else Hotseat(floating, model, catalog, geometry, null)

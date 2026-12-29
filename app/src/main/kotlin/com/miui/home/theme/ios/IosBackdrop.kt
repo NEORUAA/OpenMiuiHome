@@ -6,9 +6,11 @@ import android.os.Build
 import android.util.LruCache
 import android.view.WindowManager.LayoutParams
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -22,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -48,6 +51,9 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.miui.home.R
 import com.miui.home.launcher.AssistantOverlay
 import com.miui.home.launcher.Launcher
+import com.miui.home.ui.Geometry
+import com.miui.home.ui.WallpaperBlurLayer
+import com.miui.home.ui.at
 import com.miui.home.ui.blurEffect
 import com.miui.home.ui.drawWallpaper
 import io.github.neoruaa.glasmio.core.GlasmioTheme
@@ -78,13 +84,13 @@ import kotlin.math.roundToInt
 /** True when the active launcher surface is rendering with the Glasmio iOS 27.2 theme. */
 internal val LocalIosAppearance = staticCompositionLocalOf { false }
 
-internal enum class IosGlass { Dock, Search, Folder, Library, Widget, CloseBox }
+internal enum class IosGlass { Dock, AppDock, Search, Folder, Library, Widget, CloseBox }
 
 /** UIView+SBH uses the medium dock variant only for the platter, and automatic size for the pill. */
 internal data class IosGlassOptics(val radius: Float, val height: Float, val amount: Float, val opacity: Float)
 
 internal fun IosGlass.optics(extent: Float, dark: Boolean): IosGlassOptics = when (this) {
-    IosGlass.Dock -> IosGlassOptics(.75f, 20f, 60f, .2f)
+    IosGlass.Dock, IosGlass.AppDock -> IosGlassOptics(.75f, 20f, 60f, .2f)
     IosGlass.Search -> IosGlassOptics(.75f, min(20f, extent * .2f), min(60f, extent * if (dark) .44f else .4f), .2f)
     IosGlass.Widget -> IosGlassOptics(1f, 20f, 60f, 0f)
     IosGlass.CloseBox -> IosGlassOptics(.75f, 0f, 0f, 0f)
@@ -102,15 +108,18 @@ private fun IosGlass.face(dark: Boolean, expanded: Float): ColorFilter {
         val g = .7152f * delta
         val b = .0722f * delta
         val bias = 255f * (black - .125f * luma) * gain
+        // The foreground window only owns the optical overlay. Its live image is below it.
+        val coverage = if (this == IosGlass.AppDock) black else 1f
         return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
             r + chroma, g, b, 0f, bias,
             r, g + chroma, b, 0f, bias,
             r, g, b + chroma, 0f, bias,
-            0f, 0f, 0f, 1f, 0f,
+            0f, 0f, 0f, coverage, 0f,
         )))
     }
     return when (this) {
-        IosGlass.Dock, IosGlass.Search -> if (dark) matrix(.075f, 1f, 1.06f, .1f) else matrix(.125f, 1.03f, 1.05f)
+        IosGlass.Dock, IosGlass.AppDock, IosGlass.Search ->
+            if (dark) matrix(.075f, 1f, 1.06f, .1f) else matrix(.125f, 1.03f, 1.05f)
         IosGlass.Folder -> matrix(.12f + .005f * expanded, .97f + .11f * expanded, 1.06f)
         IosGlass.Library -> matrix(.12f, .97f, 1.06f)
         IosGlass.Widget -> if (dark) matrix(.05f, .3f, .8f) else matrix(.12f, .8f, 1.2f)
@@ -200,6 +209,44 @@ internal fun Modifier.iosGlassHighlight(shape: Shape, clipContent: Boolean = tru
  */
 internal val LocalIosWallpaperLayer = staticCompositionLocalOf<GraphicsLayer?> { null }
 internal val LocalIosPillLuminance = compositionLocalOf<BackdropLuminance?> { null }
+
+/** Window type 2997 floats above another task. SurfaceFlinger owns the live underlay,
+ * and the local platter supplies Glasmio's lens and accessory views with a common source. */
+@SuppressLint("RestrictedApi")
+@Composable
+internal fun IosAppDockHost(metrics: Geometry, dark: Boolean, content: @Composable () -> Unit) {
+    val dock = requireNotNull(metrics.iosMetrics?.floatingDock)
+    val radius = (dock.radius / metrics.density).dp
+    val shape = remember(radius) { ContinuousRoundedRectangle(radius) }
+    val backdrop = rememberLayerBackdrop()
+    val appearance = remember { GlassAppearance(liquidGlassEnabled = true, adaptiveColorScheme = false) }
+    GlasmioTheme(isDark = dark, appearance = appearance) {
+        GlasmioBackdropProvider(backdrop) {
+            Box(Modifier.fillMaxSize()) {
+                if (!dock.empty) {
+                    // SBFloatingDockPlatterView scales its outer shadow with the fitted icon list.
+                    Box(Modifier.at(dock.rect, metrics).dropShadow(shape) {
+                        val scale = (dock.icon / metrics.icon).coerceAtMost(1f)
+                        this.radius = 22.5.dp.toPx() * scale
+                        offset = Offset(0f, 3.dp.toPx() * scale)
+                        color = Color.Black
+                        alpha = .15f
+                    }) {
+                        WallpaperBlurLayer(24.dp, radius, Modifier.matchParentSize())
+                        val tint = if (dark) Color(0x42373739) else Color(0x2897979D)
+                        Spacer(Modifier.matchParentSize().layerBackdrop(backdrop)
+                            .trackBackdropPosition(backdrop).background(tint, shape))
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalIosAppearance provides true,
+                    LocalArtworkHighlights provides remember { ArtworkHighlights() },
+                    content = content,
+                )
+            }
+        }
+    }
+}
 
 /**
  * Installs Glasmio's [GlasmioTheme] and a single-pass static wallpaper backdrop (`staticContent = true`,
