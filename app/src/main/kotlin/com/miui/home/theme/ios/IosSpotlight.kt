@@ -1,6 +1,7 @@
 package com.miui.home.theme.ios
 
 import android.view.MotionEvent
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -162,26 +163,32 @@ internal class IosSearchMotion {
         private set
     private var target = 0f
     private var pullVelocity = 0f
+    private var contentVelocity = 0f
+    private var contentCarry by mutableFloatStateOf(0f)
+    private var releasedAt = 0L
     private var fieldVelocity = 0f
     private var dockingVelocity = 0f
     val visible by derivedStateOf { tracking || blur > .0001f || expansion > .0001f || docking > .0001f }
     // SBRootFolderView offsets its scroll view only while pulling. The Dock and the
     // keyboard are outside that view and dismissing a settled search never moves it.
     val iconOffset get() = pull * FULL_REVEAL
-    val contentOffset get() = iconOffset - ICON_TRAVEL * (1f - docking)
+    val contentOffset get() = iconOffset - ICON_TRAVEL * (1f - docking) + contentCarry
 
     fun track(offset: Float) {
         target = offset / FULL_REVEAL
+        releasedAt = 0L
         tracking = true
     }
 
     fun release(speed: Float) {
+        if (!tracking) return
+        releasedAt = System.nanoTime()
+        // Only the hosted search content gets the short-swipe velocity. The
+        // root icon list animates its presentation offset back to zero.
+        contentVelocity = if (speed > 0f && pullVelocity * FULL_REVEAL < speed * .15f) {
+            speed.coerceAtMost(3000f)
+        } else 0f
         tracking = false
-        target = 0f
-        // Only a short swipe that outran the tracking spring injects its velocity.
-        if (speed > 0f && pullVelocity * FULL_REVEAL < speed * .15f) {
-            pullVelocity = speed.coerceAtMost(3000f) / FULL_REVEAL
-        }
     }
 
     suspend fun animate(open: Boolean) {
@@ -190,19 +197,17 @@ internal class IosSearchMotion {
         if (!following && pull == 0f && expansion == landing && docking == landing && blur == landing) return
         val startBlur = blur
         val startContent = content
-        val startTime = System.nanoTime()
+        val startPull = pull
+        val startTime = if (!following && releasedAt != 0L) releasedAt else System.nanoTime()
+        releasedAt = 0L
         var previous = startTime
         do {
             val now = withFrameNanos { it }
+            // Pointer-up can precede the recomposition that cancels the tracking loop.
+            // Never send the home grid to zero with the 80 ms tracking spring.
+            if (following != tracking) return
             val dt = ((now - previous) / 1e9f).coerceIn(0f, .1f)
             previous = now
-            val spring = if (following) trackingSpring else releaseSpring
-            val from = pull
-            val offset = if (following) target else 0f
-            pull = spring.position(dt, from, offset, pullVelocity).coerceAtLeast(0f)
-            pullVelocity = spring.velocity(dt, from, offset, pullVelocity)
-            if (pull == 0f && pullVelocity < 0f) pullVelocity = 0f
-
             val fieldTarget = if (following && pillSize.width > 0 && target * FULL_REVEAL >= IOS_PULL_ACTIVATION) 1f else landing
             val fieldStart = expansion
             expansion = releaseSpring.position(dt, fieldStart, fieldTarget, fieldVelocity)
@@ -211,10 +216,18 @@ internal class IosSearchMotion {
             docking = releaseSpring.position(dt, dockStart, landing, dockingVelocity)
             dockingVelocity = releaseSpring.velocity(dt, dockStart, landing, dockingVelocity)
             if (following) {
+                val from = pull
+                pull = trackingSpring.position(dt, from, target, pullVelocity)
+                pullVelocity = trackingSpring.velocity(dt, from, target, pullVelocity)
+                contentCarry = 0f
                 blur = (pull / .75f).coerceIn(0f, 1f)
                 content = ((pull - .1f) / .9f).coerceIn(0f, 1f)
             } else {
-                val progress = releaseSpring.progress((now - startTime).coerceAtLeast(0L) / 1e9f).coerceIn(0f, 1f)
+                val t = (now - startTime).coerceAtLeast(0L) / 1e9f
+                val progress = releaseSpring.progress(t).coerceIn(0f, 1f)
+                pull = startPull * (1f - progress)
+                pullVelocity = 0f
+                contentCarry = if (open) contentVelocity * releaseSpring.impulse(t) else 0f
                 val blurProgress = if (open) (progress / .75f).coerceAtMost(1f) else progress
                 val contentProgress = if (open) ((progress - .1f) / .9f).coerceAtLeast(0f) else (progress * 2f).coerceAtMost(1f)
                 blur = startBlur + (landing - startBlur) * blurProgress
@@ -225,6 +238,8 @@ internal class IosSearchMotion {
             abs(docking - landing) > .0003f || abs(dockingVelocity) > .005f || abs(blur - landing) > .0003f)
         pull = 0f
         pullVelocity = 0f
+        contentVelocity = 0f
+        contentCarry = 0f
         expansion = landing
         fieldVelocity = 0f
         docking = landing
@@ -325,15 +340,24 @@ internal fun rememberIosApps(ui: Interactions, state: HomeState, catalog: Catalo
     return remember(apps, usage) { apps.sortedByDescending { usage[it.key.key] as? Long ?: 0L } }
 }
 
+private fun Window.setImeAdjustment(adjust: Int) {
+    val params = attributes
+    params.softInputMode = (params.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or adjust
+    attributes = params
+}
+
 @Composable
-internal fun IosSearchWindow(ui: Interactions) {
-    DisposableEffect(ui) {
-        val window = ui.activity.window
-        val previous = window.attributes.softInputMode
-        // The field aligns itself to the IME. Never pan the wallpaper and workspace with it.
-        window.setSoftInputMode((previous and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-        onDispose { window.setSoftInputMode(previous) }
+private fun IosSearchWindow(ui: Interactions) {
+    val window = ui.activity.window
+    val focused = LocalWindowInfo.current.isWindowFocused
+    DisposableEffect(window) {
+        val previous = window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+        onDispose { window.setImeAdjustment(previous) }
+    }
+    // ActivityThread can restore the DecorView's adjustment on forward navigation,
+    // even when Window.attributes still reports the mode requested at creation.
+    LaunchedEffect(window, focused) {
+        if (focused) window.setImeAdjustment(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
     }
 }
 
@@ -363,7 +387,6 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
         if (motion.keyboardHeight > 0) motion.keyboardHeight.toFloat() else provisional,
         spring(.8f, 39.47842f / (.47f * .47f), .25f), label = "Spotlight keyboard endpoint",
     )
-    val requestKeyboard = active
     val keyboardController = LocalSoftwareKeyboardController.current
     val focused = LocalWindowInfo.current.isWindowFocused
     var keyboardShown by remember { mutableStateOf(false) }
@@ -379,8 +402,9 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
             .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .takeIf { it.resolveActivity(ui.activity.packageManager) != null }
     }
-    LaunchedEffect(requestKeyboard) {
-        if (requestKeyboard) {
+    LaunchedEffect(active) {
+        if (active) {
+            ui.activity.window.setImeAdjustment(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
             focus.requestFocus()
             keyboardController?.show()
         } else {
@@ -390,13 +414,13 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
     }
     // Only the endpoint participates in the spring. Multiplying the moving IME inset by
     // the search fraction would apply a second timing curve to the vertical position.
-    LaunchedEffect(keyboardTarget, requestKeyboard, focused) {
-        if (keyboardTarget > 0 && requestKeyboard) {
+    LaunchedEffect(keyboardTarget, active, focused) {
+        if (keyboardTarget > 0 && active) {
             motion.keyboardHeight = keyboardTarget
             keyboardShown = true
-        } else if (!requestKeyboard) {
+        } else if (!active) {
             keyboardShown = false
-        } else if (keyboardShown && active && focused) {
+        } else if (keyboardShown && focused) {
             keyboardShown = false
             ui.panel = Panel.NONE
         }
