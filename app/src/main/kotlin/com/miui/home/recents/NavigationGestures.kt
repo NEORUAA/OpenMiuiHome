@@ -111,6 +111,7 @@ class NavigationGestures(
     private var committed = false
     private var holding = false
     private var holdFeedbackSent = false
+    private var overviewConfirmed = false
     private val tail = GestureTail()
     private val padSwipe by lazy { if (service.isLauncherTablet()) TabletSwipe() else null }
     private var dockGesture: AppDock? = null
@@ -180,6 +181,9 @@ class NavigationGestures(
     private fun signalOverview() {
         if (holdFeedbackSent) return
         holdFeedbackSent = true
+        // On the phone deck the pause haptic commits this gesture. UP can carry
+        // an unrelated final velocity sample as the finger rolls off the glass.
+        overviewConfirmed = holding && padSwipe == null && service.home.state.value?.iosAppearance == true
         service.home.haptics.play(HomeHaptics.Effect.RECENTS)
     }
 
@@ -197,7 +201,7 @@ class NavigationGestures(
             // startTailCatcher samples both edges of a home hold. While an
             // app owns the drag, it stays in hold mode until release.
             if (holding) {
-                if (!draggingHome) return
+                if (!draggingHome || overviewConfirmed) return
                 if (leavesHomeHold(displayHeight - lastY, lastX - downX)) {
                     holding = false
                     holdFeedbackSent = false
@@ -790,12 +794,14 @@ class NavigationGestures(
                 val paused = up >= safeArea && (holding || abs(lastY - y) <= slop && tail.settled())
                 velocity?.computeCurrentVelocity(1000)
                 val speed = if (idle >= 40L) 0f else -(velocity?.yVelocity ?: 0f) / density
-                val overview = flags and 128L == 0L && if (draggingHome && holding) {
-                    val sideSpeed = if (idle >= 40L) 0f else (velocity?.xVelocity ?: 0f) / density
-                    tail.releaseHomeHold(up, safeArea, speed, sideSpeed,
-                        service.resources.configuration.smallestScreenWidthDp >= 600)
-                } else {
-                    paused && entersOverview(up / density, speed, elapsed, idle >= 40L, draggingHome)
+                val overview = flags and 128L == 0L && when {
+                    overviewConfirmed -> true
+                    draggingHome && holding -> {
+                        val sideSpeed = if (idle >= 40L) 0f else (velocity?.xVelocity ?: 0f) / density
+                        tail.releaseHomeHold(up, safeArea, speed, sideSpeed,
+                            service.resources.configuration.smallestScreenWidthDp >= 600)
+                    }
+                    else -> paused && entersOverview(up / density, speed, elapsed, idle >= 40L, draggingHome)
                 }
                 if (overview) signalOverview()
                 if (BuildConfig.DEBUG) Log.d(TAG, "End swipe: elapsed=$elapsed idle=$idle up=${up.toInt()} " +
@@ -853,6 +859,7 @@ class NavigationGestures(
         dockGesture = null
         taskStart = 0f
         holdFeedbackSent = false
+        overviewConfirmed = false
         main.removeCallbacks(hold)
         main.removeCallbacks(triggerShortcut)
         if (shortcut?.id == "VoiceAssistantVoiceInput") shortcuts.sendRegion("cancel", false)

@@ -970,7 +970,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 destination = goal
                 return true
             }
-            if (goal != Destination.APP) {
+            val confirmed = iosPhone && goal == Destination.OVERVIEW && overviewDrag?.held == true
+            if (goal != Destination.APP && !confirmed) {
                 updateDock()
                 if (finishInCorner()) return true
             }
