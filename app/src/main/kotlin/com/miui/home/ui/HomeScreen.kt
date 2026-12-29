@@ -733,7 +733,8 @@ private fun WorkspaceSurface(
                         scaleY = scaleX
                         translationY = zoom.shift
                     }.pageEffect(pager, index, if (metrics.ios) "slide" else ui.previewEffect ?: state.get(Preference.EFFECT), metrics, direction)) {
-                        HomePage(ui, state, catalog, id, metrics, now, weather, showingFolder?.id)
+                        HomePage(ui, state, catalog, id, metrics, now, weather, showingFolder?.id,
+                            folderExpansion = if (metrics.ios) ({ folderMotion.plate }) else null)
                         if (gridPreview) Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {})
                     }
                 }

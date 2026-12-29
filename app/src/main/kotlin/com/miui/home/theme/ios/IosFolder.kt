@@ -155,7 +155,7 @@ internal fun IosFolderIcon(
                         translationY = slot.center.y - this.size.height / 2f
                         scaleX = slot.width / this.size.width
                         scaleY = scaleX
-                    }, item = child, dynamic = false)
+                    }, item = child)
                 }
             }
         }
@@ -254,9 +254,7 @@ internal fun IosFolderSurface(
                 metrics.unit, metrics.tablet, metrics.icon,
             )
             List(slots.visible) { idx ->
-                val local = slots.icon(idx)
-                val x = if (rtl) source.right - local.right else source.left + local.left
-                Rect(x, source.top + local.top, x + local.width, source.top + local.bottom)
+                slots.placedIcon(idx, source.width.roundToInt(), rtl).translate(source.topLeft)
             }
         }
     }
@@ -514,7 +512,7 @@ internal fun IosFolderSurface(
                                             if (showMiniature) {
                                                 AppIcon(catalog.resolve(requireNotNull(miniature)), iconDp,
                                                     Modifier.graphicsLayer { alpha = 1f - motion.plate },
-                                                    item = miniature, dynamic = false)
+                                                    item = miniature)
                                             }
                                             if (item != null) {
                                                 val blend = if (pageIndex == 0) Modifier else Modifier.graphicsLayer { alpha = motion.plate }

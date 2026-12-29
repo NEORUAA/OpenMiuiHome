@@ -79,13 +79,13 @@ import com.miui.home.model.ItemType
 import com.miui.home.model.ThemeIcons
 import com.miui.home.widget.currentTime
 import com.miui.home.model.parsedIntent
-import com.miui.home.theme.ios.IosGlassChrome
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import com.miui.home.model.secondPackage
 import com.miui.home.model.horizontalSplit
 import com.miui.home.model.toIconBitmap
 import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
+import com.miui.home.theme.ios.IosDesktopGlass
 import com.miui.home.theme.ios.IosFolderIcon
+import com.miui.home.theme.ios.IosGlass
 import com.miui.home.theme.ios.IosIconLabel
 import com.miui.home.theme.ios.IosNotificationBadge
 import com.miui.home.theme.ios.LocalIosAppearance
@@ -452,6 +452,16 @@ internal class FolderSlots(
     val groupSize get() = side
     val lastSlot get() = minOf(count, capacity) - 1
 
+    // Compose rounds the offset and the icon size separately, then mirrors the placed item.
+    fun placedIcon(index: Int, width: Int, rtl: Boolean): Rect {
+        val icon = icon(index)
+        val size = icon.width.roundToInt()
+        val inset = icon.left.roundToInt()
+        val x = if (rtl) width - inset - size else inset
+        val y = icon.top.roundToInt()
+        return Rect(x.toFloat(), y.toFloat(), (x + size).toFloat(), (y + size).toFloat())
+    }
+
     fun icon(index: Int): Rect {
         val position = index.coerceAtMost(capacity - 1)
         var x = startX + (side + gapX) * (position % columns)
@@ -509,12 +519,7 @@ fun FolderIcon(
         DisposableEffect(interaction, folder.id, slots, preview, density, rtl) {
             val positions = buildMap {
                 repeat(slots.visible) { index ->
-                    val icon = slots.icon(index)
-                    val side = icon.width.roundToInt()
-                    val inset = icon.left.roundToInt()
-                    val x = if (rtl) (width.value * density).roundToInt() - inset - side else inset
-                    val y = icon.top.roundToInt()
-                    put(preview[index].id, Rect(x.toFloat(), y.toFloat(), (x + side).toFloat(), (y + side).toFloat()))
+                    put(preview[index].id, slots.placedIcon(index, (width.value * density).roundToInt(), rtl))
                 }
             }
             interaction.folderPreviews[folder.id] = positions
@@ -550,10 +555,10 @@ fun FolderIcon(
             }
         }
         if (metrics.ios) {
-            IosGlassChrome(
+            IosDesktopGlass(
                 modifier = Modifier.fillMaxSize(),
                 shape = ContinuousRoundedRectangle(radius),
-                material = NavigationGlassMaterial.Clear,
+                kind = IosGlass.Folder,
                 contentAlignment = Alignment.TopStart,
                 onClick = onOpen,
                 content = folderContent,

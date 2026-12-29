@@ -78,6 +78,7 @@ internal fun rememberVisibleChildren(state: HomeState, catalog: Catalog, contain
 fun HomePage(
     ui: Interactions, state: HomeState, catalog: Catalog, page: Long, metrics: Geometry,
     now: LocalDateTime, weather: Weather?, expandedFolder: Long?,
+    folderExpansion: (() -> Float)? = null,
     entrance: (androidx.compose.ui.graphics.GraphicsLayerScope.(Item, Rect) -> Unit)? = null,
 ) {
     val space = state.workspace
@@ -129,8 +130,10 @@ fun HomePage(
             else itemTitle(front, entry)
         } else itemTitle(front, entry)
         val dragging = ui.draggingId
-        val faded = ui.stackPanel?.id == item.id || dragging == item.id || ui.menuAnchor?.id == item.id || expandedFolder == item.id ||
+        val expanded = expandedFolder == item.id
+        val hidden = ui.stackPanel?.id == item.id || dragging == item.id || ui.menuAnchor?.id == item.id ||
             dragging != null && dragging in ui.selected && item.id in ui.selected
+        val faded = hidden || expanded
         val width = (rect.width / metrics.density).dp
         val height = (rect.height / metrics.density).dp
         if (merging) {
@@ -172,7 +175,7 @@ fun HomePage(
                 AppIcon(entry, width, source.then(tap), item, count, download?.percent)
             }
         }
-        if (showTitle && !faded && resize == null) {
+        if (showTitle && !hidden && (!expanded || folderExpansion != null) && resize == null) {
             val textWidth = metrics.cellWidth * item.spanX - 8f
             val position = Modifier.offset {
                 IntOffset((rect.center.x - textWidth / 2).roundToInt(), (rect.bottom + metrics.labelGap).roundToInt())
@@ -182,11 +185,12 @@ fun HomePage(
                     transformOrigin = TransformOrigin(.5f, (rect.center.y - rect.bottom - metrics.labelGap) / size.height.coerceAtLeast(1f))
                     entrance(item, rect)
                 } else ui.activity.userPresent?.project(this, item.id, center - metrics.cellBounds(item).center.y)
+                if (expanded && folderExpansion != null) alpha *= 1f - folderExpansion()
             }
-            IconLabel(title, metrics.text,
-                position.itemBounds(ui, item, label = true).clickable(interactionSource = null, indication = null) {
-                    ui.open(item)
-                }.semantics { onLongClick { ui.longPress(item); true } }, newInstall = item.isNewInstall)
+            val label = if (expanded) position else position.itemBounds(ui, item, label = true)
+                .clickable(interactionSource = null, indication = null) { ui.open(item) }
+                .semantics { onLongClick { ui.longPress(item); true } }
+            IconLabel(title, metrics.text, label, newInstall = item.isNewInstall)
         }
         if (ui.editing && !faded) {
             // Keep RemoteViews and MAML controls out of the edit-mode pointer stream.
