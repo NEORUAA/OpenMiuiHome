@@ -176,11 +176,11 @@ private fun WorkspaceSurface(
         if (predictions) service.activate()
         onDispose { if (predictions) service.release() }
     }
-    val assistant = !metrics.ios && state.enabled(Preference.ASSISTANT) && activity.primary
+    val assistant = state.enabled(Preference.ASSISTANT) && activity.primary
     val overlay = activity.assistant.takeIf { assistant && it.ready }
     // Only the local fallback occupies a page. The system pane has its own
     // drag detector and spring, and never changes the workspace page.
-    val offset = if (assistant && overlay == null) 1 else 0
+    val offset = if (!metrics.ios && assistant && overlay == null) 1 else 0
     val hasAppLibrary = metrics.ios && !ui.editing && !activity.pickingGrid
     val appLibraryPage = offset + space.screens.size
     val overlayMode = overlay?.blurMode ?: Blur.NONE

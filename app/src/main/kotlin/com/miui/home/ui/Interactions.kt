@@ -900,7 +900,7 @@ fun Modifier.homeGestures(
             (metrics.search == "1" || state.home.quickSearchWidgets.binding.value?.info?.provider?.packageName ==
                 com.miui.home.widget.GOOGLE_SEARCH)
         val assistant = state.activity.assistant
-        val canOpenAssistant = !metrics.ios && firstPage == 0 && state.activity.primary && assistant.ready &&
+        val canOpenAssistant = firstPage == 0 && state.activity.primary && assistant.ready &&
             state.launcherState.enabled(Preference.ASSISTANT) && !state.canGoBack && !state.showingDrawer &&
             !state.home.overview.value && !pager.canScrollBackward && !pager.isScrollInProgress &&
             start.y < metrics.size.height - metrics.navigation
