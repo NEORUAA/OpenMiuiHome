@@ -159,6 +159,8 @@ class FolderDropZone(
     private val children: List<Item>,
     private val rtl: Boolean,
     private val iconInset: Float,
+    private val firstSlot: Int = 0,
+    initialBounds: Rect = Rect.Zero,
 ) {
     var finishRename by mutableStateOf<(() -> Unit)?>(null)
     var surface: LayoutCoordinates? = null
@@ -168,7 +170,7 @@ class FolderDropZone(
         return local.localPositionOf(local.findRootCoordinates(), point)
     }
 
-    var bounds by mutableStateOf(Rect.Zero)
+    var bounds by mutableStateOf(initialBounds)
         private set
 
     fun placeGrid(grid: LayoutCoordinates) {
@@ -177,7 +179,7 @@ class FolderDropZone(
     }
 
     fun iconBounds(id: Long, icon: Float): Rect? {
-        val index = children.indexOfFirst { it.id == id }
+        val index = children.indexOfFirst { it.id == id } - firstSlot
         if (index < 0 || bounds.isEmpty) return null
         val slot = folderCellBounds(bounds, index, columns, rowHeight, icon, offset, rtl, iconInset)
         return slot.takeIf { bounds.contains(it.center) }
@@ -195,12 +197,17 @@ class FolderDropZone(
         val distance = if (rtl) bounds.right - local.x else local.x - bounds.left
         val x = (distance * columns / bounds.width).toInt().coerceIn(0, columns - 1)
         val y = ((local.y - bounds.top + offset) / rowHeight).toInt()
-        return y * columns + x
+        return firstSlot + y * columns + x
+    }
+
+    internal fun memberAt(point: Offset): Item? {
+        val local = localPoint(point)
+        if (!bounds.contains(local)) return null
+        return children.getOrNull(cellIndex(local))
     }
 
     fun populated(point: Offset): Boolean {
-        val local = localPoint(point)
-        return bounds.contains(local) && cellIndex(local) in children.indices
+        return memberAt(point) != null
     }
 
     fun index(point: Offset, item: Item): Int {

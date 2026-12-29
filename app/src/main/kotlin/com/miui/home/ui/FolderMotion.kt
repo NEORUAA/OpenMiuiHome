@@ -16,7 +16,7 @@ import kotlin.math.sin
 
 /** Preview, grid, title and wallpaper run on one clock, with independent responses. */
 @Stable
-internal class FolderMotion(ios: Boolean = false) {
+internal class FolderMotion(private val ios: Boolean = false) {
     private class Track(val opening: SpringMotion, val closing: SpringMotion) {
         var value by mutableFloatStateOf(0f)
             private set
@@ -132,7 +132,8 @@ internal class FolderMotion(ios: Boolean = false) {
         // Start at the interruption and sample the grid at each app render
         // deadline. The window and grid share the later compositor pass.
         if (requestedAt != null) step((last - requestedAt) / 1_000_000_000f / speed)
-        val duration = if (expand) .625f else .425f
+        // A quarter-screen flight still has multiple pixels left at 425ms with a 340ms response.
+        val duration = if (expand) .625f else if (ios) .58f else .425f
         while (elapsed < duration) {
             val timestamp = if (requestedAt == null) withFrameNanos { it } else nextRenderDeadline()
             val frame = maxOf(last, timestamp)

@@ -1,17 +1,17 @@
 package com.miui.home.theme.ios
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -53,7 +55,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,6 +86,7 @@ import com.miui.home.ui.AppIcon
 import com.miui.home.ui.FolderDropZone
 import com.miui.home.ui.FolderMotion
 import com.miui.home.ui.FolderSlots
+import com.miui.home.ui.folderCellBounds
 import com.miui.home.ui.Geometry
 import com.miui.home.ui.IconLabel
 import com.miui.home.ui.Interactions
@@ -93,11 +96,11 @@ import com.miui.home.ui.itemTitle
 import com.miui.home.ui.rememberVisibleChildren
 import com.miui.home.ui.shortcutPress
 import com.miui.home.ui.workspaceRadius
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioPageControl
 import io.github.neoruaa.glasmio.ui.GlasmioPageControlBackgroundStyle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -124,27 +127,13 @@ internal fun IosFolderIcon(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val side = minOf(width, height)
     val radius = side * IOS_ICON_CORNER_RATIO
-    val miniCell = side * (10.25f / 64f)
-    val miniGap = side * (2.75f / 64f)
-    val gridSpan = miniCell * 3f + miniGap * 2f
-    val padding = ((side - gridSpan) / 2f).coerceAtLeast(3.dp)
+    val size = IntSize((width.value * density).roundToInt(), (height.value * density).roundToInt())
+    val unit = interaction?.geometry?.unit ?: density
+    val slots = remember(size, unit, rtl) { iosFolderSlots(size, unit, rtl) }
+    val preview = remember(children) { children.take(9) }
     if (interaction != null) {
-        DisposableEffect(interaction, folder.id, children, width, height, density, rtl) {
-            val cellPx = miniCell.value * density
-            val gapPx = miniGap.value * density
-            val startX = ((width.value - gridSpan.value) * 0.5f).coerceAtLeast(3f) * density
-            val startY = ((height.value - gridSpan.value) * 0.5f).coerceAtLeast(3f) * density
-            val widthPx = width.value * density
-            val positions = buildMap {
-                for (idx in 0 until minOf(9, children.size)) {
-                    val col = idx % 3
-                    val row = idx / 3
-                    val rawX = startX + col * (cellPx + gapPx)
-                    val x = if (rtl) widthPx - rawX - cellPx else rawX
-                    val y = startY + row * (cellPx + gapPx)
-                    put(children[idx].id, Rect(x, y, x + cellPx, y + cellPx))
-                }
-            }
+        DisposableEffect(interaction, folder.id, preview, slots) {
+            val positions = preview.mapIndexed { index, item -> item.id to slots[index] }.toMap()
             interaction.folderPreviews[folder.id] = positions
             onDispose { interaction.folderPreviews.remove(folder.id, positions) }
         }
@@ -156,29 +145,17 @@ internal fun IosFolderIcon(
     }
     val iconShape = remember(radius) { ContinuousRoundedRectangle(radius) }
     Box(modifier.size(width, height)) {
-        IosGlassChrome(
-            modifier = Modifier.fillMaxSize(),
-            shape = iconShape,
-            material = NavigationGlassMaterial.Clear,
-            onClick = onOpen,
-        ) {
-            Column(
-                modifier = Modifier.padding(padding),
-                verticalArrangement = Arrangement.spacedBy(miniGap),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                for (row in 0 until 3) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(miniGap)) {
-                        for (col in 0 until 3) {
-                            val idx = row * 3 + col
-                            val child = children.getOrNull(idx)
-                            if (child != null) {
-                                AppIcon(catalog.resolve(child), miniCell, item = child, dynamic = false)
-                            } else {
-                                Spacer(Modifier.size(miniCell))
-                            }
-                        }
-                    }
+        IosDesktopGlass(Modifier.fillMaxSize(), iconShape, IosGlass.Folder, onClick = onOpen) {
+            preview.forEachIndexed { index, child ->
+                val slot = slots[index]
+                key(child.id) {
+                    // The same full-resolution face and transform are used by the zoom animator.
+                    AppIcon(catalog.resolve(child), side, Modifier.align(Alignment.Center).graphicsLayer {
+                        translationX = slot.center.x - this.size.width / 2f
+                        translationY = slot.center.y - this.size.height / 2f
+                        scaleX = slot.width / this.size.width
+                        scaleY = scaleX
+                    }, item = child, dynamic = false)
                 }
             }
         }
@@ -214,7 +191,7 @@ internal fun IosFolderSurface(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     val source = remember(folder.id, metrics.size) {
-        val slot = if (ui.editing) null else ui.workspaceBounds(folder)
+        val slot = ui.workspaceBounds(folder)
         (slot ?: ui.bounds[folder.id])?.takeIf { !it.isEmpty }
             ?: metrics.desktopBounds(folder, metrics.showLabel(folder))
     }
@@ -222,29 +199,44 @@ internal fun IosFolderSurface(
     val sourceHeightDp = (source.height / density).dp
     val sourceRadiusDp = workspaceRadius(folder, sourceWidthDp, sourceHeightDp)
 
-    val screenW = metrics.size.width / density
-    val cardWidthDp = (screenW - 44f).coerceIn(308f, 366f).dp
-    val cardHeightDp = (cardWidthDp.value * 1.06f).dp
-    val pageControlStripDp = 28.dp
-    val horizontalPadDp = 20.dp
-    val topPadDp = 20.dp
+    val unit = metrics.unit / density
+    val desktopIconDp = (metrics.icon / density).dp
+    val pitch = (metrics.cellWidth / density).dp
+    val screenWidth = (metrics.size.width / density).dp
+    val screenHeight = (metrics.size.height / density).dp
+    // The folder uses three desktop columns and centers its page control in the bottom strip.
+    val cardWidthDp = minOf(pitch * 4f - desktopIconDp, screenWidth - (32f * unit).dp)
+    val cardHeightDp = minOf(cardWidthDp + (51f * unit).dp, screenHeight * .72f)
+    val pageControlStripDp = (31f * unit).dp
+    val horizontalPadDp = ((cardWidthDp - pitch * 3f) / 2f).coerceAtLeast(0.dp)
+    val topPadDp = (9f * unit).dp
     val gridWidthDp = cardWidthDp - horizontalPadDp * 2
     val gridHeightDp = cardHeightDp - topPadDp - pageControlStripDp
     val cellWidthDp = gridWidthDp / 3f
     val cellHeightDp = gridHeightDp / 3f
-    val desktopIconDp = (metrics.icon / density).dp
-    val iconDp = minOf(desktopIconDp, cellWidthDp * 0.72f, (cellHeightDp - 24.dp).coerceAtLeast(44.dp))
-    val iconTopOffsetDp = ((cellHeightDp - iconDp - 20.dp) * 0.5f).coerceAtLeast(2.dp)
+    val iconDp = minOf(desktopIconDp, cellWidthDp * .82f, (cellHeightDp - (22f * unit).dp).coerceAtLeast(1.dp))
+    val iconTopOffsetDp = ((cellHeightDp - iconDp - (7f * unit).dp) * .5f).coerceAtLeast(0.dp)
     val iconPx = iconDp.value * density
     val iconTopOffsetPx = iconTopOffsetDp.value * density
     val cellWidthPx = cellWidthDp.value * density
     val cellHeightPx = cellHeightDp.value * density
     val horizontalPadPx = horizontalPadDp.value * density
     val topPadPx = topPadDp.value * density
-    val rowHeightPx = cellHeightPx
-
-    val zone = remember(folder.id, children, rowHeightPx, rtl) {
-        FolderDropZone(folder.id, columns = 3, rowHeight = rowHeightPx, children = children, rtl = rtl, iconInset = 0f)
+    val cardCenterX = metrics.size.width * .5f
+    val cardCenterY = metrics.size.height * .5f
+    val cardWidthPx = cardWidthDp.value * density
+    val cardHeightPx = cardHeightDp.value * density
+    val expandedLeftPx = cardCenterX - cardWidthPx * .5f
+    val expandedTopPx = cardCenterY - cardHeightPx * .5f
+    val gridBounds = Rect(
+        expandedLeftPx + horizontalPadPx, expandedTopPx + topPadPx,
+        expandedLeftPx + cardWidthPx - horizontalPadPx, expandedTopPx + topPadPx + 3f * cellHeightPx,
+    )
+    var currentPage by remember(folder.id) { mutableIntStateOf(0) }
+    // The moving clip only exposes part of a page. Drag ranks use the expanded grid.
+    val zone = remember(folder.id, children, gridBounds, iconTopOffsetPx, currentPage, rtl) {
+        FolderDropZone(folder.id, 3, cellHeightPx, children, rtl, iconTopOffsetPx,
+            firstSlot = currentPage * 9, initialBounds = gridBounds)
     }
     DisposableEffect(ui, zone) {
         ui.folderZone = zone
@@ -254,20 +246,8 @@ internal fun IosFolderSurface(
     // Exact closed preview icon slots (in screen px) for continuous uniform-scale icon flight.
     val closedSlotRects = remember(folder.type, source, children.size, metrics.unit, metrics.tablet, metrics.icon, density, rtl) {
         if (folder.type == ItemType.FOLDER) {
-            val sidePx = minOf(source.width, source.height)
-            val miniCell = sidePx * (10.25f / 64f)
-            val miniGap = sidePx * (2.75f / 64f)
-            val span = miniCell * 3f + miniGap * 2f
-            val startX = ((source.width - span) * 0.5f).coerceAtLeast(3f * density)
-            val startY = ((source.height - span) * 0.5f).coerceAtLeast(3f * density)
-            List(9) { idx ->
-                val col = idx % 3
-                val row = idx / 3
-                val rawX = startX + col * (miniCell + miniGap)
-                val x = if (rtl) source.right - rawX - miniCell else source.left + rawX
-                val y = source.top + startY + row * (miniCell + miniGap)
-                Rect(x, y, x + miniCell, y + miniCell)
-            }
+            val size = IntSize(source.width.roundToInt(), source.height.roundToInt())
+            iosFolderSlots(size, metrics.unit, rtl).map { it.translate(source.topLeft) }
         } else {
             val slots = FolderSlots(
                 folder.type, source.width, source.height, children.size,
@@ -289,11 +269,29 @@ internal fun IosFolderSurface(
     }
     val fallbackSlot = closedSlotRects.lastOrNull() ?: source
 
-    val pages = remember(children) {
-        if (children.isEmpty()) listOf(emptyList()) else children.chunked(9)
+    val moving = ui.draggingId
+    val outside = ui.outsideFolder
+    LaunchedEffect(moving, outside, closing) {
+        if (moving != null && outside && !closing) {
+            delay(250L)
+            if (ui.draggingId == moving && ui.outsideFolder && ui.folderId == folder.id) ui.folderId = null
+        }
+    }
+    val dropIndex by remember(zone, closing) {
+        derivedStateOf {
+            if (closing || ui.outsideFolder) null
+            else ui.drag?.takeIf { it.item.isShortcut }?.let { zone.index(it.center, it.item) }
+        }
+    }
+    val pages = remember(children, moving, dropIndex) {
+        val item = ui.drag?.item
+        val target = dropIndex
+        val order = if (item == null || target == null) children else {
+            children.filterNot { it.id == item.id }.toMutableList().apply { add(target.coerceAtMost(size), item) }
+        }
+        order.chunked(9).ifEmpty { listOf(emptyList()) }
     }
     val pageCount = pages.size
-    var currentPage by remember(folder.id) { mutableIntStateOf(0) }
     var pagePosition by remember(folder.id) { mutableFloatStateOf(0f) }
     var pageAnimJob by remember(folder.id) { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
@@ -318,15 +316,27 @@ internal fun IosFolderSurface(
     }
     val title = itemTitle(folder)
 
-    val cardCenterX = metrics.size.width * 0.5f
-    val cardCenterY = metrics.size.height * 0.5f
-    val cardWidthPx = cardWidthDp.value * density
-    val cardHeightPx = cardHeightDp.value * density
-    val expandedLeftPx = cardCenterX - cardWidthPx * 0.5f
-    val expandedTopPx = cardCenterY - cardHeightPx * 0.5f
+    val dragEdge by remember(zone, cardWidthPx, rtl) {
+        derivedStateOf {
+            val x = ui.drag?.let { zone.localPoint(it.pointer).x }
+            val direction = if (rtl) -1 else 1
+            when {
+                x == null || ui.outsideFolder -> 0
+                x < gridBounds.left + cellWidthPx * .14f -> -direction
+                x > gridBounds.right - cellWidthPx * .14f -> direction
+                else -> 0
+            }
+        }
+    }
+    LaunchedEffect(dragEdge, currentPage, closing, pageCount) {
+        if (!closing && dragEdge != 0 && currentPage + dragEdge in pages.indices) {
+            delay(450L)
+            animateToPage(currentPage + dragEdge)
+        }
+    }
 
     // Direct suspend snapTo inside awaitEachGesture avoids per-move coroutine allocation.
-    val pageScrollInput = if (!closing && pageCount > 1) {
+    val pageScrollInput = if (!closing && pageCount > 1 && moving == null) {
         Modifier.pointerInput(folder.id, pageCount, cardWidthPx, rtl) {
             val lastIndex = (pageCount - 1).toFloat()
             awaitEachGesture {
@@ -337,6 +347,7 @@ internal fun IosFolderSurface(
                 while (true) {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed || ui.drag != null) break
                     if (event.changes.size > 1) break
                     val dx = change.position.x - down.position.x
                     val dy = change.position.y - down.position.y
@@ -403,7 +414,6 @@ internal fun IosFolderSurface(
                 if (finish != null) finish() else ui.folderId = null
             },
     ) {
-        // Centered 34 sp editable title positioned above the expanded folder card.
         IosFolderTitle(
             ui = ui,
             zone = zone,
@@ -411,10 +421,10 @@ internal fun IosFolderSurface(
             closing = closing,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .width(cardWidthDp)
+                .width(cardWidthDp - (46f * unit).dp)
                 .offset {
-                    val titleTop = (expandedTopPx - 58f * density).roundToInt()
-                    IntOffset(expandedLeftPx.roundToInt(), titleTop)
+                    val titleTop = (expandedTopPx - 69f * metrics.unit).roundToInt()
+                    IntOffset((expandedLeftPx + 23f * metrics.unit).roundToInt(), titleTop)
                 }
                 .graphicsLayer {
                     val titleProgress = motion.titlePosition.coerceIn(0f, 1f)
@@ -438,7 +448,7 @@ internal fun IosFolderSurface(
             expandedLeftPx = expandedLeftPx,
             expandedTopPx = expandedTopPx,
             density = density,
-            modifier = Modifier.align(Alignment.TopStart),
+            modifier = Modifier.align(AbsoluteAlignment.TopLeft),
         ) {
             Column(modifier = Modifier.fillMaxSize().then(pageScrollInput)) {
                 Box(
@@ -447,110 +457,82 @@ internal fun IosFolderSurface(
                         .fillMaxWidth(),
                 ) {
                     pages.forEachIndexed { pageIndex, pageItems ->
-                        if (pageIndex in visiblePageRange) {
-                            val gridPlacement = if (pageIndex == currentPage) {
-                                Modifier.onGloballyPositioned(zone::placeGrid)
-                            } else Modifier
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        val shift = (pageIndex - pagePosition) * cardWidthPx
-                                        translationX = if (rtl) -shift else shift
-                                    }
-                                    .padding(start = horizontalPadDp, end = horizontalPadDp, top = topPadDp)
-                                    .then(gridPlacement),
-                            ) {
-                                for (row in 0 until 3) {
-                                    Row(
+                        if (pageIndex !in visiblePageRange) return@forEachIndexed
+                        Box(Modifier.fillMaxSize().graphicsLayer {
+                            val shift = (pageIndex - pagePosition) * cardWidthPx
+                            translationX = if (rtl) -shift else shift
+                        }) {
+                            for (index in 0 until 9) {
+                                val item = pageItems.getOrNull(index)
+                                val miniature = if (closing && pageIndex != 0 && pageIndex == currentPage) ordered.getOrNull(index) else null
+                                if (item == null && miniature == null || item?.id == moving && moving != null) continue
+                                key(item?.id ?: miniature?.id) {
+                                    val row = index / 3
+                                    val col = index % 3
+                                    val destination = folderCellBounds(gridBounds, index, 3, cellHeightPx, iconPx,
+                                        scroll = 0f, rtl = rtl, iconInset = iconTopOffsetPx)
+                                    val target = animateOffsetAsState(
+                                        destination.topLeft, spring(.9f, 420f), label = "Folder placement",
+                                    )
+                                    val slot = if (pageIndex == 0) previewIdToSlot[item?.id] ?: fallbackSlot
+                                        else closedSlotRects.getOrElse(index) { fallbackSlot }
+                                    val showMiniature = miniature != null && miniature.id != item?.id
+                                    val face = item ?: requireNotNull(miniature)
+                                    val entry = remember(catalog, face) { catalog.resolve(face) }
+                                    val badge = if (state.enabled(Preference.BADGES) && entry != null) {
+                                        badges[badgeKey(entry.packageName, face.profile)] ?: 0
+                                    } else 0
+                                    val tap = if (closing) Modifier else Modifier.itemBounds(ui, face).shortcutPress(ui, face)
+                                        .semantics { onLongClick { ui.longPress(face); true } }
+                                    val jiggle = if (ui.editing && !closing) Modifier.iosJiggle(true, face.id) else Modifier
+                                    Column(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxWidth(),
-                                        verticalAlignment = Alignment.Top,
+                                            .align(AbsoluteAlignment.TopLeft)
+                                            .absoluteOffset {
+                                                IntOffset(
+                                                    (target.value.x + (iconPx - cellWidthPx) * .5f).roundToInt() - expandedLeftPx.roundToInt(),
+                                                    target.value.y.roundToInt() - expandedTopPx.roundToInt(),
+                                                )
+                                            }
+                                            .width(cellWidthDp)
+                                            .graphicsLayer {
+                                                val progress = motion.position(row, col)
+                                                val centerX = (target.value.x + (iconPx - cellWidthPx) * .5f).roundToInt() + size.width * .5f
+                                                val centerY = target.value.y.roundToInt() + iconPx * .5f
+                                                translationX = (slot.center.x - centerX) * (1f - progress)
+                                                translationY = (slot.center.y - centerY) * (1f - progress)
+                                                transformOrigin = TransformOrigin(.5f, iconPx * .5f / size.height.coerceAtLeast(1f))
+                                                val miniatureScale = slot.width / iconPx
+                                                scaleX = miniatureScale + (1f - miniatureScale) * progress
+                                                scaleY = scaleX
+                                                alpha = if (ui.menuAnchor?.id == face.id) 0f else 1f
+                                            }
+                                            .then(jiggle),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        for (col in 0 until 3) {
-                                            val cellIdx = row * 3 + col
-                                            val item = pageItems.getOrNull(cellIdx)
-                                            val cellCenterX = expandedLeftPx +
-                                                horizontalPadPx +
-                                                (if (rtl) 2.5f - col else col + 0.5f) * cellWidthPx
-                                            val targetIconCenterY = expandedTopPx +
-                                                topPadPx +
-                                                row * cellHeightPx +
-                                                iconTopOffsetPx +
-                                                iconPx * 0.5f
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .fillMaxHeight(),
-                                                contentAlignment = Alignment.TopCenter,
-                                            ) {
-                                                if (item != null) {
-                                                    val entry = remember(catalog, item) { catalog.resolve(item) }
-                                                    val badge = if (state.enabled(Preference.BADGES) && entry != null) {
-                                                        badges[badgeKey(entry.packageName, item.profile)] ?: 0
-                                                    } else 0
-                                                    val originRect = previewIdToSlot[item.id]
-                                                    val hasDirectOrigin = pageIndex == 0 && originRect != null
-                                                    val slot = when {
-                                                        hasDirectOrigin -> originRect
-                                                        pageIndex > 0 -> closedSlotRects.getOrElse(cellIdx) { fallbackSlot }
-                                                        else -> fallbackSlot
-                                                    }
-                                                    val bounds = if (!closing) Modifier.itemBounds(ui, item) else Modifier
-                                                    val tap = if (closing) Modifier else Modifier.shortcutPress(ui, item)
-                                                        .semantics { onLongClick { ui.longPress(item); true } }
-                                                    val jiggle = if (ui.editing && !closing) Modifier.iosJiggle(true, item.id) else Modifier
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(start = 3.dp, end = 3.dp, top = iconTopOffsetDp)
-                                                            .then(jiggle)
-                                                            .graphicsLayer {
-                                                                val p = motion.position(row, col).coerceIn(0f, 1f)
-                                                                val remaining = 1f - p
-                                                                translationX = (slot.center.x - cellCenterX) * remaining
-                                                                translationY = (slot.center.y - targetIconCenterY) * remaining
-                                                                val startScale = (slot.width / iconPx).coerceIn(0.18f, 1.25f)
-                                                                val uniformScale = startScale + (1f - startScale) * p
-                                                                transformOrigin = TransformOrigin(
-                                                                    0.5f,
-                                                                    (iconPx * 0.5f) / size.height.coerceAtLeast(1f),
-                                                                )
-                                                                scaleX = uniformScale
-                                                                scaleY = uniformScale
-                                                                alpha = if (hasDirectOrigin) 1f else motion.extraAlpha(cellIdx, col)
-                                                            },
-                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                    ) {
-                                                        Box(Modifier.size(iconDp)) {
-                                                            AppIcon(
-                                                                entry = entry,
-                                                                size = iconDp,
-                                                                modifier = bounds.then(tap),
-                                                                item = item,
-                                                                badge = badge,
-                                                                progress = downloads[entry?.packageName]?.percent,
-                                                            )
-                                                            if (ui.editing && !closing) {
-                                                                IosEditRemoveBadge(
-                                                                    modifier = Modifier.align(Alignment.TopStart).offset((-7).dp, (-7).dp),
-                                                                ) { ui.remove(setOf(item.id)) }
-                                                            }
-                                                        }
-                                                        Spacer(Modifier.height(5.dp))
-                                                        IconLabel(
-                                                            text = itemTitle(item, entry),
-                                                            size = metrics.text,
-                                                            modifier = Modifier.graphicsLayer {
-                                                                alpha = motion.labelAlpha.coerceIn(0f, 1f)
-                                                            },
-                                                            color = Color.White,
-                                                            newInstall = item.isNewInstall,
-                                                        )
+                                        Box(Modifier.size(iconDp)) {
+                                            if (showMiniature) {
+                                                AppIcon(catalog.resolve(requireNotNull(miniature)), iconDp,
+                                                    Modifier.graphicsLayer { alpha = 1f - motion.plate },
+                                                    item = miniature, dynamic = false)
+                                            }
+                                            if (item != null) {
+                                                val blend = if (pageIndex == 0) Modifier else Modifier.graphicsLayer { alpha = motion.plate }
+                                                AppIcon(entry, iconDp, tap.then(blend), item, progress = downloads[entry?.packageName]?.percent)
+                                                if (badge > 0) IosNotificationBadge(badge, iconDp,
+                                                    Modifier.graphicsLayer { alpha = motion.plate })
+                                                if (ui.editing && !closing) {
+                                                    IosEditRemoveBadge(Modifier.align(Alignment.TopStart).offset((-10).dp, (-10).dp)) {
+                                                        ui.remove(setOf(item.id))
                                                     }
                                                 }
                                             }
+                                        }
+                                        if (item != null) {
+                                            Spacer(Modifier.height(5.dp))
+                                            IconLabel(itemTitle(item, entry), metrics.text,
+                                                Modifier.graphicsLayer { alpha = motion.plate },
+                                                color = Color.White, newInstall = item.isNewInstall)
                                         }
                                     }
                                 }
@@ -606,35 +588,27 @@ private fun IosFolderMorphShell(
     val currentTopPx = currentCenterY - currentH.value * density * 0.5f
     val morphShape = ContinuousRoundedRectangle(currentRadius)
 
-    // Continuously morphing Clear Liquid Glass folder plate (alpha = 1f for seamless handoff).
-    Box(
+    IosDesktopGlass(
         modifier = modifier
-            .offset { IntOffset(currentLeftPx.roundToInt(), currentTopPx.roundToInt()) }
+            .absoluteOffset { IntOffset(currentLeftPx.roundToInt(), currentTopPx.roundToInt()) }
             .size(currentW, currentH),
-    ) {
-        IosGlassChrome(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(interactionSource = null, indication = null) {},
-            shape = morphShape,
-            material = NavigationGlassMaterial.Clear,
-        ) {}
-    }
+        shape = morphShape, kind = IosGlass.Folder, expanded = plate, onClick = {},
+    )
 
     // Clipped folder interior: ONLY this outer morphing glass shape clips icons.
     Box(
         modifier = modifier
-            .offset { IntOffset(currentLeftPx.roundToInt(), currentTopPx.roundToInt()) }
+            .absoluteOffset { IntOffset(currentLeftPx.roundToInt(), currentTopPx.roundToInt()) }
             .size(currentW, currentH)
             .clip(morphShape),
     ) {
         Box(
             modifier = Modifier
-                .wrapContentSize(Alignment.TopStart, unbounded = true)
-                .offset {
+                .wrapContentSize(AbsoluteAlignment.TopLeft, unbounded = true)
+                .absoluteOffset {
                     IntOffset(
-                        (expandedLeftPx - currentLeftPx).roundToInt(),
-                        (expandedTopPx - currentTopPx).roundToInt(),
+                        expandedLeftPx.roundToInt() - currentLeftPx.roundToInt(),
+                        expandedTopPx.roundToInt() - currentTopPx.roundToInt(),
                     )
                 }
                 .requiredSize(cardWidthDp, cardHeightDp),
@@ -676,10 +650,10 @@ private fun IosFolderTitle(
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val textStyle = TextStyle(
-        fontSize = 34.sp,
-        fontWeight = FontWeight.Medium,
+        fontSize = (34f * ui.geometry.unit / ui.geometry.density).sp,
+        fontWeight = FontWeight.Bold,
         color = Color.White,
-        textAlign = TextAlign.Center,
+        textAlign = TextAlign.Start,
     )
     if (!ui.editing || closing) {
         Text(

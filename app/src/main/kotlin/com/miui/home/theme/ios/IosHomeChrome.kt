@@ -38,6 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -416,20 +421,24 @@ internal fun IosEditRemoveBadge(
     onRemove: () -> Unit,
 ) {
     val label = stringResource(R.string.remove)
-    IosGlassChrome(
+    val light = LocalHomeInk.current == Color.White
+    IosDesktopGlass(
         modifier = modifier
-            .size(24.dp)
+            .size(26.dp)
             .semantics { contentDescription = label },
         shape = ContinuousCapsule,
-        material = NavigationGlassMaterial.Clear,
+        kind = IosGlass.CloseBox,
         onClick = onRemove,
     ) {
-        SfIcon(
-            systemName = "minus",
-            contentDescription = null,
-            size = 11.dp,
-            tint = Color.White,
-        )
+        // SBHomeScreenMaterialView draws the knockout over a legibility plate.
+        Canvas(Modifier.matchParentSize()) {
+            if (light) drawCircle(Color.White.copy(.42f))
+            val bar = Size(12.5.dp.toPx(), 1.8.dp.toPx())
+            val origin = center - Offset(bar.width, bar.height) / 2f
+            val radius = CornerRadius(bar.height / 2f)
+            drawRoundRect(Color(0xFF4D4D4D), origin, bar, radius, blendMode = BlendMode.ColorBurn)
+            drawRoundRect(Color.Black.copy(if (light) .22f else .30f), origin, bar, radius)
+        }
     }
 }
 

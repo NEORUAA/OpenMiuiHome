@@ -140,7 +140,7 @@ class Interactions internal constructor(
         private set
     var displacement by mutableStateOf<Map<Long, Cell>>(emptyMap())
     var mergeTarget by mutableStateOf<Long?>(null)
-    fun overRemoveArea(point: Offset): Boolean = point.y < geometry.status + 42f * geometry.density &&
+    fun overRemoveArea(point: Offset): Boolean = !geometry.ios && point.y < geometry.status + 42f * geometry.density &&
         abs(point.x - geometry.size.width / 2f) < 56f * geometry.density
     private var enteredFolderAt: Offset? = null
     val externalIcons = mutableSetOf<DragSource>()
@@ -445,6 +445,7 @@ class Interactions internal constructor(
         val rect = currentBounds(item.id) ?: return
         menu = null
         menuAnchor = null
+        if (geometry.ios && !editing) edit(keepFolder = true)
         drag = Drag(item, current, down - rect.center, rect)
         enteredFolderAt = null
         outsideFolder = false
@@ -625,11 +626,12 @@ class Interactions internal constructor(
         val folder = folderId
         if (folder != null) {
             val zone = folderZone?.takeIf { it.folder == folder } ?: return null
+            if (geometry.ios) return zone.memberAt(point)
             if (!zone.bounds.contains(zone.localPoint(point))) return null
         }
         return launcherState.workspace.items.lastOrNull { item ->
             val current = if (folder != null) item.cell.container == folder
-                else (item.inDock && !editing) || item.onDesktop && item.cell.screen == activePage
+                else (item.inDock && (!editing || geometry.ios)) || item.onDesktop && item.cell.screen == activePage
             current && (currentBounds(item.id)?.contains(point) == true ||
                 labels[item.id]?.takeIf { it.isAttached }?.boundsInRoot()?.contains(point) == true ||
                 item.isStack && item.onDesktop && !editing && geometry.cellBounds(item).contains(point))
@@ -936,7 +938,8 @@ fun Modifier.homeGestures(
                 return@awaitEachGesture
             }
         }
-        if (finished == null && !released) {
+        val editDrag = metrics.ios && state.editing && item != null && moved
+        if ((finished == null || editDrag) && !released) {
             if (searchBar) {
                 state.searchMenu()
                 do {

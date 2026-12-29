@@ -88,7 +88,7 @@ fun HomePage(
         }
     }
     if (state.simple && page == space.quickCallPage) QuickCallActions(ui, space, metrics)
-    if (ui.editing) EmptyCells(items, metrics)
+    if (ui.editing && !metrics.ios) EmptyCells(items, metrics)
     val badges by ui.home.badges.collectAsStateWithLifecycle()
     val downloads by ui.home.downloads.collectAsStateWithLifecycle()
     val badgeEnabled = state.enabled(Preference.BADGES)
@@ -196,7 +196,7 @@ fun HomePage(
                 if (item.isWidget || item.isShortcut) {
                     IosEditRemoveBadge(
                         modifier = Modifier.offset {
-                            IntOffset((rect.left - 8f * metrics.density).roundToInt(), (rect.top - 8f * metrics.density).roundToInt())
+                            IntOffset((rect.left - 10f * metrics.density).roundToInt(), (rect.top - 10f * metrics.density).roundToInt())
                         },
                     ) { ui.remove(setOf(item.id)) }
                 }
@@ -423,6 +423,11 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
                 .dockDrag(ui.appDock, entry?.takeIf { item.type == ItemType.APP && !item.isAppPair }, cx), item,
                 badge = if (state.enabled(Preference.BADGES) && entry != null) badges[badgeKey(entry.packageName, item.profile)] ?: 0 else 0,
                 progress = downloads[entry?.packageName ?: item.packageName()]?.percent)
+            if (metrics.ios && ui.editing && ui.draggingId != item.id && expandedFolder != item.id && item.isShortcut) {
+                IosEditRemoveBadge(Modifier.offset {
+                    IntOffset((rect.left - 10f * metrics.density).roundToInt(), (rect.top - 10f * metrics.density).roundToInt())
+                }) { ui.remove(setOf(item.id)) }
+            }
         }
     }
 }
@@ -539,7 +544,7 @@ fun DragSurface(ui: Interactions, catalog: Catalog) {
     val position = Modifier.offset { IntOffset((drag.center.x - drag.bounds.width / 2).roundToInt(),
         (drag.center.y - drag.bounds.height / 2).roundToInt()) }.graphicsLayer { scaleX = scale; scaleY = scale }
     Box(Modifier.fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
-        if (!ui.editing && !item.isFolder) {
+        if (!ui.geometry.ios && !ui.editing && !item.isFolder) {
             val color = if (removing) Color(0xFFEE3D36) else Color.White
             Glass(Modifier.padding(top = 16.dp).size(78.dp, 34.dp), 17.dp, ContinuousCapsule) {
                 Symbol(MiuixIcons.Symbol.Delete, stringResource(if (drag.source == null) R.string.remove else R.string.cancel),

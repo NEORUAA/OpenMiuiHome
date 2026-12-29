@@ -314,7 +314,7 @@ private fun WorkspaceSurface(
     LaunchedEffect(gridPreview) { if (gridPreview) ui.homePressed() }
     val editing = ui.editing || gridPreview
     LaunchedEffect(zoom, zoom.releases, editing, metrics, state.durationScale) {
-        zoom.settle(editing, metrics, state.durationScale)
+        zoom.settle(editing && !metrics.ios, metrics, state.durationScale)
     }
     val now = currentTime()
     val weather = currentWeather()
@@ -664,7 +664,7 @@ private fun WorkspaceSurface(
                     }
                 }) {
                     if (!gridPreview && !externalDock) {
-                        EditLayer(!showEditPanel, metrics, state.durationScale, dockZoom = zoom) {
+                        EditLayer(metrics.ios || !showEditPanel, metrics, state.durationScale, dockZoom = zoom) {
                             Hotseat(ui, state, catalog, metrics, showingFolder?.id)
                         }
                     }
