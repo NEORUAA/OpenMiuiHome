@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -109,7 +110,10 @@ import kotlin.random.Random
 @Composable
 internal fun IosHomeGestureBar(window: Window) {
     val focused = LocalWindowInfo.current.isWindowFocused
-    DisposableEffect(window, focused) {
+    val orientation = LocalConfiguration.current.orientation
+    // Android may replace the navigation leash on rotation without dropping the
+    // controllable bit. Bind the new leash after the display transaction has landed.
+    DisposableEffect(window, focused, orientation) {
         val bars = window.insetsController
         val type = WindowInsets.Type.navigationBars()
         var pending: CancellationSignal? = null
@@ -136,7 +140,8 @@ internal fun IosHomeGestureBar(window: Window) {
         onDispose {
             bars?.removeOnControllableInsetsChangedListener(listener)
             pending?.cancel()
-            if (controlled && window.decorView.hasWindowFocus()) applyAlpha(1f)
+            if (controlled && window.decorView.hasWindowFocus() &&
+                window.context.resources.configuration.orientation == orientation) applyAlpha(1f)
         }
     }
 }
@@ -200,7 +205,7 @@ internal fun IosSearchAndPageIndicator(
             paging = false
         }
     }
-    val showSearchPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing
+    val showSearchPill = !metrics.tablet && state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing
     val search = ui.homeSearch
     if (showSearchPill && search != null) {
         DisposableEffect(search) {
@@ -343,7 +348,7 @@ internal fun IosSearchAndPageIndicator(
                     onPageChange = { target -> scrollToHomePage(target, haptic = true) },
                 )
             }
-            if (!showSearchPill && !ui.editing) {
+            if (metrics.tablet || !showSearchPill && !ui.editing) {
                 dots()
             } else {
                 IosDesktopGlass(

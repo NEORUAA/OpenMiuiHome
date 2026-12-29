@@ -442,7 +442,7 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
     val focused = LocalWindowInfo.current.isWindowFocused
     var keyboardShown by remember { mutableStateOf(false) }
     val ink = iosPillInk()
-    val hasPill = state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing &&
+    val hasPill = !ui.tablet && state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing &&
         motion.pillSize.width > 0 && motion.pillSize.height > 0
     val iconSize = (metrics.icon / metrics.density).dp.coerceAtMost(64.dp)
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->

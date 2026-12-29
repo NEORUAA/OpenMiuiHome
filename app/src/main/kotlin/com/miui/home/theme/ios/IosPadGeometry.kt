@@ -52,6 +52,10 @@ internal class IosFloatingDock(
     private val base = bottom - 8f * unit
     val rect = Rect(left, base - icon - 2f * padding, left + span, base)
     val radius = icon * IOS_ICON_CORNER_RATIO + padding
+    val lastIcon: Rect get() {
+        val right = rect.right - padding
+        return Rect(right - icon, rect.top + padding, right, rect.bottom - padding)
+    }
 
     private fun floorToScale(px: Float) = floor(px * 2f / unit) * unit / 2f
 

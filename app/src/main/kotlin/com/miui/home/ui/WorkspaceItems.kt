@@ -51,6 +51,7 @@ import com.miui.home.R
 import com.miui.home.launcher.badgeKey
 import com.miui.home.model.*
 import com.miui.home.theme.ios.IosDockPlatter
+import com.miui.home.theme.ios.IosLibraryDockIcon
 import com.miui.home.theme.ios.IosEditRemoveBadge
 import com.miui.home.theme.ios.IosSearchAndPageIndicator
 import com.miui.home.theme.ios.iosGlassHighlight
@@ -401,8 +402,11 @@ internal fun EditHandle(ui: Interactions, item: Item, rect: Rect, metrics: Geome
 @Composable
 fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geometry, expandedFolder: Long?) {
     val dock = rememberVisibleChildren(state, catalog, HOTSEAT)
-    if (metrics.ios) IosDockPlatter(metrics)
+    if (metrics.ios && (!metrics.tablet || metrics.dockEndIndex(dock.size) >= metrics.dockStartIndex)) {
+        IosDockPlatter(metrics)
+    }
     if (metrics.tablet) DesktopDock(ui, metrics, dock.size)
+    if (metrics.libraryIcon) IosLibraryDockIcon(ui, state, catalog, metrics, dock.size)
     if (metrics.divider || metrics.mirror != null) RelayDock(ui, catalog, metrics, dock.size)
     val badges by ui.home.badges.collectAsStateWithLifecycle()
     val downloads by ui.home.downloads.collectAsStateWithLifecycle()

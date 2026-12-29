@@ -39,6 +39,7 @@ import java.lang.reflect.Proxy
 import kotlin.math.roundToInt
 
 internal fun Geometry.dockPlate(count: Int): Rect {
+    iosMetrics?.floatingDock?.let { return it.forCount(count).rect }
     val height = dockIcon(count) * 1.35f
     val edge = minOf(12f * unit, size.width * .025f)
     val left = (dockX(dockStartIndex, count) - height / 2).coerceAtLeast(edge)

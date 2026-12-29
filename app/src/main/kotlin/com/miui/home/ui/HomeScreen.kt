@@ -149,6 +149,7 @@ fun HomeScreen(activity: Launcher) {
                 when {
                     split != null && available.width > available.height -> {
                         val grid = tabletGrid(split.bounds.width() > split.bounds.height())
+                            .copy(dockCapacity = data.workspace.grid.dockCapacity)
                         data.copy(workspace = data.workspace.rotateTablet(grid, rtl))
                     }
                     !pickingGrid -> data
@@ -210,7 +211,13 @@ private fun WorkspaceSurface(
     val pager = rememberPagerState(initialPage = defaultPage) { count }
     val fling = remember(pager, metrics.unit) { WorkspaceFling(pager, metrics.unit) }
     val page = space.screens.getOrNull(pager.currentPage - offset) ?: if (pager.currentPage < offset) -1L else space.nextScreen
-    SideEffect { ui.inAppLibrary = hasAppLibrary && pager.currentPage == appLibraryPage }
+    val modalLibrary = if (metrics.libraryIcon) animateFloatAsState(
+        if (ui.libraryOverlay) 1f else 0f, spring(1f, 39.47842f / (.4698f * .4698f), .0005f),
+        label = "Dock library",
+    ) else null
+    val presentingLibrary by remember(modalLibrary) { derivedStateOf { (modalLibrary?.value ?: 0f) > 0f } }
+    LaunchedEffect(metrics.libraryIcon) { if (!metrics.libraryIcon) ui.libraryOverlay = false }
+    SideEffect { ui.inAppLibrary = hasAppLibrary && (pager.currentPage == appLibraryPage || ui.libraryOverlay) }
     val scope = rememberCoroutineScope()
     val duration = (320 * state.durationScale).roundToInt()
     val folder = space.items.firstOrNull { it.id == ui.folderId && it.isFolder }
@@ -477,6 +484,7 @@ private fun WorkspaceSurface(
         val screen = requestedPage ?: return@LaunchedEffect
         val index = space.screens.indexOf(screen)
         if (index >= 0) {
+            ui.libraryOverlay = false
             pager.scrollToPage(index + offset)
             ui.home.openPage.compareAndSet(screen, null)
         }
@@ -513,10 +521,11 @@ private fun WorkspaceSurface(
     }
     LaunchedEffect(folder, ui.folderId) { if (folder == null) ui.folderId = null }
     LaunchedEffect(state.locked) { if (state.locked && ui.editing) ui.homePressed() }
-    val libraryProgress by remember(pager, hasAppLibrary, appLibraryPage) {
+    val libraryProgress by remember(pager, hasAppLibrary, appLibraryPage, modalLibrary) {
         derivedStateOf {
             if (!hasAppLibrary) 0f
-            else (pager.currentPage + pager.currentPageOffsetFraction - (appLibraryPage - 1)).coerceIn(0f, 1f)
+            else maxOf(modalLibrary?.value ?: 0f,
+                (pager.currentPage + pager.currentPageOffsetFraction - (appLibraryPage - 1)).coerceIn(0f, 1f))
         }
     }
     val showDock by remember(pager, offset, hasAppLibrary, appLibraryPage) {
@@ -757,6 +766,7 @@ private fun WorkspaceSurface(
                 modifier = Modifier.fillMaxSize().then(resize).then(editBoundary).then(fling.observe()).then(
                     if (metrics.ios) Modifier.graphicsLayer {
                         translationY = (spotlight?.iconOffset ?: 0f) * metrics.unit
+                        alpha = 1f - (modalLibrary?.value ?: 0f)
                         setHomeBlur(activity.userPresent?.iconBlur ?: 0f)
                     }
                     else Modifier,
@@ -809,7 +819,8 @@ private fun WorkspaceSurface(
                     val visible = if (metrics.ios) 1f else 1f - leading
                     alpha = if (metrics.tablet && !metrics.laptop) visible * (1f - folderMotion.backdrop) else visible
                     if (metrics.ios) {
-                        translationX = direction * size.width * (leading - libraryProgress)
+                        if (metrics.tablet) alpha *= 1f - libraryProgress
+                        else translationX = direction * size.width * (leading - libraryProgress)
                         translationY = activity.userPresent?.dockOffset ?: 0f
                     }
                 }) {
@@ -828,6 +839,11 @@ private fun WorkspaceSurface(
             }
         }
 
+        if (presentingLibrary && modalLibrary != null) {
+            WithIosScene(filteredWallpaper) {
+                IosAppLibraryPage(ui, state, catalog, metrics, presentation = modalLibrary)
+            }
+        }
         if (showingFolder != null) {
             if (folderFilter) {
                 SceneBlurLayer(Modifier.fillMaxSize(), { folderMotion.backdrop }, SceneFilter.Folder, metrics.unit) {

@@ -32,6 +32,7 @@ import com.miui.home.model.AppEntry
 import com.miui.home.model.AppKey
 import com.miui.home.model.Item
 import com.miui.home.recents.PadDockPull
+import com.miui.home.theme.ios.IosWallpaperBackdropHost
 import com.miui.home.recents.SpringMotion
 import kotlin.math.abs
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -61,6 +62,7 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
     private var initial = 0f
     private var dragStart = 0L
     private var pendingFolder: Long? = null
+    private var pendingLibrary = false
     var dragging by mutableStateOf<AppKey?>(null)
         private set
 
@@ -137,7 +139,11 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
                 LocalHomeInk provides if (dark) Color.White else Color.Black) {
                 Box(Modifier.fillMaxSize().wrapContentHeight(Alignment.Bottom, unbounded = true)
                     .height((size.height / geometry.density).dp).graphicsLayer { translationY = offset }) {
-                    Hotseat(floating, model, catalog, geometry, null)
+                    if (geometry.ios) {
+                        IosWallpaperBackdropHost(null, dark, { 1f }) {
+                            Hotseat(floating, model, catalog, geometry, null)
+                        }
+                    } else Hotseat(floating, model, catalog, geometry, null)
                 }
             }
         }
@@ -213,17 +219,36 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
         }
     }
 
-    fun open(item: Item) {
+    fun openLibrary() {
+        pendingLibrary = true
+        showDesktop()
+    }
+
+    private fun showDesktop() {
         hide()
+        activity.open(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            .setClass(activity, activity.javaClass).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun open(item: Item) {
         if (item.isFolder) {
             pendingFolder = item.id
-            activity.open(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                .setClass(activity, activity.javaClass).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } else activity.launch(item, null)
+            showDesktop()
+        } else {
+            hide()
+            activity.launch(item, null)
+        }
     }
 
     fun onHome() {
         if (!following) close()
+        if (pendingLibrary) {
+            pendingLibrary = false
+            if (metrics.libraryIcon) {
+                desktop.homePressed()
+                desktop.libraryOverlay = true
+            }
+        }
         pendingFolder?.let { id ->
             pendingFolder = null
             if (app.state.value?.workspace?.items?.any { it.id == id && it.isFolder && it.inDock } == true) {

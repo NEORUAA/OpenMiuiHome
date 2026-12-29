@@ -161,12 +161,14 @@ class Interactions internal constructor(
     var drawerScrolled: () -> Boolean = { false }
     internal var drawerIndex = Rect.Zero
     var inAppLibrary by mutableStateOf(false)
+    var libraryOverlay by mutableStateOf(false)
     internal var homeSearch by mutableStateOf<IosSearchMotion?>(null)
     var workOnly by mutableStateOf(false)
     var activePage by androidx.compose.runtime.mutableLongStateOf(1L)
     internal var externalDock = false
     lateinit var geometry: Geometry
-    val inModal get() = stackPanel != null || menu != null || pendingRemoval != null || customize != null || panel != Panel.NONE
+    val inModal get() = stackPanel != null || menu != null || pendingRemoval != null || customize != null ||
+        panel != Panel.NONE || libraryOverlay
     val canGoBack get() = drag != null || inModal || folderId != null || editing
     val launcherState get() = requireNotNull(home.state.value).let { state ->
         val apps = if (desktop != null) state.savedLayouts[LAPTOP_APPS] else null
@@ -312,6 +314,7 @@ class Interactions internal constructor(
     }
 
     fun homePressed() {
+        libraryOverlay = false
         stackPanel = null
         pendingRemoval = null
         menu = null
@@ -340,6 +343,7 @@ class Interactions internal constructor(
             stackPanel != null -> stackPanel?.close()
             menu != null -> menu = null
             drawerMenu != null -> drawerMenu = null
+            libraryOverlay -> libraryOverlay = false
             panel != Panel.NONE -> panel = Panel.NONE
             folderZone?.finishRename != null -> folderZone?.finishRename?.invoke()
             folderId != null -> folderId = null

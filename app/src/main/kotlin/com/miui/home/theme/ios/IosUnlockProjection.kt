@@ -29,7 +29,9 @@ internal class IosUnlockProjection(metrics: Geometry, items: List<Item>, rtl: Bo
     private val unit = metrics.unit
     private val perspectiveCenter = Offset(metrics.size.width * .5f, metrics.size.height * .5f)
     private val spreadCenter = perspectiveCenter - Offset(0f, 16f * unit)
-    private val dockTravel = metrics.iosMetrics!!.let { it.dockRect.height + it.dockRect.left }
+    private val dockTravel = metrics.iosMetrics!!.let {
+        if (metrics.tablet) metrics.size.height - it.dockRect.top else it.dockRect.height + it.dockRect.left
+    }
     private val targets = HashMap<Long, Target>(items.size)
     val durationMillis: Long
 
