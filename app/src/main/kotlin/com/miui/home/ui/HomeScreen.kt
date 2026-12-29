@@ -76,6 +76,7 @@ import com.miui.home.theme.ios.IOS_HOME_BLUR_RADIUS_DP
 import com.miui.home.theme.ios.IOS_SWITCHER_BLUR_WEIGHT
 import com.miui.home.theme.ios.IOS_SWITCHER_DIMMING_ALPHA
 import com.miui.home.theme.ios.WithIosScene
+import com.miui.home.theme.ios.WithIosEditMotion
 import com.miui.home.theme.ios.LocalIosWallpaperLayer
 import com.miui.home.theme.ios.IosHomeGestureBar
 import com.miui.home.widget.currentTime
@@ -162,7 +163,11 @@ fun HomeScreen(activity: Launcher) {
             val resize = ui.resizing
             val layout = if (resize == null || !ui.editing || resize.preview.grid != original) shown
                 else shown.copy(workspace = resize.preview)
-            key(ui) { WorkspaceSurface(ui, layout, installed, geometry) { preview.value } }
+            key(ui) {
+                WithIosEditMotion(geometry.ios, ui.editing) {
+                    WorkspaceSurface(ui, layout, installed, geometry) { preview.value }
+                }
+            }
             if (pickingGrid) GridPicker(geometry, original, Grid.parse(proposed) ?: original,
                 { proposed = it.toString() }, activity::finishGridPicker)
         }

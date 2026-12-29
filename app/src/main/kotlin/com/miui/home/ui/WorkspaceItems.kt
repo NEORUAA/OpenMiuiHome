@@ -142,7 +142,7 @@ fun HomePage(
                 RoundedRectangle(minOf(width, height) * .30f)))
         }
         val placement = if (item.isStack) rect.translate(-metrics.cellBounds(item).topLeft) else rect
-        val jiggle = if (metrics.ios && ui.editing && !faded && resize == null) Modifier.iosJiggle(true, item.id) else Modifier
+        val jiggle = if (metrics.ios && !faded && resize == null) Modifier.iosJiggle(item) else Modifier
         val modifier = Modifier.at(placement, metrics).then(jiggle).itemBounds(ui, item).graphicsLayer {
             val motion = ui.home.transitions.motion
             val covered = if (item.isWidget || item.isAppPair) motion.coversWidget(item.id)
@@ -412,7 +412,7 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
             val rect = Rect(cx - size / 2, metrics.dockY - size / 2, cx + size / 2, metrics.dockY + size / 2)
             val side = (size / metrics.density).dp
             val title = itemTitle(item, entry)
-            val jiggle = if (metrics.ios && ui.editing && ui.draggingId != item.id) Modifier.iosJiggle(true, item.id) else Modifier
+            val jiggle = if (metrics.ios && ui.draggingId != item.id) Modifier.iosJiggle(item) else Modifier
             val modifier = Modifier.at(rect, metrics).then(jiggle).itemBounds(ui, item)
                 .graphicsLayer {
                     val covered = ui.home.transitions.motion.coversIcon(entry?.packageName, item.id)

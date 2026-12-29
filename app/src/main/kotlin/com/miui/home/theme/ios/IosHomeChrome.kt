@@ -10,11 +10,8 @@ import android.view.WindowInsetsAnimationControlListener
 import android.view.WindowInsetsAnimationController
 import android.view.WindowInsetsController
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -36,18 +33,22 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -83,6 +84,7 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.miui.home.HomeHaptics
 import com.miui.home.R
 import com.miui.home.model.HomeState
+import com.miui.home.model.Item
 import com.miui.home.model.Preference
 import com.miui.home.ui.Geometry
 import com.miui.home.ui.Interactions
@@ -96,9 +98,11 @@ import io.github.neoruaa.glasmio.ui.GlasmioPageControl
 import io.github.neoruaa.glasmio.ui.GlasmioPageControlBackgroundStyle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /** Keep the navigation surface logically shown, so an edge swipe goes straight to the launcher. */
 @Composable
@@ -441,63 +445,53 @@ private fun IosPageControlDots(
 
 private val JitterEasing = CubicBezierEasing(0.36f, 0f, 0.63f, 1f)
 
-/**
- * Exact iOS 27.2 `SBIconView` edit-mode jitter (`0x1f875f6d8..0x1f875fae8`):
- * - X translation: +/- 0.4 pt, 134 ms autoreverse
- * - Y translation: +/- 0.4 pt, 142 ms autoreverse
- * - Rotation: +/- 0.03 rad (~1.72 deg), 128 ms autoreverse
- * - Timing: cubic-bezier(0.36, 0.0, 0.63, 1.0)
- * - Ramp-down: 300 ms
- */
-internal fun Modifier.iosJiggle(
-    active: Boolean,
-    seed: Long,
-    strength: Float = 1f,
-): Modifier = if (!active) this else composed {
-    val ramp by animateFloatAsState(
-        targetValue = if (active) strength else 0f,
-        animationSpec = tween(durationMillis = if (active) 120 else 300),
-        label = "iOS jitter ramp",
-    )
-    if (ramp <= 0.001f) return@composed this
-    val transition = rememberInfiniteTransition(label = "iOS jitter")
-    val phase = remember(seed) { (abs(seed.hashCode()) % 100) / 100f }
-    val dir = remember(seed) { if (seed and 1L == 0L) 1f else -1f }
-    val xAnim by transition.animateFloat(
-        initialValue = -0.4f * dir,
-        targetValue = 0.4f * dir,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 134, easing = JitterEasing),
-            repeatMode = RepeatMode.Reverse,
-            initialStartOffset = androidx.compose.animation.core.StartOffset((phase * 134).roundToInt()),
-        ),
-        label = "jitterX",
-    )
-    val yAnim by transition.animateFloat(
-        initialValue = 0.4f * dir,
-        targetValue = -0.4f * dir,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 142, easing = JitterEasing),
-            repeatMode = RepeatMode.Reverse,
-            initialStartOffset = androidx.compose.animation.core.StartOffset((phase * 142).roundToInt()),
-        ),
-        label = "jitterY",
-    )
-    val rotAnim by transition.animateFloat(
-        initialValue = -1.72f * dir,
-        targetValue = 1.72f * dir,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 128, easing = JitterEasing),
-            repeatMode = RepeatMode.Reverse,
-            initialStartOffset = androidx.compose.animation.core.StartOffset((phase * 128).roundToInt()),
-        ),
-        label = "jitterRot",
-    )
-    val density = LocalDensity.current.density
-    graphicsLayer {
-        translationX = xAnim * density * ramp
-        translationY = yAnim * density * ramp
-        rotationZ = rotAnim * ramp
+private class EditJitter {
+    var time by mutableLongStateOf(0L)
+    var strength by mutableFloatStateOf(0f)
+}
+
+private val LocalEditJitter = compositionLocalOf<EditJitter?> { null }
+
+/** All icon layers use the same display frame. Only the individual animation phases differ. */
+@Composable
+internal fun WithIosEditMotion(ios: Boolean, editing: Boolean, content: @Composable () -> Unit) {
+    if (!ios) {
+        content()
+        return
+    }
+    val clock = remember { EditJitter() }
+    val active by remember { derivedStateOf { clock.strength > 0f } }
+    LaunchedEffect(editing) {
+        if (editing) {
+            while (isActive) {
+                clock.time = withFrameMillis { it }
+                clock.strength = 1f
+            }
+        } else if (active) {
+            // SBIconView returns from the presentation transform over 300 ms.
+            animate(clock.strength, 0f, animationSpec = tween(300)) { value, _ -> clock.strength = value }
+        }
+    }
+    CompositionLocalProvider(LocalEditJitter provides clock.takeIf { active }, content = content)
+}
+
+private fun jitterValue(time: Long, phase: Int, duration: Int): Float {
+    val t = ((time + phase) % (2 * duration)).toFloat() / duration
+    return 1f - 2f * JitterEasing.transform(1f - abs(t - 1f))
+}
+
+@Composable
+internal fun Modifier.iosJiggle(item: Item): Modifier {
+    val clock = LocalEditJitter.current ?: return this
+    // SBIconView samples each begin time independently in hundredths of a second.
+    val phases = remember(item.id) { IntArray(3) { Random.nextInt(100) * 10 } }
+    val rotation = Math.toDegrees(.03).toFloat() / maxOf(1, item.spanX, item.spanY)
+    return graphicsLayer {
+        val time = clock.time
+        val distance = .4f * density * clock.strength
+        translationX = jitterValue(time, phases[0], 134) * distance
+        translationY = jitterValue(time, phases[1], 142) * distance
+        rotationZ = jitterValue(time, phases[2], 128) * rotation * clock.strength
     }
 }
 

@@ -482,7 +482,7 @@ internal fun IosFolderSurface(
                                     } else 0
                                     val tap = if (closing) Modifier else Modifier.itemBounds(ui, face).shortcutPress(ui, face)
                                         .semantics { onLongClick { ui.longPress(face); true } }
-                                    val jiggle = if (ui.editing && !closing) Modifier.iosJiggle(true, face.id) else Modifier
+                                    val jiggle = if (!closing) Modifier.iosJiggle(face) else Modifier
                                     Column(
                                         modifier = Modifier
                                             .align(AbsoluteAlignment.TopLeft)
