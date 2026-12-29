@@ -346,6 +346,7 @@ private fun WorkspaceSurface(
         IosHomeGestureBar(activity.window)
     }
     val stackBlur = { stackPanel?.frame?.background ?: 0f }
+    val stackRadius = if (metrics.tablet) 9f else 30f
     val automatic = state.laptop || state.get(Preference.DRAWER_COLOR) == "system"
     val menuEffect = { maxOf(menuBlur, if (automatic) ui.drawerProgress else 0f).coerceIn(0f, 1f) }
     val foregroundBlur = { maxOf(folderMotion.backdrop, menuEffect(), spotlight?.blur ?: 0f) }
@@ -632,7 +633,7 @@ private fun WorkspaceSurface(
     val wallpaperRadius = {
         val menu = if (ui.menuAnchor != null) (if (metrics.ios) 0f else 18f) else 46f
         val folderBlur = (if (metrics.ios) 9f else 60f) * folderFallback()
-        val overlayBlur = maxOf(folderBlur, (if (metrics.ios) 30f else 60f) * stackBlur(), menu * menuEffect(),
+        val overlayBlur = maxOf(folderBlur, (if (metrics.ios) stackRadius else 60f) * stackBlur(), menu * menuEffect(),
             30f * libraryProgress, 30f * (spotlight?.blur ?: 0f))
         val transition = when {
             sceneBlur -> 0f
@@ -676,7 +677,7 @@ private fun WorkspaceSurface(
         wallpaper?.let { drawLayer(it.graphicsLayer) }
     })
     val showingSearch = spotlight != null && (spotlight.visible || ui.panel == Panel.SEARCH)
-    val editBar = metrics.ios && ui.editing && ui.panel != Panel.PAGES &&
+    val editBar = metrics.ios && ui.editing && stackPanel == null && ui.panel != Panel.PAGES &&
         ui.panel != Panel.WIDGETS && showingFolder == null
     val fullScene = metrics.ios && (ui.menuAnchor != null || showingFolder != null ||
         stackPanel != null || showingSearch || ui.pendingRemoval != null)
@@ -746,7 +747,7 @@ private fun WorkspaceSurface(
         Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.13f * zoom.shade)) })
         val folderOpacity = { 1f - .10f * folderMotion.backdrop }
         val modalFilter = if (metrics.ios) Modifier.iosSceneBlur(
-            radius = { maxOf(9f * folderFallback(), 30f * stackBlur(), 30f * (spotlight?.blur ?: 0f)) },
+            radius = { maxOf(9f * folderFallback(), stackRadius * stackBlur(), 30f * (spotlight?.blur ?: 0f)) },
             opacity = folderOpacity,
         ) else Modifier
         Box(Modifier.fillMaxSize().then(menuSample).then(modalFilter).graphicsLayer {
@@ -767,7 +768,8 @@ private fun WorkspaceSurface(
             val overlayScale = if (overlayMode == Blur.BLACK) 1f - .1f * progress else 1f
             // ScreenLayerGetXController maps the desktop track from .95 to 1.
             val folderScale = if (metrics.tablet && !metrics.laptop) 1f - .05f * folderMotion.backdrop else 1f
-            scaleX = overlayScale * folderScale * if (fixedBackdrop) sceneScale() else 1f
+            val stackScale = if (metrics.ios) 1f - .1f * stackBlur() else 1f
+            scaleX = overlayScale * folderScale * stackScale * if (fixedBackdrop) sceneScale() else 1f
             scaleY = scaleX
         }) {
             HorizontalPager(

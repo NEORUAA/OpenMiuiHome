@@ -349,31 +349,24 @@ internal fun IosWidgetStack(
                 widgetRect.right + 7f * density,
                 metrics.size.width - cell.left - columnWidthPx * 0.5f - 4f * density,
             )
-            Column(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (indicatorCenterX - columnWidthPx * 0.5f).roundToInt(),
-                            (widgetRect.center.y - columnHeightPx * 0.5f).roundToInt(),
-                        )
-                    }
-                    .graphicsLayer { alpha = pageControlAlpha },
-                verticalArrangement = Arrangement.spacedBy(dotGap),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                repeat(visibleCount) { idx ->
-                    val selected = idx == activeIndex.coerceIn(0, visibleCount - 1)
-                    Box(
-                        Modifier
-                            .size(dotSize)
-                            .shadow(if (selected) 2.dp else 1.dp, CircleShape, clip = false)
-                            .background(
-                                Color.White.copy(alpha = if (selected) 1f else 0.44f),
-                                CircleShape,
-                            ),
-                    )
-                }
-            }
+            IosStackDots(visibleCount, activeIndex.coerceIn(0, visibleCount - 1), Modifier.offset {
+                IntOffset(
+                    (indicatorCenterX - columnWidthPx * 0.5f).roundToInt(),
+                    (widgetRect.center.y - columnHeightPx * 0.5f).roundToInt(),
+                )
+            }.graphicsLayer { alpha = pageControlAlpha }, dotSize, dotGap)
+        }
+    }
+}
+
+@Composable
+internal fun IosStackDots(count: Int, active: Int, modifier: Modifier, diameter: Dp, gap: Dp) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap), horizontalAlignment = Alignment.CenterHorizontally) {
+        repeat(count) { index ->
+            val selected = index == active
+            Box(Modifier.size(diameter)
+                .shadow(if (selected) 2.dp else 1.dp, CircleShape, clip = false)
+                .background(Color.White.copy(alpha = if (selected) 1f else .44f), CircleShape))
         }
     }
 }

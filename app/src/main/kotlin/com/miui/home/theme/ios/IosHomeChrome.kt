@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -519,9 +520,9 @@ internal fun Modifier.iosJiggle(item: Item): Modifier {
 @Composable
 internal fun IosEditRemoveBadge(
     modifier: Modifier = Modifier,
+    label: String = stringResource(R.string.remove),
     onRemove: () -> Unit,
 ) {
-    val label = stringResource(R.string.remove)
     val light = LocalHomeInk.current == Color.White
     IosDesktopGlass(
         modifier = modifier
@@ -552,7 +553,12 @@ internal fun iosEditCaptureHeight(metrics: Geometry) =
 
 /** Keep the buttons at their final coordinates throughout the system bar animation. */
 @Composable
-internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) {
+internal fun IosEditOverlayBar(
+    ui: Interactions,
+    modifier: Modifier = Modifier,
+    onAdd: (() -> Unit)? = ui::openWidgetPicker,
+    onDone: () -> Unit = ui::homePressed,
+) {
     val ink = LocalHomeInk.current
     if (!ui.home.overviewMotion.inline && ui.home.overviewMotion.drag == null) {
         ui.activity.SuppressStatusBarIcons()
@@ -581,13 +587,14 @@ internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) 
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(target.clickable(interactionSource = null, indication = null, onClick = ui::openWidgetPicker),
+        if (onAdd == null) Spacer(target)
+        else Box(target.clickable(interactionSource = null, indication = null, onClick = onAdd),
             contentAlignment = Alignment.Center) {
             IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search) {
                 SfIcon("plus", stringResource(R.string.ios_add_widget), size = (15f * unit).dp, tint = ink)
             }
         }
-        Box(target.clickable(interactionSource = null, indication = null, onClick = ui::homePressed),
+        Box(target.clickable(interactionSource = null, indication = null, onClick = onDone),
             contentAlignment = Alignment.Center) {
             IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search) {
                 SfIcon("checkmark", stringResource(R.string.ios_done), size = (15f * unit).dp, tint = ink)

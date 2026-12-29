@@ -64,6 +64,10 @@ import com.miui.home.theme.ios.iosSearchOffset
 import com.miui.home.theme.ios.iosSearchFrame
 import com.miui.home.theme.ios.iosSearchSpring
 import com.miui.home.theme.ios.iosStackStep
+import com.miui.home.theme.ios.iosStackEditorTarget
+import com.miui.home.theme.ios.iosStackEditorFrame
+import com.miui.home.theme.ios.IOS_STACK_ZOOM_DURATION
+import com.miui.home.ui.StackFrame
 import com.miui.home.theme.ios.iosStackWidgetScale
 import com.miui.home.theme.ios.optics
 import com.miui.home.theme.ios.withIosLayout
@@ -442,6 +446,15 @@ class IosThemeTest {
 
     @Test
     fun iosStackWidgetScaleMatchesIos27Law() {
+        assertEquals(1, iosStackEditorTarget(180f, 49f, 180f, 1f, 4))
+        assertEquals(2, iosStackEditorTarget(180f, 50f, 180f, 1f, 4))
+        assertEquals(0, iosStackEditorTarget(180f, -60f, 180f, 1f, 4))
+        assertEquals(0, iosStackEditorTarget(0f, -650f, 180f, 1f, 4))
+        assertEquals(4, iosStackEditorTarget(720f, 650f, 180f, 1f, 4))
+        val opening = iosStackEditorFrame(StackFrame(), .11f, closing = false)
+        val reverse = iosStackEditorFrame(opening, 0f, closing = true)
+        assertEquals(opening.style, reverse.style, 0f)
+        assertEquals(0f, iosStackEditorFrame(reverse, IOS_STACK_ZOOM_DURATION, closing = true).style, 0f)
         val position = IosStackPosition(listOf(11L, 12L, 13L), 11L)
         for (expected in listOf(12L, 13L, 11L)) {
             position.offset = -100f
