@@ -78,6 +78,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.Job
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -101,6 +102,7 @@ import com.miui.home.model.isLauncherTablet
 import com.miui.home.launcher.Launcher
 import com.miui.home.model.Preference
 import com.miui.home.theme.ios.IOS_DECK_ICON_LABEL_GAP_DP
+import com.miui.home.theme.ios.IosHomeGestureBar
 import com.miui.home.theme.ios.iosDeckDimming
 import com.miui.home.theme.ios.iosDeckDismisses
 import com.miui.home.theme.ios.iosDeckHeaderOpacity
@@ -269,6 +271,11 @@ private fun ComponentActivity.OverviewContent(
     val style = if (iosPhone) IOS_DECK_STYLE else state.get(Preference.RECENTS)
     val source = if (embedded && drag == null) host.sourceId else drag?.taskId
     val navigation by home.navigationActions.options.collectAsStateWithLifecycle()
+    if (iosPhone && !navigation.buttons && !navigation.hidden) {
+        // The switcher above Personal Assistant owns a separate dialog window.
+        val dialog = (LocalView.current.parent as? DialogWindowProvider)?.window
+        if (dialog != null || !embedded) IosHomeGestureBar(dialog ?: window)
+    }
 
     LaunchedEffect(generation, catalog, source, splitStage?.taskId) {
         val entries = repository.tasks(source)

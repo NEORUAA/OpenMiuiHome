@@ -310,9 +310,8 @@ private fun WorkspaceSurface(
     val backgroundBlur = { maxOf(layer.blur, overviewProgress.coerceIn(0f, 1f)) }
     val navOptions by ui.home.navigationActions.options.collectAsStateWithLifecycle()
     val overviewDock = metrics.tablet && (state.laptop || !navOptions.buttons)
-    if (activity.primary && metrics.ios && !navOptions.buttons && !navOptions.hidden &&
-        !overview.inline && !activity.pickingGrid
-    ) {
+    // Home and the inline app switcher share one navigation surface through the entire gesture.
+    if (activity.primary && metrics.ios && !navOptions.buttons && !navOptions.hidden && !activity.pickingGrid) {
         IosHomeGestureBar(activity.window)
     }
     val stackBlur = { stackPanel?.frame?.background ?: 0f }
