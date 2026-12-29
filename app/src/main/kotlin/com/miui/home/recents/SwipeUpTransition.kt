@@ -1343,6 +1343,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
 
         private fun complete(goal: Destination) {
             if (released || finishing) return
+            if (fromTask && goal == Destination.APP) app.overviewMotion.finishTaskLaunch(taskId)
             val control = controller
             val toHome = goal != Destination.APP
             if (control != null && side != null && !docking && control.finishSplit(taskId, toHome)) {

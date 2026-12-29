@@ -142,6 +142,8 @@ internal class OverviewMotion(private val app: HomeApplication) {
         private set
     var inline by mutableStateOf(false)
         private set
+    var exitingToHome by mutableStateOf(false)
+        private set
     var sourceId: Int? = null
         private set
     var initialPage = 0
@@ -252,6 +254,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
         sourceId = source?.taskId
         rotation = source?.rotation
         initialPage = source?.targetPage ?: 0
+        exitingToHome = false
         inline = true
         app.overview.value = true
         app.wallpaperMotion.animateTo(WallpaperMotion.OVERVIEW)
@@ -274,13 +277,25 @@ internal class OverviewMotion(private val app: HomeApplication) {
     }
 
     fun close(animateWallpaper: Boolean = true) {
-        if (!inline) return
+        if (!inline) {
+            if (!animateWallpaper) exitingToHome = false
+            return
+        }
         app.recentsKeyboard.cancel()
         stopHomeAnimation()
         if (drag?.fromHome == true) drag = null
+        exitingToHome = animateWallpaper
         inline = false
         app.overview.value = false
         if (animateWallpaper) app.wallpaperMotion.animateTo(WallpaperMotion.HOME)
+    }
+
+    /** Drop the previous deck before Shell hands the window back to the application. */
+    fun finishTaskLaunch(taskId: Int) {
+        if (inline && app.state.value?.iosAppearance == true && !app.isLauncherTablet() &&
+            app.transitions.motion.openingTask == taskId) {
+            close(animateWallpaper = false)
+        }
     }
 
     fun destination(drag: OverviewDrag, screen: Rect): RectF {

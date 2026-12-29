@@ -410,7 +410,10 @@ private fun ComponentActivity.OverviewContent(
             val amount = if (drag == null) progress() else 1f
             val dock = host.dock
             if (layout.iosDeck) {
-                alpha = 1f - (selected?.progress?.value ?: 0f)
+                // SBHomeGestureSwitcherModifier keeps neighbors offscreen until fly-in.
+                // Snapshots can be prepared while only the foreground window is moving.
+                val waitingForHold = !visible && drag?.fromHome == false && !drag.held
+                alpha = if (waitingForHold) 0f else 1f - (selected?.progress?.value ?: 0f)
                 return@graphicsLayer
             }
             val opacity = amount * (1f - home.transitions.motion.taskExpansion) * if (dock?.selected != null) 0f else 1f

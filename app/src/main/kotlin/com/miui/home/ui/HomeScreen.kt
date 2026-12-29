@@ -255,9 +255,12 @@ private fun WorkspaceSurface(
     val layer = activity.home.transitions.motion
     val overview = activity.home.overviewMotion
     val drag = overview.drag
+    // A paused launcher can resume with an unfinished exit spring. Only an explicit
+    // dismissal to Home owns that tail. Launching a card retires the deck immediately.
+    val retireDeck = metrics.ios && !overview.inline && !overview.exitingToHome && drag == null
     val entryResponse = if (overview.inline) IOS_CRITICALLY_DAMPED_RESPONSE.toFloat() else IOS_DECK_HOME_RESPONSE
     val entered by animateFloatAsState(if (overview.inline) 1f else 0f, when {
-        drag != null -> androidx.compose.animation.core.snap()
+        drag != null || retireDeck -> androidx.compose.animation.core.snap()
         metrics.ios -> spring(1f, 39.47842f / (entryResponse * entryResponse), .0005f)
         else -> spring(.92f, 455f / state.durationScale)
     })
@@ -265,17 +268,19 @@ private fun WorkspaceSurface(
     val deckTarget = if (metrics.ios && (overview.inline || drag?.held == true)) 1f else 0f
     val deckBlur = if (metrics.ios) animateFloatAsState(
         deckTarget,
-        spring(IOS_BACKDROP_BLUR_DAMPING.toFloat(), (39.47842 / (IOS_BACKDROP_BLUR_RESPONSE * IOS_BACKDROP_BLUR_RESPONSE)).toFloat(), .0005f),
+        if (retireDeck) androidx.compose.animation.core.snap()
+        else spring(IOS_BACKDROP_BLUR_DAMPING.toFloat(), (39.47842 / (IOS_BACKDROP_BLUR_RESPONSE * IOS_BACKDROP_BLUR_RESPONSE)).toFloat(), .0005f),
         label = "Switcher backdrop",
     ) else null
     val deckOpacity = if (metrics.ios) animateFloatAsState(
         deckTarget,
-        spring(1f, 39.47842f / (IOS_HOME_OPACITY_RESPONSE * IOS_HOME_OPACITY_RESPONSE), .0005f),
+        if (retireDeck) androidx.compose.animation.core.snap()
+        else spring(1f, 39.47842f / (IOS_HOME_OPACITY_RESPONSE * IOS_HOME_OPACITY_RESPONSE), .0005f),
         label = "Switcher opacity",
     ) else null
     val deckScale = if (metrics.ios) animateFloatAsState(
         if (overview.inline) .95f else overview.homeScale,
-        if (!overview.inline && drag?.fromHome == true) androidx.compose.animation.core.snap()
+        if (retireDeck || !overview.inline && drag?.fromHome == true) androidx.compose.animation.core.snap()
         else spring(IOS_HOME_SCALE_DAMPING.toFloat(), (39.47842 / (IOS_HOME_SCALE_RESPONSE * IOS_HOME_SCALE_RESPONSE)).toFloat(), .0002f),
         label = "Switcher home scale",
     ) else null
@@ -289,12 +294,16 @@ private fun WorkspaceSurface(
         val weight = switcherWeight(deckBlur?.value ?: 0f)
         IOS_HOME_BLUR_RADIUS_DP * (IOS_SWITCHER_BLUR_WEIGHT * weight + layer.blur * (1f - weight))
     }
-    val overviewProgress by remember(overview) {
+    val overviewProgress by remember(overview, metrics.ios) {
         derivedStateOf {
-            if (overview.inline && overview.drag != null) 1f else maxOf(entered, overview.homePull)
+            when {
+                overview.inline && overview.drag != null -> 1f
+                metrics.ios && !overview.inline && !overview.exitingToHome -> overview.homePull
+                else -> maxOf(entered, overview.homePull)
+            }
         }
     }
-    val showTasks by remember(overview) {
+    val showTasks by remember(overview, metrics.ios) {
         derivedStateOf { overview.inline || overview.drag != null || overviewProgress > .003f }
     }
     val backgroundBlur = { maxOf(layer.blur, overviewProgress.coerceIn(0f, 1f)) }

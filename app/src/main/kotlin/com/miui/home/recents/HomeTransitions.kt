@@ -616,6 +616,7 @@ class HomeTransitions(private val app: HomeApplication) {
             animator.removeAllUpdateListeners()
             animator.cancel()
             rotatingIcon?.release(transaction)
+            if (opening && fromTask) app.overviewMotion.finishTaskLaunch(taskId)
             if (!retainIcon) motion.clear(this)
             app.systemUi.finishReturn(statusTarget)
             handler.removeCallbacks(timeout)
