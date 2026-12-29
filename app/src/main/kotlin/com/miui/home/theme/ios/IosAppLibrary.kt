@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -73,6 +76,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -80,6 +84,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -251,21 +256,34 @@ internal fun IosAppLibraryPage(
     val focusManager = LocalFocusManager.current
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
+    // SBHHomeScreenSettings overrides the phone library spring to damping 1, response 0.4698 s.
+    val searchProgress = animateFloatAsState(
+        if (searching) 1f else 0f, spring(1f, 39.47842f / (.4698f * .4698f), .0005f), label = "Library search",
+    )
+    val showingResults by remember { derivedStateOf { searching || searchProgress.value > 0f } }
+    val resultsInteractive by remember { derivedStateOf { searching && searchProgress.value > .3f } }
+    LaunchedEffect(searching) {
+        if (searching && gridState.canScrollBackward) gridState.animateScrollToItem(0)
+    }
+    LaunchedEffect(showingResults) {
+        if (!showingResults) searchField.clearText()
+    }
+    fun dismissSearch() {
+        focusManager.clearFocus()
+        searching = false
+    }
 
     LaunchedEffect(ui.inAppLibrary) {
         if (!ui.inAppLibrary) {
             expandedPod = null
-            searching = false
-            searchField.clearText()
+            if (searching) dismissSearch()
         }
     }
     BackHandler(enabled = ui.menu == null && (expandedPod != null || searching)) {
         if (expandedPod != null) {
             expandedPod = null
         } else {
-            focusManager.clearFocus()
-            searchField.clearText()
-            searching = false
+            dismissSearch()
         }
     }
 
@@ -293,10 +311,9 @@ internal fun IosAppLibraryPage(
     val combinedTopBackdrop = rememberCombinedBackdrop(parentBackdrop, bodyBackdrop)
     val usesBackdrop = LocalGlassAppearance.current.usesBackdrop
 
-    val scrollContentBlurActive by remember(searching, gridState, listState) {
+    val scrollContentBlurActive by remember(gridState, listState) {
         derivedStateOf {
-            if (searching) listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
-            else gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+            gridState.canScrollBackward || showingResults && listState.canScrollBackward
         }
     }
 
@@ -320,11 +337,53 @@ internal fun IosAppLibraryPage(
                     reuseContent = true,
                 )
                 .trackBackdropPosition(bodyBackdrop)
-                .then(if (scrollContentBlurActive && usesBackdrop) Modifier.libraryHeaderBlur(topBarContentHeight, searching) else Modifier),
+                .then(if (scrollContentBlurActive && usesBackdrop) Modifier.libraryHeaderBlur(topBarContentHeight, showingResults) else Modifier),
         ) {
-            if (searching) {
+            // SBHLibrarySearchController keeps the pod scroll view behind the results.
+            val filter = if (showingResults) Modifier.librarySearchBackdrop(searchProgress) else Modifier
+            BoxWithConstraints(Modifier.fillMaxSize().then(filter)) {
+                val horizontalPadding = side
+                val podSize = minOf((phone.smallWidgetWidth / metrics.density).dp, (maxWidth - side * 2 - 8.dp) / 2)
+                val columnGap = maxWidth - horizontalPadding * 2 - podSize * 2
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    state = gridState,
+                    userScrollEnabled = !showingResults,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = horizontalPadding,
+                        end = horizontalPadding,
+                        top = searchTop + 80.dp,
+                        bottom = navBarBottom + 32.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(columnGap),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(pods, key = { it.id }) { pod ->
+                        val isSelected = presentedPod?.id == pod.id
+                        val holder = remember(pod.id) {
+                            podGeometries.getOrPut(pod.id) { PodGeometryHolder() }
+                        }
+                        IosCategoryPodCard(
+                            ui = ui,
+                            interactive = presentedPod == null && !showingResults,
+                            pod = pod,
+                            podSize = podSize,
+                            badgeFor = badgeFor,
+                            selected = isSelected,
+                            geometryHolder = holder,
+                            onLaunch = onLaunchEntry,
+                            onExpand = onExpandPod,
+                        )
+                    }
+                }
+            }
+            if (showingResults) {
+                Spacer(Modifier.fillMaxSize().drawBehind {
+                    drawRect(Color.Black, alpha = .25f * searchProgress.value)
+                })
                 IosAppLibraryAlphabeticalList(
-                    ui = ui,
+                    ui = ui.takeIf { resultsInteractive },
                     apps = visibleApps,
                     query = searchField.text.toString().trim(),
                     listState = listState,
@@ -332,47 +391,10 @@ internal fun IosAppLibraryPage(
                     bottomPadding = navBarBottom + 24.dp,
                     badgeFor = badgeFor,
                     onLaunch = onLaunchEntry,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .imePadding(),
+                    modifier = Modifier.fillMaxSize().imePadding().graphicsLayer {
+                        alpha = ((searchProgress.value - .3f) / .7f).coerceIn(0f, 1f)
+                    },
                 )
-            } else {
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val horizontalPadding = side
-                    val podSize = minOf((phone.smallWidgetWidth / metrics.density).dp, (maxWidth - side * 2 - 8.dp) / 2)
-                    val columnGap = maxWidth - horizontalPadding * 2 - podSize * 2
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        state = gridState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = horizontalPadding,
-                            end = horizontalPadding,
-                            top = searchTop + 80.dp,
-                            bottom = navBarBottom + 32.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(columnGap),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(pods, key = { it.id }) { pod ->
-                            val isSelected = presentedPod?.id == pod.id
-                            val holder = remember(pod.id) {
-                                podGeometries.getOrPut(pod.id) { PodGeometryHolder() }
-                            }
-                            IosCategoryPodCard(
-                                ui = ui,
-                                interactive = presentedPod == null,
-                                pod = pod,
-                                podSize = podSize,
-                                badgeFor = badgeFor,
-                                selected = isSelected,
-                                geometryHolder = holder,
-                                onLaunch = onLaunchEntry,
-                                onExpand = onExpandPod,
-                            )
-                        }
-                    }
-                }
             }
         }
 
@@ -400,13 +422,10 @@ internal fun IosAppLibraryPage(
             ) {
                 IosAppLibrarySearchBar(
                     searching = searching,
+                    transition = searchProgress,
                     field = searchField,
                     onActivate = { searching = true },
-                    onCancel = {
-                        focusManager.clearFocus()
-                        searchField.clearText()
-                        searching = false
-                    },
+                    onCancel = ::dismissSearch,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = side, end = side, top = searchTop, bottom = 24.dp),
@@ -434,6 +453,21 @@ internal fun IosAppLibraryPage(
     }
 }
 
+// homeScreenOverlayLibrarySearch inherits the zoom and blur from homeScreenOverlay.
+private fun Modifier.librarySearchBackdrop(progress: State<Float>) = clearAndSetSemantics {}
+    .graphicsLayer {
+        val weight = progress.value
+        scaleX = 1f + .05f * weight
+        scaleY = scaleX
+        val bias = -.025f * weight * 255f
+        colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
+            this[0, 4] = bias
+            this[1, 4] = bias
+            this[2, 4] = bias
+        })
+    }
+    .iosSceneBlur { 30f * progress.value }
+
 /** Replace the scrolled header with its feathered pixels. Keep source alpha intact. */
 private fun Modifier.libraryHeaderBlur(height: Dp, searching: Boolean) = drawWithCache {
     val band = IntSize(size.width.roundToInt(), minOf(height.roundToPx(), size.height.roundToInt()))
@@ -458,6 +492,7 @@ private fun Modifier.libraryHeaderBlur(height: Dp, searching: Boolean) = drawWit
 @Composable
 private fun IosAppLibrarySearchBar(
     searching: Boolean,
+    transition: State<Float>,
     field: androidx.compose.foundation.text.input.TextFieldState,
     onActivate: () -> Unit,
     onCancel: () -> Unit,
@@ -467,9 +502,7 @@ private fun IosAppLibrarySearchBar(
     LaunchedEffect(searching) {
         if (searching) requester.requestFocus()
     }
-    val progress by animateFloatAsState(
-        if (searching) 1f else 0f, spring(1f, 349.68f, .0005f), label = "Library search",
-    )
+    val progress by transition
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         IosDesktopGlass(
             modifier = Modifier.weight(1f).height(48.dp),
@@ -477,16 +510,8 @@ private fun IosAppLibrarySearchBar(
             kind = IosGlass.Library,
             onClick = if (searching) null else onActivate,
         ) {
-            Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-                Row(
-                    modifier = Modifier.layout { measurable, constraints ->
-                        val row = measurable.measure(constraints)
-                        layout(constraints.maxWidth, row.height) {
-                            row.placeRelative(((constraints.maxWidth - row.width) * .5f * (1f - progress)).roundToInt(), 0)
-                        }
-                    },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            Layout(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), content = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     SfIcon("magnifyingglass", null, size = 20.dp, tint = Color.White)
                     Spacer(Modifier.width(9.dp))
                     Text(
@@ -494,7 +519,9 @@ private fun IosAppLibrarySearchBar(
                         color = Color.White,
                         fontSize = 20.sp,
                         maxLines = 1,
-                        modifier = Modifier.graphicsLayer { alpha = if (field.text.isEmpty()) 1f - .4f * progress else 0f },
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (searching && field.text.isNotEmpty()) 0f else 1f - .4f * progress
+                        },
                     )
                 }
                 if (searching) {
@@ -511,6 +538,18 @@ private fun IosAppLibrarySearchBar(
                                 tint = Color.White.copy(.70f), modifier = Modifier.clickable { field.clearText() })
                         }
                     }
+                }
+            }) { children, constraints ->
+                // The insertion point travels with the hint from the first frame of activation.
+                val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                val hint = children.first().measure(loose)
+                val editor = children.getOrNull(1)?.measure(loose)
+                val width = constraints.maxWidth
+                val height = constraints.maxHeight
+                layout(width, height) {
+                    val x = ((width - hint.width) * .5f * (1f - progress)).roundToInt()
+                    hint.placeRelative(x, (height - hint.height) / 2)
+                    editor?.placeRelative(x, (height - editor.height) / 2)
                 }
             }
         }
@@ -565,7 +604,7 @@ private fun IosCategoryPodCard(
                 },
             shape = podShape,
             kind = IosGlass.Library,
-            onClick = expandThis,
+            onClick = expandThis.takeIf { interactive },
         ) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(pad).graphicsLayer {
@@ -593,7 +632,7 @@ private fun IosCategoryPodCard(
                                     geometryHolder.cluster = Rect(coords.positionInRoot(), coords.size.toSize())
                                 }
                                 .graphicsLayer { alpha = if (selected) 0f else 1f }
-                                .pressScale(expandThis),
+                                .then(if (interactive) Modifier.pressScale(expandThis) else Modifier),
                             verticalArrangement = Arrangement.spacedBy(miniGap),
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(miniGap)) {
@@ -656,7 +695,7 @@ private fun PodAppSlot(
                 )
             }
             .libraryIcon(ui, entry) { bounds }
-            .pressScale { onLaunch(entry, bounds) },
+            .then(if (ui != null) Modifier.pressScale { onLaunch(entry, bounds) } else Modifier),
     ) {
         AppIcon(entry = entry, size = size, badge = badgeFor(entry))
     }
@@ -807,7 +846,7 @@ private fun IosExpandedPodSurface(
 
 @Composable
 private fun IosAppLibraryAlphabeticalList(
-    ui: Interactions,
+    ui: Interactions?,
     apps: List<AppEntry>,
     query: String,
     listState: LazyListState,
@@ -835,7 +874,7 @@ private fun IosAppLibraryAlphabeticalList(
                     textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp))
             }
             items(results, key = { it.key.key }) { entry ->
-                IosAppResult(entry, badgeFor(entry), onLaunch, ui)
+                IosAppResult(entry, badgeFor(entry), onLaunch, ui, enabled = ui != null)
             }
         }
         if (sections.size > 1 && query.isEmpty()) {
@@ -860,12 +899,13 @@ internal fun IosAppResult(
     badge: Int,
     onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
     library: Interactions? = null,
+    enabled: Boolean = true,
 ) {
     var iconRect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
     Row(
         Modifier.fillMaxWidth().height(72.dp)
             .libraryIcon(library, entry) { iconRect }
-            .clickable { onLaunch(entry, iconRect) }
+            .clickable(enabled = enabled) { onLaunch(entry, iconRect) }
             .drawBehind {
                 val y = size.height - .5f
                 drawLine(Color.White.copy(.22f), Offset(64.dp.toPx(), y), Offset(size.width, y))
