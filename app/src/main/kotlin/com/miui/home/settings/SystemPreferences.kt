@@ -251,7 +251,7 @@ class SystemPreferences(private val app: HomeApplication) {
         val rtl = config.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
         val enabled = !leave && tablet && Settings.System.getInt(resolver, DESKTOP_MODE, 0) != 0
         val grid = tabletGrid(landscape, enabled)
-        val next = state.tabletLayout(enabled, grid, rtl) { app.database.stockLaptopLayout(grid, rtl) }
+        val next = state.primaryLayout().tabletLayout(enabled, grid, rtl) { app.database.stockLaptopLayout(grid, rtl) }
         return if (next.laptop) next.populateLaptop(app.catalog.value, rtl) else next
     }
 

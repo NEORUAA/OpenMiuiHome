@@ -5,6 +5,9 @@ object Preference {
     const val IOS_SHOW_SEARCH = "ios_show_home_search"
     const val IOS_LIBRARY_BADGES = "ios_badges_in_app_library"
     const val IOS_ADD_TO_HOME = "ios_add_to_home"
+    const val IOS_LARGE_ICONS = "ios_large_icons"
+    const val IOS_DOCK_RECENTS = "ios_dock_recents"
+    const val IOS_DOCK_LIBRARY = "ios_dock_library"
     const val MODE = "launcher_mode"
     internal const val BEFORE_SIMPLE = "mode_before_simple"
     const val NO_WORD = "no_word_model"
@@ -39,7 +42,7 @@ object Preference {
 
     val taskStyles = listOf("vertical", "horizontal", "stack")
     val tabletTaskStyles = taskStyles.take(2)
-    internal val appearanceLayouts = setOf("ios:desktop", "ios:drawer")
+    internal val appearanceLayouts = setOf("ios:desktop", "ios:drawer", "ios:pad:desktop", "ios:pad:drawer")
     val pageEffects = linkedMapOf(
         "1" to "slide", "2" to "fade", "3" to "carousel", "5" to "page",
         "7" to "stack", "8" to "rotate", "4" to "cube",
@@ -64,6 +67,7 @@ object Preference {
         COLOR_FILTER to false, COLOR_ANIMATION to false,
         BADGES to true, AUTO_SEARCH to false, MEMORY to false, DOCK_ASSISTANT to true, DOCK_SEARCH to true,
         IOS_SHOW_SEARCH to true, IOS_LIBRARY_BADGES to false, IOS_ADD_TO_HOME to true,
+        IOS_LARGE_ICONS to false, IOS_DOCK_RECENTS to true, IOS_DOCK_LIBRARY to true,
     )
 }
 

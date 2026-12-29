@@ -67,6 +67,7 @@ import com.miui.home.model.appKey
 import com.miui.home.model.packageName
 import com.miui.home.model.secondPackage
 import com.miui.home.model.syncGameSpace
+import com.miui.home.theme.ios.iosPadGrid
 import com.miui.home.theme.ios.withIosLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -267,8 +268,11 @@ class HomeApplication : Application() {
     }
 
     private fun HomeState.launcherLayout(): HomeState {
-        if (!iosAppearance || layoutOverride != null || simple || laptop || isLauncherTablet()) return this
-        return withIosLayout()
+        if (!iosAppearance || layoutOverride != null || simple || laptop) return this
+        if (!isLauncherTablet()) return withIosLayout()
+        val display = resources.displayMetrics
+        val grid = iosPadGrid(display.widthPixels / display.density, display.heightPixels / display.density)
+        return withIosLayout(grid, resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL)
     }
 
     private fun restoreMamlBindings(state: HomeState): HomeState {
@@ -467,8 +471,9 @@ class HomeApplication : Application() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (BuildConfig.FLAVOR == "system" && state.value != null && isLauncherTablet()) {
-            edit { systemPreferences.tabletState(it) }
+        if (state.value != null && isLauncherTablet()) {
+            if (BuildConfig.FLAVOR == "system") edit { systemPreferences.tabletState(it) }
+            else if (state.value?.iosAppearance == true) edit { it.primaryLayout() }
         }
     }
 

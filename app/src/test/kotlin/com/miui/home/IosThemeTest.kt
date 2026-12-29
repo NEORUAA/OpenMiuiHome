@@ -50,6 +50,8 @@ import com.miui.home.theme.ios.iosGenieAmountY
 import com.miui.home.theme.ios.iosGenieRowResponse
 import com.miui.home.theme.ios.iosGestureCardScale
 import com.miui.home.theme.ios.iosOpenResponse
+import com.miui.home.theme.ios.iosPadGrid
+import com.miui.home.theme.ios.iosPadMetrics
 import com.miui.home.theme.ios.iosFolderSlots
 import com.miui.home.theme.ios.iosFolderPreviewIndices
 import com.miui.home.theme.ios.iosDragEdge
@@ -163,6 +165,69 @@ class IosThemeTest {
         assertFalse(libraryOnly.addsNewApps())
         assertTrue(libraryOnly.addsNewApps("desktop"))
         assertTrue(libraryOnly.addsNewApps("drawer"))
+    }
+
+    @Test
+    fun tabletProjectionRotatesWidgetsAndKeepsPrimaryAndPhoneLayoutsSeparate() {
+        val landscape = iosPadGrid(1133f, 744f)
+        val portrait = iosPadGrid(744f, 1133f)
+        assertEquals(Grid(6, 4, 16), landscape)
+        assertEquals(Grid(4, 6, 16), portrait)
+        assertEquals(20, iosPadGrid(820f, 1180f).dockCapacity)
+        assertEquals(26, iosPadGrid(1366f, 1024f).dockCapacity)
+        val widget = Item(1, "Widget", type = ItemType.WIDGET, widgetId = 52, cell = Cell(1, 0, 0))
+        val wide = Item(2, "Wide", type = ItemType.MAML, cell = Cell(1, 0, 1), spanX = 2)
+        val original = Workspace(Grid(6, 4, 9), listOf(1L), listOf(widget, wide,
+            Item(3, "Folder", type = ItemType.LARGE_FOLDER, cell = Cell(1, 4, 2), spanX = 2, spanY = 2),
+            Item(4, "Child", cell = Cell(-1, 0, 0, 3L)), Item(5, "App", cell = Cell(1, 2, 0)),
+        )).arrange()
+        val phone = Workspace(Grid(4, 6, 4))
+        val state = HomeState(original, mapOf(Preference.APPEARANCE to "ios"), mapOf("ios:desktop" to phone))
+        val pad = state.withIosLayout(landscape)
+        assertEquals(1, pad.workspace.items.first { it.id == 3L }.spanX)
+        assertEquals(52, pad.workspace.items.first { it.id == 1L }.widgetId)
+        val rotated = pad.primaryLayout().withIosLayout(portrait)
+        assertEquals(portrait, rotated.workspace.grid)
+        assertEquals(pad.workspace.children(3), rotated.workspace.children(3))
+        val restored = rotated.primaryLayout().withIosLayout(landscape)
+        assertEquals(pad.workspace.items.toSet(), restored.workspace.items.toSet())
+        assertEquals(original, restored.primaryLayout().workspace)
+        assertEquals(phone, restored.savedLayouts["ios:desktop"])
+        val normal = requireNotNull(restored.setting(Preference.APPEARANCE, "miuix"))
+        assertEquals(original, normal.workspace)
+        assertEquals(landscape, normal.savedLayouts.getValue("ios:pad:desktop").grid)
+    }
+
+    @Test
+    fun tabletMetricsUseWidgetCentersAndFitTheFloatingDockToItsContents() {
+        fun metrics(width: Float, height: Float, count: Int, large: Boolean = false) =
+            iosPadMetrics(width, height, 1f, 24, iosPadGrid(width, height), large, width / 2, height,
+                count, first = 0, trailing = 4, divider = true)
+        val mini = metrics(1133f, 744f, 7)
+        assertEquals(68f, mini.iconSize, 0f)
+        assertEquals(68f, mini.firstIconTop, .5f)
+        assertEquals(182.5f, mini.firstIconLeft, .5f)
+        assertEquals(140f, mini.cellWidth, .5f)
+        assertEquals(603.5f, mini.indicatorCenterY, 1f)
+        assertEquals(87.5f, mini.dockIconX(1, 7) - mini.dockIconX(0, 7), .5f)
+        assertEquals(108f, mini.dockIconX(7, 7) - mini.dockIconX(6, 7), .5f)
+        val clock = Item(1, "Clock", type = ItemType.WIDGET, cell = Cell(1, 0, 0))
+        val bounds = mini.desktopBounds(clock)
+        assertEquals(120f, bounds.width, .1f)
+        assertEquals(mini.desktopBounds(clock.copy(type = ItemType.APP)).center, bounds.center)
+        assertEquals(260f, mini.desktopBounds(clock.copy(spanX = 2)).width, .1f)
+        val portrait = metrics(744f, 1133f, 7)
+        assertEquals(49f, portrait.dockIconSize(7), 1f)
+        assertEquals(63f, portrait.dockIconX(1, 7) - portrait.dockIconX(0, 7), 1f)
+        assertEquals(980f, portrait.indicatorCenterY, 1f)
+        assertEquals(76f, metrics(744f, 1133f, 7, true).iconSize, 0f)
+        assertEquals(84f, metrics(1024f, 1366f, 7, true).iconSize, 1f)
+        for (width in listOf(470f, 600f, 744f, 834f, 1024f)) {
+            val count = iosPadGrid(width, 1366f).dockCapacity
+            val full = metrics(width, 1366f, count)
+            assertTrue(full.dockRect.left >= 7.5f && full.dockRect.right <= width - 7.5f)
+            assertTrue(full.dockIconX(count + 3, count) + full.dockIconSize(count) / 2 <= full.dockRect.right)
+        }
     }
 
     @Test

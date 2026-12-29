@@ -8,12 +8,26 @@ import com.miui.home.model.Item
 import com.miui.home.model.ItemType
 import com.miui.home.model.Preference
 import com.miui.home.model.Workspace
+import com.miui.home.model.rotateTablet
+import com.miui.home.model.tabletGrid
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 private val phoneGrid = Grid(4, 6, dockCapacity = 4)
+
+/** SBIconLocationFloatingDock counts user and utility icons separately from recent suggestions. */
+internal fun iosPadGrid(width: Float, height: Float): Grid {
+    val short = min(width, height)
+    val long = max(width, height)
+    val seats = when {
+        short >= 1024f && long >= 1366f -> 26
+        short < 768f || short < 820f && long >= 1133f -> 16
+        else -> 20
+    }
+    return tabletGrid(width > height).copy(dockCapacity = seats)
+}
 
 /** SBHDefaultIconListLayoutProvider's miniature grid in the folder icon's local pixels. */
 internal fun iosFolderSlots(size: IntSize, unit: Float, rtl: Boolean): List<Rect> {
@@ -60,11 +74,12 @@ internal fun iosDragPeek(progress: Float): Float {
 }
 
 /** The primary coordinates stay in favorites. Only the themed copy is edited on this surface. */
-internal fun HomeState.withIosLayout(): HomeState {
-    val key = "$appearance:$mode"
+internal fun HomeState.withIosLayout(padGrid: Grid? = null, rtl: Boolean = false): HomeState {
+    val key = if (padGrid == null) "$appearance:$mode" else "$appearance:pad:$mode"
     if (layoutOverride != null || key !in Preference.appearanceLayouts) return this
     val saved = savedLayouts[key]
     val projected = when {
+        padGrid != null -> (saved ?: workspace.compactIosIcons()).rotateTablet(padGrid, rtl)
         saved == null -> workspace.iosPhoneGrid()
         // The persistent grid format stores columns and rows only.
         saved.grid.columns == phoneGrid.columns && saved.grid.rows == phoneGrid.rows ->
@@ -86,20 +101,24 @@ internal fun HomeState.withIosLayout(): HomeState {
     )
 }
 
-private fun Workspace.iosPhoneGrid(): Workspace {
-    // Keep bindings and container IDs intact, including legacy widgets that require a wider grid.
-    if (items.any { it.isWidget && !it.isSyncClock && (it.spanX > phoneGrid.columns || it.spanY > phoneGrid.rows) }) {
-        return this
-    }
-    val compact = items.map { item ->
+private fun Workspace.compactIosIcons(): Workspace = copy(
+    items = items.map { item ->
         when {
             item.expandedFolder -> item.copy(type = ItemType.FOLDER, spanX = 1, spanY = 1)
             item.isLargeIcon -> item.copy(spanX = 1, spanY = 1, attributes = item.attributes - "iconType")
             else -> item
         }
+    },
+)
+
+private fun Workspace.iosPhoneGrid(): Workspace {
+    // Keep bindings and container IDs intact, including legacy widgets that require a wider grid.
+    if (items.any { it.isWidget && !it.isSyncClock && (it.spanX > phoneGrid.columns || it.spanY > phoneGrid.rows) }) {
+        return this
     }
-    val reflow = grid.columns != phoneGrid.columns || grid.rows != phoneGrid.rows || compact != items
-    return copy(grid = phoneGrid, items = compact).arrange(compact = reflow).trimPages()
+    val compact = compactIosIcons()
+    val reflow = grid.columns != phoneGrid.columns || grid.rows != phoneGrid.rows || compact.items != items
+    return compact.copy(grid = phoneGrid).arrange(compact = reflow).trimPages()
 }
 
 internal data class IosDesktopMetrics(
@@ -116,13 +135,21 @@ internal data class IosDesktopMetrics(
     val labelGapPx: Float,
     val firstIconTop: Float,
     val widgetOvershoot: Float,
+    val widgetSide: Float = 0f,
+    val floatingDock: IosFloatingDock? = null,
 ) {
     val iconCornerRadius: Float get() = iconSize * IOS_ICON_CORNER_RATIO
     val dockCenterY: Float get() = dockRect.center.y
     val firstIconLeft: Float get() = gridLeft + (cellWidth - iconSize) * .5f
-    val smallWidgetWidth: Float get() = cellWidth + iconSize + widgetOvershoot
+    val smallWidgetWidth: Float get() = if (floatingDock == null) cellWidth + iconSize + widgetOvershoot else widgetSide
 
     fun desktopBounds(item: Item): Rect {
+        if (floatingDock != null && (item.isWidget || item.spanX > 1 || item.spanY > 1)) {
+            val left = gridLeft + (item.cell.x + .5f) * cellWidth - widgetSide * .5f
+            val top = gridTop + (item.cell.y + .5f) * rowHeight - widgetSide * .5f
+            return Rect(left, top, left + widgetSide + (item.spanX - 1) * cellWidth,
+                top + widgetSide + (item.spanY - 1) * rowHeight)
+        }
         val extra = if (item.spanX > 1) widgetOvershoot else 0f
         val x = firstIconLeft + item.cell.x * cellWidth - extra * .5f
         val y = firstIconTop + item.cell.y * rowHeight
@@ -132,6 +159,7 @@ internal data class IosDesktopMetrics(
     }
 
     fun dockIconX(index: Int, count: Int): Float {
+        floatingDock?.let { return it.forCount(count).iconX(index) }
         val slots = max(count, phoneGrid.dockCapacity)
         val span = dockRect.width - dockInnerPadding * 2f - dockIconSize(count)
         val step = span.coerceAtLeast(0f) / (slots - 1)
@@ -139,6 +167,7 @@ internal data class IosDesktopMetrics(
     }
 
     fun dockIconSize(count: Int): Float {
+        floatingDock?.let { return it.forCount(count).icon }
         if (count <= phoneGrid.dockCapacity) return iconSize
         return min(iconSize, (dockRect.width - dockInnerPadding * 2f) / count * .9f).coerceAtLeast(1f)
     }

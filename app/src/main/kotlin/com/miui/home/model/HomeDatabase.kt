@@ -305,7 +305,12 @@ class HomeDatabase(private val storage: Context) : SQLiteOpenHelper(storage, "op
                 }
             }
         }
-        val workspace = Workspace(grid, pages, items.decodeStackRows(), home ?: pages.firstOrNull() ?: 1L, metadata)
+        // Saved grid strings predate separate dock capacities. Preserve every occupied
+        // seat until the selected appearance can restore its display-specific capacity.
+        val restored = if (mode in Preference.appearanceLayouts) {
+            grid.copy(dockCapacity = maxOf(grid.dockCapacity, items.count { it.inDock }))
+        } else grid
+        val workspace = Workspace(restored, pages, items.decodeStackRows(), home ?: pages.firstOrNull() ?: 1L, metadata)
         return if (normalize) workspace.arrange() else workspace
     }
 
