@@ -28,11 +28,11 @@ internal const val IOS_CLOSE_SCALE_RESPONSE = 0.55
 internal const val IOS_OVERVIEW_DAMPING = 0.94
 internal const val IOS_OVERVIEW_RESPONSE = 0.531
 
-internal const val IOS_BACKDROP_BLUR_DAMPING = 0.95
-internal const val IOS_BACKDROP_BLUR_RESPONSE = 0.34
+internal const val IOS_BACKDROP_BLUR_DAMPING = .776
+internal const val IOS_BACKDROP_BLUR_RESPONSE = .574
 
-internal const val IOS_HOME_SCALE_DAMPING = 1.0
-internal const val IOS_HOME_SCALE_RESPONSE = 0.34
+internal const val IOS_HOME_SCALE_DAMPING = .88
+internal const val IOS_HOME_SCALE_RESPONSE = .70
 
 internal const val IOS_WALLPAPER_SCALE_DAMPING = 1.3
 internal const val IOS_WALLPAPER_SCALE_RESPONSE = 0.75
@@ -49,12 +49,14 @@ internal const val IOS_DECK_EXP_COEFF_B = 8.5f
 internal const val IOS_DECK_EXP_TRANSLATION_DP = 28f
 internal const val IOS_DECK_MAGNIFICATION_SLOPE = 0.12f
 
-internal const val IOS_DECK_ICON_SIZE_DP = 29f
+internal const val IOS_DECK_ICON_SIZE_DP = 26f
 internal const val IOS_DECK_ICON_LABEL_GAP_DP = 8f
-internal const val IOS_DECK_HEADER_SNAPSHOT_GAP_DP = 10f
-internal const val IOS_DECK_HEADER_HEIGHT_DP = 42f
-internal const val IOS_DECK_SHADOW_RADIUS_DP = 24f
-internal const val IOS_DECK_TOUCHED_SHADOW_RADIUS_DP = 36f
+internal const val IOS_DECK_HEADER_SNAPSHOT_GAP_DP = 8f
+internal const val IOS_DECK_HEADER_HEIGHT_DP = IOS_DECK_ICON_SIZE_DP + 2f * IOS_DECK_HEADER_SNAPSHOT_GAP_DP
+internal const val IOS_DECK_COPLANAR_GAP_DP = 24f
+internal const val IOS_DECK_HOME_RESPONSE = .378f
+internal const val IOS_DECK_SHADOW_RADIUS_DP = 30f
+internal const val IOS_DECK_TOUCHED_SHADOW_RADIUS_DP = 50f
 internal const val IOS_DECK_SHADOW_ALPHA = 0.18f
 internal const val IOS_DECK_TOUCHED_SHADOW_ALPHA = 0.22f
 internal const val IOS_DECK_TOUCHED_SCALE = 1.03f
@@ -62,6 +64,39 @@ internal const val IOS_DECK_SNAP_STIFFNESS = 349.68f
 internal const val IOS_DECK_KILL_STIFFNESS = 631.65f
 internal const val IOS_DECK_TOUCH_DAMPING = 0.975f
 internal const val IOS_DECK_TOUCH_STIFFNESS = 322.3f
+internal const val IOS_DECK_DECELERATION = .993f
+
+/** BSUIConstrainValueWithRubberBand uses the same interval interpolator in both directions. */
+private fun iosRubberBand(distance: Float, range: Float): Float =
+    range * (1f - 1f / (1f + distance * .55f / range))
+
+internal fun iosHomeGestureScale(distance: Float): Float = 1f - iosRubberBand(2f * distance.coerceAtLeast(0f), .145f)
+
+internal fun iosGestureCardScale(fraction: Float, fromHome: Boolean): Float {
+    val minimum = if (fromHome) IOS_DECK_CARD_SCALE else .4f
+    val offset = if (fromHome) IOS_DECK_CENTER_Y_RATIO - .5f else -.2f
+    val linear = (1f - fraction.coerceAtLeast(0f) / (.5f - offset)).coerceAtLeast(0f)
+    return when {
+        linear < minimum -> {
+            val range = if (fromHome) (1f - minimum) * .5f else minimum
+            minimum - iosRubberBand(minimum - linear, range)
+        }
+        fromHome && linear > .88f -> .88f + iosRubberBand(linear - .88f, .06f)
+        else -> linear
+    }
+}
+
+internal fun iosGestureCardCenter(fraction: Float, fromHome: Boolean): Float {
+    val offset = if (fromHome) IOS_DECK_CENTER_Y_RATIO - .5f else -.2f
+    return .5f + offset * fraction / (.5f - offset)
+}
+
+internal fun iosDeckHeaderInset(widthDp: Float) = when {
+    widthDp >= 418f -> 36f
+    widthDp >= 400f -> 24f
+    widthDp >= 388f -> 32f
+    else -> 31f
+}
 
 internal fun iosOpenResponse(relativeY: Double): Double {
     val y = relativeY.coerceIn(0.0, 1.0)

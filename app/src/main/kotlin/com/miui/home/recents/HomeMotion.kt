@@ -125,6 +125,7 @@ class HomeMotion {
     val blur by derivedStateOf { maxOf(sceneBlur, layers.lastOrNull { it.taskId < 0 }?.amount ?: 0f) }
     val taskExpansion by derivedStateOf { layers.lastOrNull { it.task }?.amount ?: 0f }
     val openingTask by derivedStateOf { layers.lastOrNull { it.task }?.taskId }
+    internal val openingTaskPose by derivedStateOf { layers.lastOrNull { it.task }?.pose }
     val animating get() = layers.isNotEmpty() || sceneBlur != 0f || scale != 1f
 
     // Drive workspace scale/blur smoothly via Choreographer even when a display-thread renderer

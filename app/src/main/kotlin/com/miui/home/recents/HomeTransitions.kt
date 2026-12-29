@@ -472,7 +472,7 @@ class HomeTransitions(private val app: HomeApplication) {
                 val ios = app.state.value?.iosAppearance == true
                 val iconCenterX = (icon?.exactCenterX() ?: homeScreen.exactCenterX()) / homeScreen.width().coerceAtLeast(1)
                 val iconCenterY = (icon?.exactCenterY() ?: homeScreen.exactCenterY()) / homeScreen.height().coerceAtLeast(1)
-                val spring = TransitionMotion(opening, iconCenterY, ios = ios, relativeX = iconCenterX)
+                val spring = TransitionMotion(opening, iconCenterY, ios = ios, relativeX = iconCenterX, fromTask = fromTask)
                 val speed = app.state.value?.durationScale ?: 1f
                 val tx = SurfaceControl.Transaction()
                 transaction = tx

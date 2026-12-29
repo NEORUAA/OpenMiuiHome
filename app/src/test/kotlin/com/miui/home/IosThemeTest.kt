@@ -10,6 +10,7 @@ import com.miui.home.model.ItemType
 import com.miui.home.model.Preference
 import com.miui.home.model.Workspace
 import com.miui.home.recents.RecentFling
+import com.miui.home.recents.HomeHoldMotion
 import com.miui.home.recents.RecentLayout
 import com.miui.home.recents.TransitionMotion
 import com.miui.home.recents.WallpaperSpring
@@ -42,6 +43,7 @@ import com.miui.home.theme.ios.iosDeckMagnification
 import com.miui.home.theme.ios.iosDeckTitleAlpha
 import com.miui.home.theme.ios.iosGenieAmountY
 import com.miui.home.theme.ios.iosGenieRowResponse
+import com.miui.home.theme.ios.iosGestureCardScale
 import com.miui.home.theme.ios.iosOpenResponse
 import com.miui.home.theme.ios.iosFolderSlots
 import com.miui.home.theme.ios.iosPodIconDelay
@@ -328,6 +330,36 @@ class IosThemeTest {
         assertTrue(iosDeckTitleAlpha(-0.15f, index = 1) > 0.99f)
         assertEquals(0f, iosDeckTitleAlpha(-0.01f, index = 0), 1e-4f)
 
+        val mini = RecentLayout(IOS_DECK_STYLE, 1125f, 2436f, 3f)
+        val page = mini.pageForIndex(mini.firstPage(false, 3), 3)
+        assertEquals(0f, mini.pageForIndex(mini.firstPage(true, 3), 3))
+        assertEquals(page, mini.restingPage(page, 2))
+        assertEquals(2f, mini.restingPage(2f, 2))
+        assertEquals(1f, mini.pageForIndex(1, 2))
+        assertEquals(31f, mini.headerInset)
+        assertEquals(42f, mini.header / unit, .01f)
+        assertEquals(398f, mini.deckExitDistance(0f, 3) / unit, 1f)
+        val hold = HomeHoldMotion(24f / 375f, ios = true)
+        hold.aim(427f / 812f, true, 187f / 375f, 190f / 375f)
+        repeat(90) { hold.advance(1f / 120f) }
+        assertEquals(65f, hold.left * 375f, 1f)
+        assertEquals(479f, hold.scale * 812f, 2f)
+        assertEquals(398f, hold.centerY * 812f, 1f)
+        assertEquals(1f, iosGestureCardScale(0f, fromHome = false), 0f)
+        hold.aim(0f, false)
+        repeat(180) { hold.advance(1f / 120f) }
+        assertEquals(0f, hold.left, 0f)
+        assertEquals(26f, mini.headerIcon)
+        val left = listOf(278f, 81.6f, 15.5f)
+        for (index in left.indices) {
+            val depth = mini.depth(index.toFloat(), page, left.size)
+            val scale = mini.magnification(depth)
+            val offset = mini.shift(index.toFloat(), page, depth)
+            val x = (mini.width - mini.cardWidth * scale) * .5f + offset
+            assertEquals(left[index], x / 3, .6f)
+        }
+        assertEquals(0f, mini.cardAlpha(3, -.54f))
+
         // Default HyperOS stack layout remains unchanged.
         val hyper = RecentLayout("stack", width, height, unit, buttons = true)
         assertFalse(hyper.iosDeck)
@@ -379,6 +411,14 @@ class IosThemeTest {
 
         val overviewIos = TransitionMotion(opening = true, relativeY = 0.5f, overview = true, ios = true)
         assertTrue(overviewIos.size(overviewIos.duration * 0.5f) in 0f..1f)
+        val card = TransitionMotion(opening = true, relativeY = .5f, ios = true, fromTask = true)
+        val source = screen.copy(width = screen.width * .7f, height = screen.height * .7f)
+        val growing = card.travel(.15f, WindowSample(source, 0f), screen)
+        assertEquals(.77f, card.center(.15f), .01f)
+        assertEquals(card.center(.15f), card.size(.15f), .0001f)
+        assertEquals(growing.cornerRatios.topLeft, growing.cornerRatios.bottomLeft, 0f)
+        assertEquals(1f, growing.alpha, 0f)
+        assertEquals(screen, card.travel(card.duration, WindowSample(source, 0f), screen))
 
         val workspaceIos = WorkspaceSpring(0f, fromTask = false, ios = true)
         workspaceIos.aim(away = true, overview = true)
@@ -389,7 +429,18 @@ class IosThemeTest {
         val wallpaperIos = WallpaperSpring { true }
         wallpaperIos.aim(0.7f, following = false)
         repeat(180) { wallpaperIos.advance(0.016f) }
-        assertTrue(abs(wallpaperIos.position - 0.7f) < 0.01f)
+        assertEquals(.5f, wallpaperIos.position, .001f)
+        wallpaperIos.aim(.3f)
+        repeat(180) { wallpaperIos.advance(.016f) }
+        assertEquals(1f, wallpaperIos.position, 0f)
+        wallpaperIos.aim(.5f, following = true)
+        repeat(30) { wallpaperIos.advance(.016f) }
+        assertEquals(.75f, wallpaperIos.position, .001f)
+        val reversed = wallpaperIos.position
+        wallpaperIos.aim(1f)
+        assertEquals(reversed, wallpaperIos.position, 0f)
+        repeat(180) { wallpaperIos.advance(.016f) }
+        assertEquals(1f, wallpaperIos.position, 0f)
 
         val sfParams = surfaceParameters(
             WindowSample(icon, 0f), screen, side = 180, opening = true, speed = 1f, ios = true, relativeY = 0.5f,

@@ -57,6 +57,13 @@ import com.miui.home.theme.ios.IosSpotlight
 import com.miui.home.theme.ios.rememberIosSearchMotion
 import com.miui.home.theme.ios.rememberIosScene
 import com.miui.home.theme.ios.iosSceneBlur
+import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_DAMPING
+import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_RESPONSE
+import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_RESPONSE
+import com.miui.home.theme.ios.IOS_DECK_HOME_RESPONSE
+import com.miui.home.theme.ios.IOS_HOME_SCALE_DAMPING
+import com.miui.home.theme.ios.IOS_HOME_SCALE_RESPONSE
+import com.miui.home.theme.ios.IOS_SWITCHER_DIMMING_ALPHA
 import com.miui.home.theme.ios.WithIosScene
 import com.miui.home.theme.ios.LocalIosWallpaperLayer
 import com.miui.home.theme.ios.IosHomeGestureBar
@@ -243,8 +250,27 @@ private fun WorkspaceSurface(
     val layer = activity.home.transitions.motion
     val overview = activity.home.overviewMotion
     val drag = overview.drag
-    val entered by animateFloatAsState(if (overview.inline) 1f else 0f,
-        if (drag != null) androidx.compose.animation.core.snap() else spring(.92f, 455f / state.durationScale))
+    val entryResponse = if (overview.inline) IOS_CRITICALLY_DAMPED_RESPONSE.toFloat() else IOS_DECK_HOME_RESPONSE
+    val entered by animateFloatAsState(if (overview.inline) 1f else 0f, when {
+        drag != null -> androidx.compose.animation.core.snap()
+        metrics.ios -> spring(1f, 39.47842f / (entryResponse * entryResponse), .0005f)
+        else -> spring(.92f, 455f / state.durationScale)
+    })
+    // The backdrop, Home content and card layout have separate settings in SBFluidSwitcherAnimationSettings.
+    val deckBlur = if (metrics.ios) animateFloatAsState(
+        if (overview.inline || drag?.held == true) 1f else 0f,
+        spring(IOS_BACKDROP_BLUR_DAMPING.toFloat(), (39.47842 / (IOS_BACKDROP_BLUR_RESPONSE * IOS_BACKDROP_BLUR_RESPONSE)).toFloat(), .0005f),
+        label = "Switcher backdrop",
+    ) else null
+    val deckScale = if (metrics.ios) animateFloatAsState(
+        if (overview.inline) .95f else overview.homeScale,
+        if (!overview.inline && drag?.fromHome == true) androidx.compose.animation.core.snap()
+        else spring(IOS_HOME_SCALE_DAMPING.toFloat(), (39.47842 / (IOS_HOME_SCALE_RESPONSE * IOS_HOME_SCALE_RESPONSE)).toFloat(), .0002f),
+        label = "Switcher home scale",
+    ) else null
+    val switcherWeight = { deckBlur?.value?.coerceIn(0f, 1f) ?: 0f }
+    val appWeight = { layer.blur * (1f - switcherWeight()) }
+    val iosBackdropRadius = { 10f * .6f * switcherWeight() + 20f * appWeight() }
     val overviewProgress by remember(overview) {
         derivedStateOf {
             if (overview.inline && overview.drag != null) 1f else maxOf(entered, overview.homePull)
@@ -531,6 +557,7 @@ private fun WorkspaceSurface(
             30f * libraryProgress, 30f * (spotlight?.blur ?: 0f))
         val transition = when {
             sceneBlur -> 0f
+            metrics.ios -> iosBackdropRadius()
             else -> 42f * backgroundBlur()
         }
         maxOf(restingBlur, overlayBlur, transition)
@@ -588,14 +615,19 @@ private fun WorkspaceSurface(
     val handoff = if (routePageDrag) Modifier.then(fling.observe()).scrollable(
         pager, Orientation.Horizontal, reverseDirection = direction > 0f, flingBehavior = fling,
     ) else Modifier
-    val sceneScale = { minOf(layer.scale, overview.homeScale, 1f - .05f * overviewProgress.coerceIn(0f, 1f)) }
+    val sceneScale = {
+        if (deckScale != null) minOf(layer.scale, deckScale.value)
+        else minOf(layer.scale, overview.homeScale, 1f - .05f * overviewProgress.coerceIn(0f, 1f))
+    }
     // A folder samples the desktop behind it. Keep its filter in window
     // coordinates and transform the two content layers independently.
     val fixedBackdrop = showingFolder != null || showEditPanel
-    Box(Modifier.fillMaxSize().then(gestures).then(handoff).graphicsLayer {
+    val switcherFilter = if (metrics.ios) Modifier.iosSceneBlur(iosBackdropRadius) else Modifier
+    Box(Modifier.fillMaxSize().then(gestures).then(handoff).then(switcherFilter).graphicsLayer {
         val progress = if (sceneBlur) 0f else backgroundBlur()
-        setHomeBlur(22f * progress)
-        alpha = (1f - .55f * progress) * (activity.userPresent?.opacity ?: 1f)
+        if (!metrics.ios) setHomeBlur(22f * progress)
+        val opacity = if (metrics.ios) 1f - .40f * switcherWeight() - .05f * appWeight() else 1f - .55f * progress
+        alpha = opacity * (activity.userPresent?.opacity ?: 1f)
         scaleX = if (fixedBackdrop) 1f else sceneScale()
         scaleY = scaleX
     }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
@@ -784,8 +816,9 @@ private fun WorkspaceSurface(
     if (activity.primary) {
         if (sceneBlur) SceneBlurLayer(Modifier.fillMaxSize(), backgroundBlur) { nativeBlur = false }
         else Spacer(Modifier.fillMaxSize().drawBehind {
-            val shade = layer.blur * (1f - overviewProgress.coerceIn(0f, 1f))
-            if (shade > 0f) drawRect(Color.Black.copy(alpha = .18f * shade))
+            val shade = if (metrics.ios) IOS_SWITCHER_DIMMING_ALPHA * switcherWeight() + .5f * appWeight()
+                else .18f * layer.blur * (1f - overviewProgress.coerceIn(0f, 1f))
+            if (shade > 0f) drawRect(Color.Black.copy(alpha = shade.coerceIn(0f, 1f)))
         })
         layer.IconOverlay(catalog, iconSize)
         if (showTasks) {

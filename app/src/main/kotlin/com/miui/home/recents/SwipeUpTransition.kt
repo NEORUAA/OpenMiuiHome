@@ -32,6 +32,8 @@ import com.miui.home.model.isLauncherTablet
 import com.miui.home.launcher.Launcher
 import com.miui.home.theme.ios.IOS_TRANSITION_ICON_ROUNDING
 import com.miui.home.theme.ios.IosGenieTransition
+import com.miui.home.theme.ios.iosGestureCardCenter
+import com.miui.home.theme.ios.iosGestureCardScale
 
 /** Keep the launch, drag and return on one set of surfaces until the final destination is known. */
 class SwipeUpTransition(private val service: Service, private val showOverview: () -> Unit) {
@@ -304,7 +306,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         private var element: SurfaceControl? = null
         private var elementRadius = 0f
         private var inherited: WindowSample? = null
-        private val dragSpring = SpringMotion(.92, .134)
+        private val iosPhone = !tablet && app.state.value?.iosAppearance == true
+        private val dragSpring = if (iosPhone) SpringMotion(.577, .145) else SpringMotion(.92, .134)
         private var dragTarget: WindowPose? = null
         private var following: WindowSample? = null
         private var frameTime = 0L
@@ -864,7 +867,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             if (released || leash == null || taskId < 0 || destination != null) return
             showDock()
             updateDock()
-            val preview = overviewDrag ?: OverviewDrag(taskId, rotation = overviewRotation).also {
+            val preview = overviewDrag ?: OverviewDrag(taskId, rotation = overviewRotation, ios = iosPhone).also {
                 overviewDrag = it
                 app.overviewMotion.drag = it
             }
@@ -885,12 +888,18 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             if (up < 48f * density) clearDock()
             updateDock()
             val fraction = (up / screen.height()).coerceIn(0f, 1f)
-            val scale = if (tablet) padSwipeTaskScale(fraction) else swipeTaskScale(fraction)
+            val scale = when {
+                tablet -> padSwipeTaskScale(fraction)
+                iosPhone -> iosGestureCardScale(fraction, fromHome = false)
+                else -> swipeTaskScale(fraction)
+            }
             val width = screen.width() * scale
             val mini = dock?.selected == DockSide.MINI
             val height = screen.height() * scale * if (mini) .8f else 1f
             val left = downX + dx - (downX - screen.left) * scale
-            val bottom = screen.bottom - screen.height() * fraction * if (tablet) 1f else .85f
+            val bottom = if (iosPhone && !mini) {
+                screen.top + screen.height() * iosGestureCardCenter(fraction, fromHome = false) + height * .5f
+            } else screen.bottom - screen.height() * fraction * if (tablet) 1f else .85f
             val resolution = overviewDrag?.neighborOpacity ?: 0f
             val rounding = when {
                 mini -> WindowCorners(corners.topLeft * scale)
@@ -936,7 +945,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             pose.writeBounds(current)
             val elapsed = SystemClock.uptimeMillis() - started
             if (dragUp > screen.height() * .065f && taskId >= 0 && elapsed > 65L && overviewDrag == null) {
-                overviewDrag = OverviewDrag(taskId, rotation = overviewRotation).also { app.overviewMotion.drag = it }
+                overviewDrag = OverviewDrag(taskId, rotation = overviewRotation, ios = iosPhone).also { app.overviewMotion.drag = it }
             }
             overviewDrag?.let {
                 it.fraction = (dragUp / screen.height()).coerceIn(0f, 1f)
@@ -1132,7 +1141,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 Destination.HOME -> (statusTarget?.bounds ?: icon)?.let(::RectF)
                     ?: RectF().also { noSourcePose(screen, corners).writeBounds(it) }
                 Destination.OVERVIEW -> {
-                    val preview = overviewDrag ?: OverviewDrag(taskId, keyTasks, overviewRotation).also {
+                    val preview = overviewDrag ?: OverviewDrag(taskId, keyTasks, overviewRotation, iosPhone).also {
                         it.update(current, screen, SystemClock.uptimeMillis() - started)
                         overviewDrag = it
                         app.overviewMotion.drag = it
@@ -1149,7 +1158,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val relativeX = (icon?.exactCenterX() ?: to.centerX()) / relativeWidth.coerceAtLeast(1)
             val relativeY = (icon?.exactCenterY() ?: to.centerY()) / relativeHeight.coerceAtLeast(1)
             val spring = TransitionMotion(!home, relativeY,
-                overview = goal == Destination.OVERVIEW, island = island, ios = ios, relativeX = relativeX)
+                overview = goal == Destination.OVERVIEW, island = island, ios = ios, relativeX = relativeX, fromTask = fromTask)
             val speed = app.state.value?.durationScale ?: 1f
             val source = carried ?: stopFollowing() ?: history.snapshot() ?: WindowSample(WindowPose.frame(current, corners, 1f), 1f)
             val iconRounding = if (ios) IOS_TRANSITION_ICON_ROUNDING else ICON_ROUNDING

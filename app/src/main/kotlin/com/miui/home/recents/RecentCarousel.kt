@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
 import com.miui.home.theme.ios.IOS_DECK_SNAP_STIFFNESS
+import com.miui.home.theme.ios.IOS_DECK_COPLANAR_GAP_DP
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -41,6 +42,8 @@ internal fun RecentCarousel(
     takeCards: () -> Unit,
     leaving: Set<Int>,
     modifier: Modifier = Modifier,
+    visibility: () -> Float,
+    windows: HomeMotion,
     content: @Composable (RecentTask, Int, Modifier, () -> Float) -> Unit,
 ) {
     if (entries.isEmpty()) return
@@ -49,15 +52,15 @@ internal fun RecentCarousel(
     val direction = if (rtl) -1f else 1f
     val scope = rememberCoroutineScope()
     var animation by remember { mutableStateOf<Job?>(null) }
-    var page by remember(initialPage, stack) {
-        mutableFloatStateOf(initialPage.coerceIn(0, entries.lastIndex).toFloat())
+    var page by remember(initialPage, layout) {
+        mutableFloatStateOf(layout.pageForIndex(initialPage.coerceIn(0, entries.lastIndex), entries.size))
     }
     LaunchedEffect(focusTask) {
         if (focusTask == null) return@LaunchedEffect
         val index = entries.indexOfFirst { it.id == focusTask }
         if (index >= 0) {
             animation?.cancel()
-            page = index.toFloat()
+            page = layout.pageForIndex(index, entries.size)
         }
     }
     val slots = remember(entries, leaving) {
@@ -130,7 +133,11 @@ internal fun RecentCarousel(
                 }
             }
         }
-        Box(gestures, contentAlignment = Alignment.Center) {
+        val deck = if (layout.iosDeck && drag == null) Modifier.graphicsLayer {
+            val hidden = (1f - visibility()).coerceIn(0f, 1f)
+            if (hidden > 0f) translationX = -direction * layout.deckExitDistance(page, lastPage + 1) * hidden
+        } else Modifier
+        Box(gestures.then(deck), contentAlignment = Alignment.Center) {
             // Preserve task identity across the moving preload window. A departing
             // card owns its dismissal until the task service has answered.
             entries.forEachIndexed { index, task ->
@@ -141,11 +148,21 @@ internal fun RecentCarousel(
                             compositingStrategy = CompositingStrategy.ModulateAlpha
                             val depth = layout.depth(rank, page, lastPage + 1)
                             translationX = layout.shift(rank, page, depth) * direction
-                            translationY = layout.centerY - layout.height / 2
                             scaleX = layout.magnification(depth)
                             scaleY = scaleX
-                            alpha = 1f - ((-depth - .4f) * 4f).coerceIn(0f, 1f)
+                            translationY = layout.centerY - layout.height / 2 -
+                                if (layout.iosDeck) layout.header * scaleY / 2f else 0f
+                            alpha = layout.cardAlpha(index, depth)
                             if (drag != null) enterOverview(layout, drag, index, rtl)
+                            if (layout.iosDeck && windows.openingTask == task.id) {
+                                // Follow the actual Shell leash, including any interrupted gesture.
+                                windows.openingTaskPose?.let { pose ->
+                                    scaleX = pose.width / layout.cardWidth
+                                    scaleY = pose.height / layout.cardHeight
+                                    translationX = pose.x - layout.width * .5f
+                                    translationY = pose.y - layout.height * .5f - layout.header * scaleY * .5f
+                                }
+                            }
                         }) {
                             content(task, index, Modifier.fillMaxWidth()) {
                                 layout.depth(rank, page, lastPage + 1) * (drag?.settling ?: 1f)
@@ -170,6 +187,27 @@ internal fun GraphicsLayerScope.enterOverview(
     }
     val initial = 1f - amount
     val direction = if (rtl) -1f else 1f
+    if (layout.iosDeck) {
+        val gap = IOS_DECK_COPLANAR_GAP_DP * layout.unit
+        val card = drag.scale * layout.width
+        val stride = (layout.width + gap) * drag.scale
+        val revealed = if (drag.fromHome) {
+            drag.left * layout.width - card * .5f - index * stride
+        } else {
+            val leading = if (rtl) 1f - drag.left - drag.scale else drag.left
+            leading * layout.width + card * .5f - index * stride
+        }
+        val fly = if (drag.fromHome) 1f else drag.neighborOpacity
+        val offscreen = maxOf(.8f, drag.scale)
+        val startX = revealed * fly - layout.width * offscreen * .5f * (1f - fly)
+        val startScale = (offscreen + (drag.scale - offscreen) * fly) / layout.scale
+        val startY = layout.height * (.5f + (drag.centerY - .5f) * fly) - layout.header * startScale * .5f
+        translationX = translationX * amount + direction * (startX - centerX) * initial
+        translationY = translationY * amount + (startY - centerY) * initial
+        scaleX = scaleX * amount + startScale * initial
+        scaleY = scaleX
+        return
+    }
     val slot = if (drag.fromHome) index + 1 else index
     val startX = if (drag.fromHome) {
         val right = drag.left - drag.scale * (index + .5f)

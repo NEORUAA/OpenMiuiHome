@@ -10,10 +10,13 @@ import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_DAMPING
 import com.miui.home.theme.ios.IOS_CRITICALLY_DAMPED_RESPONSE
 import com.miui.home.theme.ios.IOS_DECK_CARD_SCALE
 import com.miui.home.theme.ios.IOS_DECK_CENTER_Y_RATIO
+import com.miui.home.theme.ios.IOS_DECK_SHADOW_RADIUS_DP
 import com.miui.home.theme.ios.IOS_DECK_DEPTH_STEP
+import com.miui.home.theme.ios.IOS_DECK_DECELERATION
 import com.miui.home.theme.ios.IOS_DECK_EXP_COEFF_B
 import com.miui.home.theme.ios.IOS_DECK_EXP_TRANSLATION_DP
 import com.miui.home.theme.ios.IOS_DECK_HEADER_HEIGHT_DP
+import com.miui.home.theme.ios.IOS_DECK_ICON_SIZE_DP
 import com.miui.home.theme.ios.IOS_DECK_STYLE
 import com.miui.home.theme.ios.IOS_GENIE_CORNER_TO_APP_DELAY
 import com.miui.home.theme.ios.IOS_GENIE_CORNER_TO_HOME_DELAY
@@ -31,14 +34,18 @@ import com.miui.home.theme.ios.iosClosePositionDamping
 import com.miui.home.theme.ios.iosClosePositionResponse
 import com.miui.home.theme.ios.iosCloseScaleResponse
 import com.miui.home.theme.ios.iosDeckMagnification
+import com.miui.home.theme.ios.iosDeckHeaderInset
 import com.miui.home.theme.ios.iosDeckTitleAlpha
 import com.miui.home.theme.ios.iosGenieAmountY
 import com.miui.home.theme.ios.iosGenieRowResponse
+import com.miui.home.theme.ios.iosGestureCardCenter
+import com.miui.home.theme.ios.iosGestureCardScale
 import com.miui.home.theme.ios.iosOpenResponse
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -207,10 +214,10 @@ internal fun leavesHomeHold(bottomDistance: Float, dx: Float) = bottomDistance <
 
 /** The preview and the workspace blur have separate Folme tracks. Retarget
  * their live values so the same pointer can reverse a slide-out. */
-internal class HomeHoldMotion(private val inset: Float) {
+internal class HomeHoldMotion(private val inset: Float, private val ios: Boolean = false) {
     private val horizontal = SpringValue(0f)
     private val vertical = SpringValue(.5f)
-    private val zoom = SpringValue(1f)
+    private val zoom = SpringValue(if (ios) .8f else 1f)
     private val background = SpringValue(0f)
     var holding = false
         private set
@@ -222,6 +229,15 @@ internal class HomeHoldMotion(private val inset: Float) {
 
     fun aim(fraction: Float, held: Boolean, startX: Float = .5f, x: Float = startX) {
         holding = held
+        if (ios) {
+            val scale = if (held) iosGestureCardScale(fraction, fromHome = true) else .8f
+            val trailingEdge = .5f + (x - startX) - (.5f + inset) * scale
+            horizontal.aim(if (held) trailingEdge else 0f, flyIn)
+            vertical.aim(if (held) iosGestureCardCenter(fraction, fromHome = true) else .5f, flyIn)
+            zoom.aim(scale, flyIn)
+            background.aim(if (held) 1f else 0f, iosShade)
+            return
+        }
         val scale = if (held) swipeTaskScale(fraction) else 1f
         // DragMath.calcFolmeForHome lengthens the response as the card grows.
         val spring = if (held) SpringMotion(.90, .20 + .05 * scale) else slideOut
@@ -243,6 +259,8 @@ internal class HomeHoldMotion(private val inset: Float) {
     private companion object {
         val slideOut = SpringMotion(.80, .40)
         val shade = SpringMotion(.90, .30)
+        val flyIn = SpringMotion(.845, .30)
+        val iosShade = SpringMotion(IOS_BACKDROP_BLUR_DAMPING, IOS_BACKDROP_BLUR_RESPONSE)
     }
 }
 
@@ -258,9 +276,18 @@ internal class WallpaperSpring(private val ios: () -> Boolean = { false }) {
     val settled get() = zoom.settled
 
     fun aim(target: Float, following: Boolean = false) {
-        val motion = if (ios()) {
-            if (following) iosDragging else iosScale
-        } else when {
+        if (ios()) {
+            // SBFluidSwitcherAnimationSettings keeps Home and fullscreen at 1x.
+            // The phone switcher uses 1.1x, halfway through Android's 1..1.2 range.
+            val switcher = when {
+                following -> ((target - WallpaperMotion.APP) / (WallpaperMotion.OVERVIEW - WallpaperMotion.APP)).coerceIn(0f, 1f)
+                target == WallpaperMotion.OVERVIEW -> 1f
+                else -> 0f
+            }
+            zoom.aim(1f - .5f * switcher, if (following) iosDragging else iosScale)
+            return
+        }
+        val motion = when {
             following -> dragging
             target == 1f -> returning
             else -> opening
@@ -273,8 +300,8 @@ internal class WallpaperSpring(private val ios: () -> Boolean = { false }) {
 
 /** The workspace has a single scale and blur, even if several icons are returning. */
 internal class WorkspaceSpring(initialBlur: Float, fromTask: Boolean, private val ios: Boolean = false) {
-    private val scaleDepth = if (ios) .10f else .15f
-    private val overviewDepth = if (ios) .5f else 1f / 3f
+    private val scaleDepth = if (ios) .12f else .15f
+    private val overviewDepth = if (ios) .05f / scaleDepth else 1f / 3f
     private val depth = SpringValue(if (fromTask) overviewDepth else initialBlur)
     private val haze = SpringValue(if (fromTask) 1f else initialBlur)
     val scale get() = 1f - scaleDepth * depth.position
@@ -317,10 +344,13 @@ internal class TransitionMotion(
     private val island: Boolean = false,
     private val ios: Boolean = false,
     @Suppress("UNUSED_PARAMETER") relativeX: Float = 0.5f,
+    fromTask: Boolean = false,
 ) {
+    private val deckLaunch = ios && opening && fromTask && !overview && !island
     private val y = relativeY.toDouble().coerceIn(0.0, 1.0)
     private val response = .45 + .05 * y
     private val center = if (ios) when {
+        deckLaunch -> SpringMotion(IOS_CRITICALLY_DAMPED_DAMPING, IOS_CRITICALLY_DAMPED_RESPONSE)
         overview -> SpringMotion(IOS_OVERVIEW_DAMPING, IOS_OVERVIEW_RESPONSE)
         opening -> SpringMotion(IOS_OPEN_DAMPING, iosOpenResponse(y))
         else -> SpringMotion(iosClosePositionDamping(y), iosClosePositionResponse(y))
@@ -346,7 +376,7 @@ internal class TransitionMotion(
         SpringMotion(IOS_BACKDROP_BLUR_DAMPING, IOS_BACKDROP_BLUR_RESPONSE)
     } else SpringMotion(.95, if (opening) .30 else .45)
     // iOS 27.2 Genie asymmetric leading vs trailing corner springs (`SBSwitcherGenieEffectView`).
-    private val genieActive = ios && !overview && !island
+    private val genieActive = ios && !overview && !island && !deckLaunch
     private val genieY = if (genieActive) iosGenieAmountY(y, opening) else 0.0
     private val genieTopCorner = if (genieActive) {
         SpringMotion(if (opening) 1.0 else IOS_CLOSE_LAYOUT_DAMPING, iosGenieRowResponse(if (opening) iosOpenResponse(y) else iosCloseLayoutResponse(y), genieY, 0.0, opening).coerceIn(0.18, 0.44))
@@ -356,6 +386,7 @@ internal class TransitionMotion(
     } else null
     private val rotation get() = if (opening) openRotation else closeRotation
     val duration = when {
+        deckLaunch -> .56f
         overview -> if (ios) .78f else .79f
         opening -> if (ios) .48f else .55f
         island -> .82f
@@ -437,6 +468,7 @@ internal class TransitionMotion(
     }
 
     fun shade(seconds: Float, from: WindowSample): Float {
+        if (deckLaunch) return center(seconds).coerceIn(0f, 1f)
         val target = if (opening) 1f else 0f
         if (seconds >= duration) return target
         return background.position(seconds, from.blur, target, from.blurVelocity).coerceIn(0f, 1f)
@@ -530,7 +562,9 @@ internal class RecentLayout(
     private val landscape = width > height
     private val wide = minOf(width, height) >= 600f * unit
     val columns = if (wide) 3 else 2
-    val header = pad?.header ?: ((if (iosDeck) IOS_DECK_HEADER_HEIGHT_DP else 37f) * unit)
+    val headerInset = if (iosDeck) iosDeckHeaderInset(width / unit) else 0f
+    val headerIcon = if (iosDeck && width / unit >= 414f) 28f else IOS_DECK_ICON_SIZE_DP
+    val header = pad?.header ?: ((if (iosDeck) IOS_DECK_HEADER_HEIGHT_DP + headerIcon - IOS_DECK_ICON_SIZE_DP else 37f) * unit)
     private val keyStack = buttons && stack && !iosDeck && !wide && !landscape
     val scale = when {
         pad != null -> pad.scale
@@ -539,7 +573,8 @@ internal class RecentLayout(
         stack -> when {
             wide -> .65f
             landscape -> .5f
-            else -> IOS_DECK_CARD_SCALE
+            iosDeck -> IOS_DECK_CARD_SCALE
+            else -> .70f
         }
         wide -> .387f
         landscape -> .48f
@@ -565,7 +600,11 @@ internal class RecentLayout(
         return (cardHeight + header) * (if (landscape) .5f else .4f) + rowGap
     }
 
-    val stride = if (stack) cardWidth else cardWidth + 15f * unit
+    val stride = when {
+        iosDeck -> width
+        stack -> cardWidth
+        else -> cardWidth + 15f * unit
+    }
     val centerY = height * when {
         stack && wide -> .48f
         landscape -> .45f
@@ -595,6 +634,26 @@ internal class RecentLayout(
         else -> (1f - perspectiveScale) * .5f + .087064676f * (perspective / 8f)
     }
     private val origin = ln(baseline) / perspective
+    // SBDeckSwitcherModifier quantizes the *preceding* card to the header's visible edge.
+    private val pageBias = if (iosDeck && !compact) {
+        val margin = ((headerInset + headerIcon - 25f) * unit + .1723f * width).roundToInt()
+        val projected = (width - margin + IOS_DECK_EXP_TRANSLATION_DP * unit) / width.coerceAtLeast(1f)
+        (ln(projected.coerceAtLeast(.001f)) / perspective - origin) / step - 1f
+    } else 0f
+
+    fun pageForIndex(index: Int, count: Int): Float {
+        if (index == 0 || count <= 2 || index == count - 1) return index.toFloat()
+        return index + pageBias
+    }
+
+    fun restingPage(page: Float, last: Int): Float {
+        val bounded = page.coerceIn(0f, last.toFloat())
+        if (!iosDeck) return bounded.roundToInt().toFloat()
+        val lower = floor(bounded - pageBias).toInt().coerceIn(0, last)
+        val a = pageForIndex(lower, last + 1)
+        val b = pageForIndex((lower + 1).coerceAtMost(last), last + 1)
+        return if (abs(a - bounded) < abs(b - bounded)) a else b
+    }
 
     fun top(count: Int): Float {
         val ratio = when {
@@ -611,7 +670,7 @@ internal class RecentLayout(
 
     // The stack fans out faster when pulled from its narrow, exposed edge.
     fun dragPage(start: Float, downX: Float, x: Float, lastPage: Int): Float {
-        val gain = if (stack) {
+        val gain = if (stack && !iosDeck) {
             (1.8f - .6f * downX / width) * (1f + .5f * exp(-2f * x / width))
         } else 1f
         val page = start + (x - downX) * gain / stride
@@ -624,6 +683,7 @@ internal class RecentLayout(
 
     fun depth(index: Float, page: Float, count: Int): Float {
         if (!stack) return 0f
+        if (iosDeck) return origin + step * (page - index)
         val extra = (if (compact) .9f else .15f) * page.coerceIn(0f, 1f) *
             ((count + 1f - page) / 3f).coerceIn(0f, 1f)
         return origin + step * (page + extra - index)
@@ -640,9 +700,28 @@ internal class RecentLayout(
 
     fun magnification(depth: Float) = if (iosDeck) iosDeckMagnification(depth) else 1f + depth * .2f
 
+    fun cardAlpha(index: Int, depth: Float): Float {
+        if (iosDeck) return if (index == 0) 1f else 1f - ((-depth - .41f) * 8f).coerceIn(0f, 1f)
+        return 1f - ((-depth - .4f) * 4f).coerceIn(0f, 1f)
+    }
+
     fun shift(index: Float, page: Float, depth: Float): Float {
         if (!stack) return (page - index) * stride
         return (exp(depth * perspective) - baseline) * width * magnification(depth)
+    }
+
+    /** SBHomeToDeckSwitcherModifier leaves room for the leading card's complete shadow. */
+    fun deckExitDistance(page: Float, count: Int): Float {
+        for (index in (page.toInt() - 1).coerceAtLeast(0) until count) {
+            val rank = index.toFloat()
+            val depth = depth(rank, page, count)
+            val scale = magnification(depth)
+            val center = width * .5f + shift(rank, page, depth)
+            if (center - cardWidth * scale * .5f <= width) {
+                return center + (cardWidth * .5f + 2.8f * IOS_DECK_SHADOW_RADIUS_DP * unit) * scale
+            }
+        }
+        return width
     }
 
     private companion object {
@@ -653,11 +732,15 @@ internal class RecentLayout(
 
 /** Predict the free fling, snap its endpoint, then fit the decay to that endpoint. */
 internal class RecentFling(layout: RecentLayout, private val start: Float, pixelsPerSecond: Float, lastPage: Int) {
-    private val speed = if (layout.stack) pixelsPerSecond * 2f else pixelsPerSecond
+    private val speed = if (layout.stack && !layout.iosDeck) pixelsPerSecond * 2f else pixelsPerSecond
     private val minimumSpeed = 45f
     private val decelerate = abs(speed) >= 1000f && start in 0f..lastPage.toFloat()
-    private val projection = if (decelerate) (speed - sign(speed) * minimumSpeed) / (if (layout.iosDeck) 3.6f else 4.2f) else 0f
-    val target = (start + projection / layout.stride).roundToInt().coerceIn(0, lastPage).toFloat()
+    private val projection = when {
+        layout.iosDeck -> speed * IOS_DECK_DECELERATION / (1000f * (1f - IOS_DECK_DECELERATION))
+        decelerate -> (speed - sign(speed) * minimumSpeed) / 4.2f
+        else -> 0f
+    }
+    val target = layout.restingPage(start + projection / layout.stride, lastPage)
     val velocity = speed / layout.stride
     private val travel = (target - start) * layout.stride
     private val rate = if (travel * speed > 0f && decelerate) (abs(speed) - minimumSpeed) / abs(travel) else 0f
