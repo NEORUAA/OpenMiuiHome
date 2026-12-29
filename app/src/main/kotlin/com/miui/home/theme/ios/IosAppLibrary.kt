@@ -67,6 +67,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -608,9 +609,11 @@ private fun IosCategoryPodCard(
             onClick = expandThis.takeIf { interactive },
         ) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(pad).graphicsLayer {
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    // Cache the app faces together while the glass samples the moving wallpaper.
+                    compositingStrategy = CompositingStrategy.Offscreen
                     alpha = if (selected && !hasMore) 0f else 1f
-                },
+                }.padding(pad),
                 verticalArrangement = Arrangement.spacedBy(gap),
             ) {
                 Row(
