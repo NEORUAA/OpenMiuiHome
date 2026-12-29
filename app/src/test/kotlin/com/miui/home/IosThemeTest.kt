@@ -56,6 +56,7 @@ import com.miui.home.theme.ios.iosPodIconDelay
 import com.miui.home.theme.ios.iosSearchCommits
 import com.miui.home.theme.ios.iosSearchOffset
 import com.miui.home.theme.ios.iosSearchFrame
+import com.miui.home.theme.ios.iosSearchSpring
 import com.miui.home.theme.ios.iosStackStep
 import com.miui.home.theme.ios.iosStackWidgetScale
 import com.miui.home.theme.ios.optics
@@ -296,6 +297,15 @@ class IosThemeTest {
         assertEquals(144, frames.last().height)
         assertEquals(2436 - 1014 - 24, frames.last().bottom)
         assertTrue(frames.zipWithNext().all { (a, b) -> a.width < b.width && a.height <= b.height && a.top > b.top })
+
+        // iPhone 13 mini, tap and dismiss. Both the width and center pass the endpoint.
+        val peak = iosSearchSpring.progress(.392f)
+        val wide = iosSearchFrame(viewport, pill, 2043f, 1014, 3f, 0f, peak)
+        val narrow = iosSearchFrame(viewport, pill, 2043f, 1014, 3f, 0f, 1f - peak)
+        assertEquals(363f, wide.width / 3f, 1f)
+        assertEquals(56.5f, narrow.width / 3f, 1f)
+        assertEquals(438.5f, wide.center.y / 3f, .5f)
+        assertEquals(684.5f, narrow.center.y / 3f, .5f)
     }
 
     @Test

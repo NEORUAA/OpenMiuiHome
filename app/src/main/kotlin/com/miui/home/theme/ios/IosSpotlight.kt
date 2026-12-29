@@ -109,7 +109,7 @@ private const val FULL_REVEAL = 150f
 private const val ICON_TRAVEL = 24f
 private const val SEARCH_HYSTERESIS = 18.5f
 private val trackingSpring = SpringMotion(.92, .08)
-private val releaseSpring = SpringMotion(.80, .47)
+internal val iosSearchSpring = SpringMotion(.80, .47)
 
 internal fun iosSearchOffset(travel: Float, height: Float): Float {
     val pan = (travel - SEARCH_HYSTERESIS).coerceAtLeast(0f)
@@ -122,6 +122,17 @@ internal fun iosSearchCommits(distance: Float, velocity: Float): Boolean {
     return distance > 0f && projected > IOS_PULL_ACTIVATION
 }
 
+private fun searchBarSize(viewport: IntSize, unit: Float) = IntSize(
+    (viewport.width - 16f * unit).roundToInt().coerceAtLeast(1),
+    (48f * unit).roundToInt().coerceAtLeast(1),
+)
+
+// The pill travels at half speed until Spotlight begins presenting the keyboard.
+private fun searchOffset(pull: Float): Float {
+    val distance = pull * FULL_REVEAL
+    return .5f * minOf(distance, IOS_PULL_ACTIVATION) + (distance - IOS_PULL_ACTIVATION).coerceAtLeast(0f)
+}
+
 /** Spotlight has independent interactive, field expansion and keyboard-alignment tracks. */
 internal fun iosSearchFrame(
     viewport: IntSize,
@@ -132,17 +143,18 @@ internal fun iosSearchFrame(
     pull: Float,
     expansion: Float,
     docking: Float = expansion,
+    offset: Float = searchOffset(pull),
 ): IntRect {
-    val fraction = expansion.coerceIn(0f, 1f)
+    // UIKit springs animate the bounds and center past both endpoints. Only opacity saturates.
+    val bar = searchBarSize(viewport, unit)
     val stretch = pull.coerceIn(0f, .5f)
-    fun interpolate(start: Float, end: Float) = start + (end - start) * fraction
-    val width = interpolate(pill.width * (1f + .2f * stretch), viewport.width - 16f * unit)
+    fun interpolate(start: Float, end: Int) = start + (end - start) * expansion
+    val width = interpolate(pill.width * (1f + .2f * stretch), bar.width)
         .roundToInt().coerceIn(1, viewport.width.coerceAtLeast(1))
-    val height = interpolate(pill.height * (1f + .23f * stretch), 48f * unit)
+    val height = interpolate(pill.height * (1f + .23f * stretch), bar.height)
         .roundToInt().coerceIn(1, viewport.height.coerceAtLeast(1))
-    val end = minOf(indicatorY, viewport.height - keyboard - 32f * unit)
-    val drag = 75f * stretch + FULL_REVEAL * (pull - .5f).coerceAtLeast(0f)
-    val center = indicatorY + drag * unit + (end - indicatorY) * docking.coerceIn(0f, 1f)
+    val end = minOf(indicatorY, viewport.height - keyboard - 8f * unit - bar.height * .5f)
+    val center = indicatorY + offset * unit + (end - indicatorY) * docking
     val left = (viewport.width - width) / 2
     val top = (center - height * .5f).roundToInt().coerceIn(0, (viewport.height - height).coerceAtLeast(0))
     return IntRect(left, top, left + width, top + height)
@@ -159,6 +171,8 @@ internal class IosSearchMotion(val pillLuminance: BackdropLuminance) {
         private set
     var pull by mutableFloatStateOf(0f)
         private set
+    var pillOffset by mutableFloatStateOf(0f)
+        private set
     var blur by mutableFloatStateOf(0f)
         private set
     var content by mutableFloatStateOf(0f)
@@ -170,7 +184,8 @@ internal class IosSearchMotion(val pillLuminance: BackdropLuminance) {
     private var releasedAt = 0L
     private var fieldVelocity = 0f
     private var dockingVelocity = 0f
-    val visible by derivedStateOf { tracking || blur > .0001f || expansion > .0001f || docking > .0001f }
+    // Retain the portal through the negative lobe of the closing spring.
+    val visible by derivedStateOf { tracking || blur > 0f || expansion != 0f || docking != 0f || pillOffset != 0f }
     // SBRootFolderView offsets its scroll view only while pulling. The Dock and the
     // keyboard are outside that view and dismissing a settled search never moves it.
     val iconOffset get() = pull * FULL_REVEAL
@@ -205,6 +220,7 @@ internal class IosSearchMotion(val pillLuminance: BackdropLuminance) {
         val startBlur = blur
         val startContent = content
         val startPull = pull
+        val startOffset = pillOffset
         val startTime = if (!following && releasedAt != 0L) releasedAt else System.nanoTime()
         releasedAt = 0L
         var previous = startTime
@@ -213,37 +229,42 @@ internal class IosSearchMotion(val pillLuminance: BackdropLuminance) {
             // Pointer-up can precede the recomposition that cancels the tracking loop.
             // Never send the home grid to zero with the 80 ms tracking spring.
             if (following != tracking) return
-            val dt = ((now - previous) / 1e9f).coerceIn(0f, .1f)
-            previous = now
+            val dt = ((now - previous) / 1e9f).coerceAtLeast(0f)
+            previous = maxOf(previous, now)
             val fieldTarget = if (following && pillSize.width > 0 && target * FULL_REVEAL >= IOS_PULL_ACTIVATION) 1f else landing
             val fieldStart = expansion
-            expansion = releaseSpring.position(dt, fieldStart, fieldTarget, fieldVelocity)
-            fieldVelocity = releaseSpring.velocity(dt, fieldStart, fieldTarget, fieldVelocity)
+            expansion = iosSearchSpring.position(dt, fieldStart, fieldTarget, fieldVelocity)
+            fieldVelocity = iosSearchSpring.velocity(dt, fieldStart, fieldTarget, fieldVelocity)
             val dockStart = docking
-            docking = releaseSpring.position(dt, dockStart, landing, dockingVelocity)
-            dockingVelocity = releaseSpring.velocity(dt, dockStart, landing, dockingVelocity)
+            docking = iosSearchSpring.position(dt, dockStart, landing, dockingVelocity)
+            dockingVelocity = iosSearchSpring.velocity(dt, dockStart, landing, dockingVelocity)
             if (following) {
                 val from = pull
                 pull = trackingSpring.position(dt, from, target, pullVelocity)
                 pullVelocity = trackingSpring.velocity(dt, from, target, pullVelocity)
+                pillOffset = searchOffset(pull)
                 contentCarry = 0f
                 blur = (pull / .75f).coerceIn(0f, 1f)
                 content = ((pull - .1f) / .9f).coerceIn(0f, 1f)
             } else {
                 val t = (now - startTime).coerceAtLeast(0L) / 1e9f
-                val progress = releaseSpring.progress(t).coerceIn(0f, 1f)
+                val spring = iosSearchSpring.progress(t)
+                // Return from the actual release position, without re-crossing the gesture threshold.
+                pillOffset = startOffset * (1f - spring)
+                val progress = spring.coerceIn(0f, 1f)
                 pull = startPull * (1f - progress)
                 pullVelocity = 0f
-                contentCarry = if (open) contentVelocity * releaseSpring.impulse(t) else 0f
+                contentCarry = if (open) contentVelocity * iosSearchSpring.impulse(t) else 0f
                 val blurProgress = if (open) (progress / .75f).coerceAtMost(1f) else progress
                 val contentProgress = if (open) ((progress - .1f) / .9f).coerceAtLeast(0f) else (progress * 2f).coerceAtMost(1f)
                 blur = startBlur + (landing - startBlur) * blurProgress
                 content = startContent + (landing - startContent) * contentProgress
             }
-        } while (following || pull > .0003f || abs(pullVelocity) > .005f ||
+        } while (following || pull > .0003f || abs(pillOffset) > .05f || abs(pullVelocity) > .005f ||
             abs(expansion - landing) > .0003f || abs(fieldVelocity) > .005f ||
             abs(docking - landing) > .0003f || abs(dockingVelocity) > .005f || abs(blur - landing) > .0003f)
         pull = 0f
+        pillOffset = 0f
         pullVelocity = 0f
         contentVelocity = 0f
         contentCarry = 0f
@@ -253,6 +274,26 @@ internal class IosSearchMotion(val pillLuminance: BackdropLuminance) {
         dockingVelocity = 0f
         blur = landing
         content = landing
+    }
+}
+
+/** Lay out each portal once at its intrinsic endpoint. Only its uniform transform changes. */
+private fun Modifier.searchPortal(
+    reference: IntSize,
+    leading: Boolean,
+    opacity: () -> Float,
+) = layout { measurable, constraints ->
+    val child = measurable.measure(Constraints.fixed(reference.width, reference.height))
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    val scale = minOf(width.toFloat() / child.width, height.toFloat() / child.height)
+    val x = if (leading) child.width * (scale - 1f) * .5f else (width - child.width) * .5f
+    layout(width, height) {
+        child.placeRelativeWithLayer(x.roundToInt(), (height - child.height) / 2) {
+            scaleX = scale
+            scaleY = scale
+            alpha = opacity().coerceIn(0f, 1f)
+        }
     }
 }
 
@@ -504,34 +545,38 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
             }
             Spacer(Modifier.height(48.dp))
         }
+        val pill = motion.pillSize.takeIf { hasPill && it.width > 0 && it.height > 0 }
+            ?: with(density) { IntSize(30.dp.roundToPx(), 30.dp.roundToPx()) }
+        val bar = searchBarSize(metrics.size, metrics.unit)
         Box(Modifier.layout { measurable, constraints ->
             val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
-            val pill = motion.pillSize.takeIf { hasPill && it.width > 0 } ?: IntSize(30.dp.roundToPx(), 30.dp.roundToPx())
             val frame = iosSearchFrame(viewport, pill, metrics.indicatorY, maxOf(keyboard.roundToInt(), metrics.navigation),
-                metrics.unit, motion.pull, motion.expansion, motion.docking)
+                metrics.unit, motion.pull, motion.expansion, motion.docking, motion.pillOffset)
             val child = measurable.measure(Constraints.fixed(frame.width, frame.height))
             layout(viewport.width, viewport.height) { child.place(frame.left, frame.top) }
         }.graphicsLayer {
             alpha = if (hasPill) 1f else (motion.expansion / .5f).coerceIn(0f, 1f)
         }) {
             IosDesktopGlass(Modifier.fillMaxSize(), ContinuousCapsule, IosGlass.Search) {
-                if (hasPill) IosSearchHint(metrics.unit / metrics.density, ink, Modifier.graphicsLayer {
-                    alpha = (1f - motion.expansion / .6f).coerceIn(0f, 1f)
-                    scaleX = 1f + .2f * motion.pull.coerceIn(0f, .5f)
-                    scaleY = scaleX
-                })
-                Row(Modifier.fillMaxSize().padding(horizontal = 14.dp).graphicsLayer {
-                    alpha = ((motion.expansion - .4f) / .6f).coerceIn(0f, 1f)
-                }, verticalAlignment = Alignment.CenterVertically) {
-                    SfIcon("magnifyingglass", null, size = 18.dp, tint = Color.White)
+                if (hasPill) {
+                    IosSearchHint(metrics.unit / metrics.density, ink,
+                        Modifier.searchPortal(pill, leading = true) { 1f - motion.expansion / .6f })
+                }
+                Row(
+                    Modifier.searchPortal(bar, leading = false) { (motion.expansion - .4f) / .6f }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SfIcon("magnifyingglass", null, size = 18.dp, tint = ink, weight = FontWeight.Medium)
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (field.text.isEmpty()) Text(stringResource(R.string.search), color = Color.White.copy(.45f), fontSize = 17.sp)
+                        if (field.text.isEmpty()) Text(stringResource(R.string.search), color = ink.copy(.55f),
+                            fontSize = 17.sp, maxLines = 1)
                         BasicTextField(
                             state = field,
                             modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                            textStyle = TextStyle(color = Color.White, fontSize = 17.sp),
-                            cursorBrush = SolidColor(Color.White),
+                            textStyle = TextStyle(color = ink, fontSize = 17.sp),
+                            cursorBrush = SolidColor(ink),
                             lineLimits = TextFieldLineLimits.SingleLine,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             onKeyboardAction = {
@@ -541,10 +586,10 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
                     }
                     if (field.text.isNotEmpty()) {
                         SfIcon("xmark.circle.fill", stringResource(R.string.clear),
-                            modifier = Modifier.clickable { field.clearText() }, size = 20.dp, tint = Color.White.copy(.85f))
+                            modifier = Modifier.clickable(enabled = active) { field.clearText() }, size = 20.dp, tint = ink.copy(.85f))
                     } else if (speechIntent != null) {
-                        SfIcon("mic", stringResource(R.string.gadget_voice_search), size = 19.dp, tint = Color.White,
-                            modifier = Modifier.clickable {
+                        SfIcon("mic", stringResource(R.string.gadget_voice_search), size = 19.dp, tint = ink,
+                            modifier = Modifier.clickable(enabled = active) {
                                 runCatching { voice.launch(speechIntent) }.onFailure { ui.home.toast(R.string.not_available) }
                             })
                     }
