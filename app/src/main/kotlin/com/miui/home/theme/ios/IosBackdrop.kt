@@ -3,6 +3,7 @@ package com.miui.home.theme.ios
 import android.annotation.SuppressLint
 import android.graphics.PixelFormat
 import android.os.Build
+import android.util.LruCache
 import android.view.WindowManager.LayoutParams
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -159,15 +161,37 @@ internal fun IosDesktopGlass(
     Box(modifier.then(layer).then(action), contentAlignment = contentAlignment, content = content)
 }
 
-/** Artwork already supplies the face. Use Glasmio's highlight and clip directly so a moving
- * grid does not allocate and draw an empty offscreen backdrop for every icon and widget. */
-@Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+private data class HighlightGeometry(
+    val shape: Shape,
+    val size: androidx.compose.ui.geometry.Size,
+    val density: Float,
+    val fontScale: Float,
+    val direction: LayoutDirection,
+)
+
+// Invoke only Glasmio's draw routine. Its shader and vibrant blender can be reused
+// for equal outlines while each invocation still blends into the current artwork.
+private class ArtworkHighlights : LruCache<HighlightGeometry, DrawModifierNode>(16) {
+    @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+    override fun create(key: HighlightGeometry): DrawModifierNode {
+        val provider = io.github.neoruaa.glasmio.glass.render.internal.ShapeProvider { key.shape }
+        return io.github.neoruaa.glasmio.glass.render.highlight.HighlightElement(provider) { clearEdge }.create()
+    }
+}
+
+private val LocalArtworkHighlights = staticCompositionLocalOf<ArtworkHighlights?> { null }
+
 @Composable
-internal fun Modifier.iosGlassHighlight(shape: Shape, clipContent: Boolean = true): Modifier = then(remember(shape, clipContent) {
-    val outline = io.github.neoruaa.glasmio.glass.render.internal.ShapeProvider { shape }
-    val highlight = io.github.neoruaa.glasmio.glass.render.highlight.HighlightElement(outline) { clearEdge }
-    if (clipContent) highlight.clip(outline.shape) else highlight
-})
+internal fun Modifier.iosGlassHighlight(shape: Shape, clipContent: Boolean = true): Modifier {
+    val highlights = LocalArtworkHighlights.current ?: remember { ArtworkHighlights() }
+    return then(remember(shape, clipContent, highlights) {
+        val surface = Modifier.drawWithCache {
+            val painter = highlights.get(HighlightGeometry(shape, size, density, fontScale, layoutDirection))
+            onDrawWithContent { with(painter) { draw() } }
+        }
+        if (clipContent) surface.clip(shape) else surface
+    })
+}
 
 /**
  * Shared single-record static wallpaper [GraphicsLayer] owned by [IosWallpaperBackdropHost] so
@@ -237,6 +261,7 @@ internal fun IosWallpaperBackdropHost(
                 }
                 CompositionLocalProvider(
                     LocalIosAppearance provides true,
+                    LocalArtworkHighlights provides remember { ArtworkHighlights() },
                     LocalIosWallpaperLayer provides if (wallpaperImage != null) backdrop.graphicsLayer else null,
                     LocalIosPillLuminance provides pillLuminance,
                 ) {
