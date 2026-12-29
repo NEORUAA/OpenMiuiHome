@@ -225,11 +225,23 @@ private fun WorkspaceSurface(
     val layer = activity.home.transitions.motion
     val overview = activity.home.overviewMotion
     val drag = overview.drag
+    val overviewSpeed = state.durationScale.coerceAtLeast(.01f)
     val entered by animateFloatAsState(if (overview.inline) 1f else 0f,
-        if (drag != null) androidx.compose.animation.core.snap() else spring(.92f, 455f / state.durationScale))
+        if (drag != null) androidx.compose.animation.core.snap()
+        else spring(
+            com.miui.home.recents.RecentLayout.VERTICAL_ENTER_DAMPING,
+            com.miui.home.recents.RecentLayout.VERTICAL_ENTER_STIFFNESS / (overviewSpeed * overviewSpeed),
+        ))
     val overviewProgress by remember(overview) {
         derivedStateOf {
-            if (overview.inline && overview.drag != null) 1f else maxOf(entered, overview.homePull)
+            val active = overview.drag
+            when {
+                overview.inline && active != null && active.fromHome ->
+                    maxOf(overview.homePull, active.settling.coerceIn(0f, 1f))
+                overview.inline && active != null ->
+                    maxOf(active.settling.coerceIn(0f, 1f), active.neighborOpacity * .74f)
+                else -> maxOf(entered, overview.homePull)
+            }
         }
     }
     val showTasks by remember(overview) {

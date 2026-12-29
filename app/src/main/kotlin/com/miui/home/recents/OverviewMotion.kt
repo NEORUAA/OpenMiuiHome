@@ -222,11 +222,13 @@ internal class OverviewMotion(private val app: HomeApplication) {
     }
 
     fun show(source: OverviewDrag? = null) {
-        stopHomeAnimation()
-        homeScale = 1f
         val pull = drag?.takeIf { source == null && it.fromHome }
+        val startPull = if (pull != null) homePull else 0f
+        val startScale = if (pull != null) homeScale else 1f
+        stopHomeAnimation()
         if (source == null && pull == null) app.transitions.gestures?.prepareOverview()
-        homePull = 0f
+        homePull = startPull
+        homeScale = startScale
         sourceId = source?.taskId
         rotation = source?.rotation
         initialPage = source?.targetPage ?: 0
@@ -234,12 +236,20 @@ internal class OverviewMotion(private val app: HomeApplication) {
         app.overview.value = true
         app.wallpaperMotion.animateTo(WallpaperMotion.OVERVIEW)
         if (pull != null) {
-            val spring = SpringMotion(.84, .335)
-            val animator = ValueAnimator.ofFloat(0f, .49f)
-            animator.duration = (490 * (app.state.value?.durationScale ?: 1f)).toLong()
+            val spring = SpringMotion(RecentLayout.VERTICAL_ENTER_DAMPING.toDouble(), .35)
+            val animator = ValueAnimator.ofFloat(0f, .56f)
+            animator.duration = (560 * (app.state.value?.durationScale ?: 1f)).toLong()
             animator.interpolator = LinearInterpolator()
-            animator.addUpdateListener { pull.settling = spring.progress(it.animatedValue as Float) }
+            animator.addUpdateListener {
+                val progress = spring.progress(it.animatedValue as Float)
+                val clamped = progress.coerceIn(0f, 1f)
+                pull.settling = progress
+                homePull = startPull + (1f - startPull) * clamped
+                homeScale = startScale + (1f - startScale) * clamped
+            }
             animator.doOnEnd {
+                homePull = 0f
+                homeScale = 1f
                 if (drag === pull) drag = null
                 homeAnimation = null
             }

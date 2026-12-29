@@ -1,8 +1,8 @@
 package com.miui.home.recents
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -39,11 +39,16 @@ internal fun RecentCarousel(
     interactive: Boolean,
     takeCards: () -> Unit,
     leaving: Set<Int>,
+    durationScale: Float = 1f,
     modifier: Modifier = Modifier,
     content: @Composable (RecentTask, Modifier, () -> Float) -> Unit,
 ) {
     if (entries.isEmpty()) return
     val stack = layout.stack
+    val speed = durationScale.coerceAtLeast(.01f)
+    val fillSpring = remember(speed) {
+        spring<Float>(RecentLayout.FILL_DAMPING, RecentLayout.FILL_STIFFNESS / (speed * speed))
+    }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val direction = if (rtl) -1f else 1f
     val scope = rememberCoroutineScope()
@@ -68,11 +73,11 @@ internal fun RecentCarousel(
         }
     }
     val lastPage = (entries.count { it.id !in leaving } - 1).coerceAtLeast(0)
-    LaunchedEffect(lastPage) {
+    LaunchedEffect(lastPage, fillSpring) {
         if (page > lastPage) {
             animation?.cancel()
             animation = scope.launch {
-                animate(page, lastPage.toFloat(), animationSpec = spring(.88f, 395f)) { value, _ -> page = value }
+                animate(page, lastPage.toFloat(), animationSpec = fillSpring) { value, _ -> page = value }
             }
         }
     }
@@ -81,10 +86,10 @@ internal fun RecentCarousel(
         val cardWidth = maxWidth * layout.scale
         // Keep one full off-screen card on both sides so a drag never exposes
         // a new snapshot before its image has been fetched.
-        val range by remember(entries.size, stack, initialPage, interactive, drag) {
+        val range by remember(entries.size, stack, initialPage, interactive, leaving, drag) {
             derivedStateOf {
                 val first = (page.toInt() - 2).coerceAtLeast(0)
-                val neighbors = interactive || (drag?.neighborOpacity ?: 0f) > .1f
+                val neighbors = interactive || leaving.isNotEmpty() || (drag?.neighborOpacity ?: 0f) > .1f
                 val extra = if (!neighbors) 2 else if (stack) 5 else 3
                 val last = minOf(entries.lastIndex, page.roundToInt() + extra)
                 first..last
@@ -133,20 +138,40 @@ internal fun RecentCarousel(
             // card owns its dismissal until the task service has answered.
             entries.forEachIndexed { index, task ->
                 key(task.id) {
-                    if (slots[index] in range || task.id in leaving) {
-                        val rank by animateFloatAsState(slots[index].toFloat(), spring(.88f, 395f), label = "Task placement")
+                    val isLeaving = task.id in leaving
+                    val wasVisible = remember { mutableStateOf(false) }
+                    val show = if (isLeaving) wasVisible.value else slots[index] in range
+                    SideEffect { wasVisible.value = show }
+                    if (show) {
+                        val targetSlot = slots[index].toFloat()
+                        val frozenRank = remember { mutableFloatStateOf(targetSlot) }
+                        if (!isLeaving) frozenRank.floatValue = targetSlot
+                        val targetRank = frozenRank.floatValue
+                        val enteringAfterRemoval = !isLeaving && leaving.isNotEmpty() && index > slots[index]
+                        val maxStart = if (stack) 4f else 2f
+                        val startRank = if (enteringAfterRemoval) minOf(index.toFloat(), page + maxStart) else targetRank
+                        val rank = remember { Animatable(startRank) }
+                        val enterAlpha = remember { Animatable(if (enteringAfterRemoval) 0f else 1f) }
+                        LaunchedEffect(targetRank, fillSpring) {
+                            if (rank.value != targetRank) {
+                                rank.animateTo(targetRank, fillSpring, initialVelocity = rank.velocity)
+                            }
+                        }
+                        LaunchedEffect(fillSpring) {
+                            if (enterAlpha.value < 1f) enterAlpha.animateTo(1f, fillSpring)
+                        }
                         Box(Modifier.width(cardWidth).zIndex(-index.toFloat()).graphicsLayer {
                             compositingStrategy = CompositingStrategy.ModulateAlpha
-                            val depth = layout.depth(rank, page, lastPage + 1)
-                            translationX = layout.shift(rank, page, depth) * direction
+                            val depth = layout.depth(rank.value, page, lastPage + 1)
+                            translationX = layout.shift(rank.value, page, depth) * direction
                             translationY = layout.centerY - layout.height / 2
                             scaleX = layout.magnification(depth)
                             scaleY = scaleX
-                            alpha = 1f - ((-depth - .4f) * 4f).coerceIn(0f, 1f)
+                            alpha = layout.cardAlpha(depth) * enterAlpha.value
                             if (drag != null) enterOverview(layout, drag, index, rtl)
                         }) {
                             content(task, Modifier.fillMaxWidth()) {
-                                layout.depth(rank, page, lastPage + 1) * (drag?.settling ?: 1f)
+                                layout.depth(rank.value, page, lastPage + 1) * (drag?.settling?.coerceIn(0f, 1f) ?: 1f)
                             }
                         }
                     }
@@ -161,9 +186,10 @@ internal fun GraphicsLayerScope.enterOverview(
     layout: RecentLayout, drag: OverviewDrag, index: Int, rtl: Boolean,
     centerX: Float = layout.width / 2, centerY: Float = layout.height / 2,
 ) {
-    val amount = drag.settling.coerceIn(0f, 1f)
+    val amount = drag.settling
+    val clamped = amount.coerceIn(0f, 1f)
     if (!drag.fromHome && index == 0) {
-        alpha *= ((amount - .92f) * 12.5f).coerceIn(0f, 1f)
+        alpha *= ((clamped - .65f) / .35f).coerceIn(0f, 1f)
         return
     }
     val initial = 1f - amount
@@ -181,8 +207,8 @@ internal fun GraphicsLayerScope.enterOverview(
         layout.dragOffsetY(slot, drag.fraction)
     translationX = translationX * amount + (startX - centerX) * initial
     translationY = translationY * amount + (startY - centerY) * initial
-    scaleX = scaleX * amount + startScale * initial
+    scaleX = (scaleX * amount + startScale * initial).coerceAtLeast(.01f)
     scaleY = scaleX
     val reveal = if (drag.fromHome) 1f else ((1f - drag.scale) * 7f - .45f).coerceIn(0f, 1f)
-    alpha *= reveal * initial * drag.neighborOpacity + amount
+    alpha *= reveal * (1f - clamped) * drag.neighborOpacity + clamped
 }
