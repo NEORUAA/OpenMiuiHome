@@ -444,4 +444,8 @@
     <string name="ios_done">完成</string>
     <string name="ios_show_more">顯示更多</string>
     <string name="ios_show_less">顯示較少</string>
+    <string name="ios_remove_from_home">從主畫面移除</string>
+    <string name="ios_add_widget">加入小工具</string>
+    <string name="ios_delete_app">刪除 App</string>
+    <string name="ios_remove_named_item">移除「%1$s」？</string>
 </resources>

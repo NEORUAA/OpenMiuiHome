@@ -198,7 +198,7 @@ fun HomePage(
                         modifier = Modifier.offset {
                             IntOffset((rect.left - 10f * metrics.density).roundToInt(), (rect.top - 10f * metrics.density).roundToInt())
                         },
-                    ) { ui.remove(setOf(item.id)) }
+                    ) { ui.requestRemoval(item) }
                 }
             } else {
                 EditHandle(ui, item, rect, metrics)
@@ -426,7 +426,7 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
             if (metrics.ios && ui.editing && ui.draggingId != item.id && expandedFolder != item.id && item.isShortcut) {
                 IosEditRemoveBadge(Modifier.offset {
                     IntOffset((rect.left - 10f * metrics.density).roundToInt(), (rect.top - 10f * metrics.density).roundToInt())
-                }) { ui.remove(setOf(item.id)) }
+                }) { ui.requestRemoval(item) }
             }
         }
     }

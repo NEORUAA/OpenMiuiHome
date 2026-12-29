@@ -18,6 +18,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import com.miui.home.ui.SuppressStatusBarIcons
 import com.miui.home.ui.enableWallpaperEdges
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
@@ -70,7 +71,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -90,7 +90,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.getSystemService
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.compose.LifecycleStartEffect
 import com.kyant.capsule.ContinuousCapsule
 import com.kyant.shapes.RoundedRectangle
 import com.miui.home.R
@@ -257,27 +256,7 @@ private fun ComponentActivity.OverviewContent(
     val hideStatus by remember(visible, drag) {
         derivedStateOf { visible || (drag?.neighborOpacity ?: 0f) > .1f }
     }
-    if (hideStatus) {
-        LifecycleStartEffect(Unit) {
-            val bars = WindowCompat.getInsetsController(window, window.decorView)
-            val status = WindowInsetsCompat.Type.statusBars()
-            val manager = getSystemService("statusbar")
-            // During a transient launch the foreground app still controls window insets.
-            val disable = runCatching {
-                val type = requireNotNull(manager).javaClass
-                val flags = listOf("DISABLE_CLOCK", "DISABLE_SYSTEM_INFO", "DISABLE_NOTIFICATION_ICONS")
-                    .fold(0) { mask, name -> mask or type.getField(name).getInt(null) }
-                type.getMethod("disable", Integer.TYPE).also { it.invoke(manager, flags) }
-            }.getOrNull()
-            if (disable == null) bars.hide(status)
-            onStopOrDispose {
-                if (disable == null) bars.show(status)
-                else {
-                    runCatching { disable.invoke(manager, 0) }.onFailure { bars.show(status) }
-                }
-            }
-        }
-    }
+    if (hideStatus) SuppressStatusBarIcons()
     val catalog by home.catalog.collectAsStateWithLifecycle()
     var tasks by remember { mutableStateOf(drag?.initialTasks) }
     var leaving by remember { mutableStateOf(emptySet<Int>()) }

@@ -523,7 +523,7 @@ internal fun IosFolderSurface(
                                                     Modifier.graphicsLayer { alpha = motion.plate })
                                                 if (ui.editing && !closing) {
                                                     IosEditRemoveBadge(Modifier.align(Alignment.TopStart).offset((-10).dp, (-10).dp)) {
-                                                        ui.remove(setOf(item.id))
+                                                        ui.requestRemoval(item)
                                                     }
                                                 }
                                             }

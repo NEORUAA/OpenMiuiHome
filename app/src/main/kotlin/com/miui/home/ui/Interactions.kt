@@ -130,6 +130,7 @@ class Interactions internal constructor(
     internal val stackContent = mutableMapOf<Long, @androidx.compose.runtime.Composable (StackCard) -> Unit>()
     var selected by mutableStateOf(emptySet<Long>())
     var menu by mutableStateOf<Item?>(null)
+    internal var pendingRemoval by mutableStateOf<Item?>(null)
     internal var pressedId by mutableStateOf<Long?>(null)
     internal var holdingMenu by mutableStateOf(false)
     internal var menuAnchor by mutableStateOf<Item?>(null)
@@ -162,7 +163,7 @@ class Interactions internal constructor(
     var activePage by androidx.compose.runtime.mutableLongStateOf(1L)
     internal var externalDock = false
     lateinit var geometry: Geometry
-    val inModal get() = stackPanel != null || menu != null || customize != null || panel != Panel.NONE
+    val inModal get() = stackPanel != null || menu != null || pendingRemoval != null || customize != null || panel != Panel.NONE
     val canGoBack get() = drag != null || inModal || folderId != null || editing
     val launcherState get() = requireNotNull(home.state.value).let { state ->
         val apps = if (desktop != null) state.savedLayouts[LAPTOP_APPS] else null
@@ -309,6 +310,7 @@ class Interactions internal constructor(
 
     fun homePressed() {
         stackPanel = null
+        pendingRemoval = null
         menu = null
         customize = null
         drag = null
@@ -328,6 +330,7 @@ class Interactions internal constructor(
 
     fun back() {
         when {
+            pendingRemoval != null -> pendingRemoval = null
             resizing != null -> resizing = null
             drag != null -> drag = null
             customize != null -> customize = null
@@ -405,6 +408,11 @@ class Interactions internal constructor(
         customize = null
     }
 
+    internal fun requestRemoval(item: Item) {
+        menu = null
+        if (!launcherState.locked) pendingRemoval = item
+    }
+
     fun longPress(item: Item?) {
         if (launcherState.simple && (item != null || com.miui.home.BuildConfig.FLAVOR == "system")) {
             if (item != null && !item.isWidget) haptic()
@@ -426,6 +434,7 @@ class Interactions internal constructor(
         if (launcherState.locked) return
         val rect = source.bounds
         homePressed()
+        menuAnchor = null
         drawerProgress = 0f
         val icon = if (source.shortcut == null) rect else {
             val radius = geometry.icon * .5f

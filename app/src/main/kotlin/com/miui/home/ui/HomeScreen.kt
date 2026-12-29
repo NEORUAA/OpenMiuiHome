@@ -55,6 +55,7 @@ import com.miui.home.recents.DockHints
 import com.miui.home.model.*
 import com.miui.home.theme.ios.IosAppLibraryPage
 import com.miui.home.theme.ios.IosEditOverlayBar
+import com.miui.home.theme.ios.IosRemovalDialog
 import com.miui.home.theme.ios.IosSpotlight
 import com.miui.home.theme.ios.rememberIosSearchMotion
 import com.miui.home.theme.ios.rememberIosScene
@@ -843,6 +844,7 @@ private fun WorkspaceSurface(
             }
         }
         if (stackPanel != null) WithIosScene(scene) { ExpandedStack(ui, stackPanel, state, catalog, now, weather) }
+        if (metrics.ios) WithIosScene(scene) { IosRemovalDialog(ui, catalog) }
         ui.customize?.let { item ->
             val fields = ui.themeOptions[item.id]
             if (item.isWeather() || item.type == ItemType.MAML && !fields.isNullOrEmpty()) {

@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,8 +77,8 @@ import com.miui.home.ui.Geometry
 import com.miui.home.ui.Interactions
 import com.miui.home.ui.LocalHomeInk
 import com.miui.home.ui.Panel
+import com.miui.home.ui.SuppressStatusBarIcons
 import com.miui.home.ui.at
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioPageControl
 import io.github.neoruaa.glasmio.ui.GlasmioPageControlBackgroundStyle
@@ -496,51 +495,30 @@ internal fun IosEditRemoveBadge(
     }
 }
 
-/**
- * Top bar controls during iOS Home Screen edit (jiggle) mode:
- * Leading `+` button (opens widget picker) and trailing `Done` pill button in Liquid Glass.
- */
+/** Both editing controls share the status area above the first row of close badges. */
 @Composable
-internal fun IosEditOverlayBar(
-    ui: Interactions,
-    modifier: Modifier = Modifier,
-) {
+internal fun IosEditOverlayBar(ui: Interactions, modifier: Modifier = Modifier) {
     val ink = LocalHomeInk.current
+    if (!ui.home.overviewMotion.inline && ui.home.overviewMotion.drag == null) {
+        ui.activity.SuppressStatusBarIcons()
+    }
+    val metrics = ui.geometry
+    val unit = metrics.unit / metrics.density
+    val first = (metrics.iosMetrics?.firstIconTop ?: metrics.top) / metrics.unit
+    val top = (first - 26f - 20f).coerceIn(0f, 19f)
+    val button = Modifier.size((64f * unit).dp, (26f * unit).dp)
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier = modifier.fillMaxWidth().padding(
+            start = (25f * unit).dp, end = (25f * unit).dp, top = (top * unit).dp,
+        ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IosGlassChrome(
-            modifier = Modifier.size(width = 58.dp, height = 30.dp),
-            shape = ContinuousCapsule,
-            material = NavigationGlassMaterial.Clear,
-            onClick = ui::openWidgetPicker,
-        ) {
-            SfIcon(
-                systemName = "plus",
-                contentDescription = stringResource(R.string.widget),
-                size = 15.dp,
-                tint = ink,
-            )
+        IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search, onClick = ui::openWidgetPicker) {
+            SfIcon("plus", stringResource(R.string.ios_add_widget), size = (15f * unit).dp, tint = ink)
         }
-        IosGlassChrome(
-            modifier = Modifier.height(30.dp),
-            shape = ContinuousCapsule,
-            material = NavigationGlassMaterial.Clear,
-            onClick = { ui.homePressed() },
-        ) {
-            Text(
-                text = stringResource(R.string.ios_done),
-                color = ink,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 14.dp),
-                maxLines = 1,
-            )
+        IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search, onClick = ui::homePressed) {
+            SfIcon("checkmark", stringResource(R.string.ios_done), size = (15f * unit).dp, tint = ink)
         }
     }
 }

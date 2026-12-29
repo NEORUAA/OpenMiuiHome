@@ -10,16 +10,14 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -32,13 +30,13 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.miui.home.R
 import com.miui.home.model.AppEntry
 import com.miui.home.model.Catalog
 import com.miui.home.model.Item
 import com.miui.home.model.ItemType
+import com.miui.home.model.appKey
 import com.miui.home.model.parsedIntent
 import com.miui.home.ui.AppIcon
 import com.miui.home.ui.DragSource
@@ -49,8 +47,13 @@ import com.miui.home.ui.Panel
 import com.miui.home.ui.at
 import com.miui.home.ui.editWidget
 import com.miui.home.ui.isWeather
+import com.miui.home.ui.itemTitle
 import com.miui.home.ui.rememberVisibleChildren
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonLayout
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import io.github.neoruaa.glasmio.ui.GlasmioContextMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +69,58 @@ private data class IosMenuAction(
     val shortcut: ShortcutInfo? = null,
     val onClick: () -> Unit,
 )
+
+private fun AppEntry.canUninstall(): Boolean =
+    info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0
+
+private fun Interactions.uninstall(entry: AppEntry) {
+    menu = null
+    val intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", entry.packageName, null))
+        .putExtra(Intent.EXTRA_USER, entry.user)
+    if (!activity.open(intent)) home.toast(R.string.not_available)
+}
+
+/** The shortcut menu and the edit badge request the same reversible Home Screen action. */
+@Composable
+internal fun IosRemovalDialog(ui: Interactions, catalog: Catalog) {
+    val request = ui.pendingRemoval
+    val retained = remember(ui) { mutableStateOf<Item?>(null) }
+    val item = request ?: retained.value ?: return
+    if (request != null) SideEffect { retained.value = request }
+    val entry = remember(item, catalog) { catalog.resolve(item) }
+    val title = itemTitle(item, entry)
+    val remove = stringResource(when {
+        item.isStack -> R.string.ios_remove_stack
+        item.isWidget -> R.string.remove
+        else -> R.string.ios_remove_from_home
+    })
+    val delete = stringResource(R.string.ios_delete_app)
+    val cancel = stringResource(R.string.cancel)
+    fun dismiss() { ui.pendingRemoval = null }
+    GlasmioAlertDialog(
+        visible = request != null,
+        onDismissRequest = ::dismiss,
+        title = stringResource(R.string.ios_remove_named_item, title),
+        message = if (item.isWidget) stringResource(R.string.stack_remove_summary) else null,
+        backdrop = LocalGlassBackdrop.current,
+        buttonLayout = GlasmioAlertButtonLayout.Stacked,
+        buttons = buildList {
+            if (item.type == ItemType.APP && entry?.canUninstall() == true) {
+                add(GlasmioAlertButtonSpec(delete, {
+                    dismiss()
+                    if (!ui.launcherState.locked) ui.uninstall(entry)
+                }, GlasmioAlertButtonRole.Destructive))
+            }
+            add(GlasmioAlertButtonSpec(remove, {
+                dismiss()
+                if (ui.launcherState.workspace.items.any { it.id == item.id && it.type == item.type }) {
+                    ui.remove(setOf(item.id))
+                }
+            }, GlasmioAlertButtonRole.Destructive))
+            add(GlasmioAlertButtonSpec(cancel, ::dismiss, GlasmioAlertButtonRole.Cancel))
+        },
+    )
+}
 
 /**
  * iOS 27.2 Home Screen Long-Press Context Menu (`SBIconView` + Glasmio `GlasmioContextMenu`).
@@ -87,9 +142,12 @@ internal fun IosShortcutMenu(
     val apps = ui.home.apps
     val state = ui.launcherState
     val isApp = item.type == ItemType.APP && entry != null
-    val fromDrawer = item.id == -1L && ui.showingDrawer
+    val external = item.id == -1L
+    val fromLibrary = external && ui.inAppLibrary
+    val canAddToHome = ui.desktop != null || fromLibrary && entry != null &&
+        state.workspace.items.none { it.appKey() == entry.key }
     val widgets by produceState(false, entry, state.locked) {
-        if (isApp && !fromDrawer && !state.locked) {
+        if (isApp && !external && !state.locked) {
             value = withContext(Dispatchers.IO) { ui.activity.widgets.offersWidgets(entry) }
         }
     }
@@ -107,8 +165,6 @@ internal fun IosShortcutMenu(
     val editable = configurable || content.type == ItemType.SERVICE_DELIVERY ||
         content.type == ItemType.MAML && (content.isWeather() || !ui.themeOptions[content.id].isNullOrEmpty() ||
             content.parsedIntent()?.getBooleanExtra("mamlEditable", false) == true)
-    val uninstaller = isApp && !state.locked && (fromDrawer || !state.drawer &&
-        entry.info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0)
 
     val editHomeLabel = stringResource(R.string.ios_edit_home_screen)
     val removeAppLabel = stringResource(R.string.ios_remove_app)
@@ -120,7 +176,8 @@ internal fun IosShortcutMenu(
     val editStackLabel = stringResource(R.string.ios_edit_stack)
     val removeStackLabel = stringResource(R.string.ios_remove_stack)
     val removeLabel = stringResource(R.string.remove)
-    val addToHomeLabel = stringResource(R.string.add_to_home)
+    val addToHomeLabel = stringResource(R.string.ios_add_to_home_screen)
+    val deleteAppLabel = stringResource(R.string.ios_delete_app)
 
     val actions = buildList {
         when {
@@ -134,7 +191,7 @@ internal fun IosShortcutMenu(
                     ui.edit()
                 })
                 add(IosMenuAction(removeStackLabel, systemName = "minus.circle", destructive = true) {
-                    ui.remove(setOf(item.id))
+                    ui.requestRemoval(item)
                 })
             }
             item.isFolder -> {
@@ -161,7 +218,7 @@ internal fun IosShortcutMenu(
                     ui.edit()
                 })
                 add(IosMenuAction(removeLabel, systemName = "minus.circle", destructive = true) {
-                    ui.remove(setOf(item.id))
+                    ui.requestRemoval(item)
                 })
             }
             else -> {
@@ -174,14 +231,14 @@ internal fun IosShortcutMenu(
                             shortcut = shortcut,
                             onClick = {
                                 ui.menu = null
-                                if (fromDrawer) ui.homePressed()
+                                if (external && ui.showingDrawer) ui.homePressed()
                                 runCatching { apps.launchShortcut(shortcut, ui.bounds(item.id)) }
                                     .onFailure { ui.home.toast(R.string.not_available) }
                             },
                         ),
                     )
                 }
-                if (ui.desktop != null && !state.locked) {
+                if (canAddToHome && !state.locked) {
                     add(IosMenuAction(addToHomeLabel, systemName = "plus") { ui.addToDesktop(item) })
                 }
                 if (widgets && entry != null) {
@@ -196,28 +253,26 @@ internal fun IosShortcutMenu(
                         }
                     })
                 }
-                if (entry != null) {
+                if (!external && !state.locked) {
+                    add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
+                        ui.menu = null
+                        ui.edit(keepFolder = true)
+                    })
+                    add(IosMenuAction(if (isApp) removeAppLabel else removeLabel,
+                        systemName = "minus.circle", destructive = true) {
+                        ui.requestRemoval(item)
+                    })
+                }
+                if (external && !state.locked && entry?.canUninstall() == true) {
+                    add(IosMenuAction(deleteAppLabel, systemName = "trash", destructive = true) {
+                        ui.uninstall(entry)
+                    })
+                }
+                if (entry != null && isEmpty()) {
                     add(IosMenuAction(appInfoLabel, systemName = "info.circle") {
                         ui.menu = null
                         runCatching { apps.details(entry, ui.bounds(item.id)) }
                             .onFailure { ui.home.toast(R.string.not_available) }
-                    })
-                }
-                if (!state.locked) {
-                    add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
-                        ui.menu = null
-                        ui.edit()
-                    })
-                }
-                if (uninstaller) {
-                    val removable = requireNotNull(entry)
-                    add(IosMenuAction(removeAppLabel, systemName = "minus.circle", destructive = true) {
-                        ui.menu = null
-                        ui.activity.open(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", removable.packageName, null)))
-                    })
-                } else if (!state.locked) {
-                    add(IosMenuAction(removeLabel, systemName = "minus.circle", destructive = true) {
-                        ui.remove(setOf(item.id))
                     })
                 }
             }
@@ -276,10 +331,14 @@ internal fun IosShortcutMenu(
         val density = metrics.density
         val menuWidthDp = 250.dp
         val leftAligned = rect.center.x <= metrics.size.width * 0.5f
-        val estimatedHeightPx = (actions.size * 52f + 20f) * density
+        val menuHeight = (actions.size * 42f + 20f).dp
+        val estimatedHeightPx = menuHeight.value * density
         val spaceBelow = metrics.size.height - metrics.navigation - rect.bottom
         val spaceAbove = rect.top - metrics.status
-        val opensAbove = spaceBelow < estimatedHeightPx + 16f * density && spaceAbove > spaceBelow
+        val opensAbove = spaceBelow < estimatedHeightPx + 24f * density && spaceAbove > spaceBelow
+        val rows = if (opensAbove && isApp) {
+            actions.drop(shortcutData.size).asReversed() + actions.take(shortcutData.size)
+        } else actions
         val origin = TransformOrigin(if (leftAligned) 0.12f else 0.88f, if (opensAbove) 1f else 0f)
         val backdrop = LocalGlassBackdrop.current
 
@@ -297,14 +356,12 @@ internal fun IosShortcutMenu(
                     .coerceIn(minX, maxX)
                 val minY = metrics.status + gap
                 val maxY = (metrics.size.height - metrics.navigation - h - gap).coerceAtLeast(minY)
-                val placeAbove = (metrics.size.height - metrics.navigation - rect.bottom) < h + gap * 2 &&
-                    (rect.top - metrics.status) > (metrics.size.height - metrics.navigation - rect.bottom)
-                val y = if (placeAbove) {
+                val y = if (opensAbove) {
                     (rect.top.roundToInt() - h - gap).coerceIn(minY, maxY)
                 } else {
                     (rect.bottom.roundToInt() + gap).coerceIn(minY, maxY)
                 }
-                layout(w, h) { placeable.placeRelative(x, y) }
+                layout(w, h) { placeable.place(x, y) }
             },
         ) {
             GlasmioContextMenu(
@@ -318,10 +375,11 @@ internal fun IosShortcutMenu(
                 opensAbove = opensAbove,
                 itemCount = actions.size.coerceAtLeast(1),
                 compact = true,
+                heightOverride = menuHeight,
                 menuWidth = menuWidthDp,
                 initialTransformOrigin = origin,
             ) { menuBackdrop ->
-                actions.forEachIndexed { index, action ->
+                rows.forEach { action ->
                     val source = remember(entry, action.shortcut, action.bitmap) {
                         if (entry != null && action.shortcut != null) DragSource(entry, action.shortcut, action.bitmap) else null
                     }
@@ -339,16 +397,14 @@ internal fun IosShortcutMenu(
                         systemName = action.systemName,
                         destructive = action.destructive,
                         backdrop = menuBackdrop,
-                        trailing = action.bitmap?.let { bmp ->
+                        rowHeight = 42.dp,
+                        icon = action.bitmap?.let { bmp ->
                             {
                                 val img = remember(bmp) { bmp.asImageBitmap() }
                                 Image(img, null, Modifier.size(22.dp))
                             }
                         },
                     )
-                    if (index < actions.lastIndex && action.shortcut != null && actions[index + 1].shortcut == null) {
-                        Spacer(Modifier.fillMaxWidth().height(6.dp))
-                    }
                 }
             }
         }

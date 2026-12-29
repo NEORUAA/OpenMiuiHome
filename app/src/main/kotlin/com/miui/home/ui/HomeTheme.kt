@@ -52,10 +52,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.getSystemService
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.kyant.shapes.RoundedRectangle
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -185,6 +187,29 @@ internal fun ComponentActivity.enableWallpaperEdges() {
     window.navigationBarColor = android.graphics.Color.TRANSPARENT
     window.isStatusBarContrastEnforced = false
     window.isNavigationBarContrastEnforced = false
+}
+
+@Composable
+internal fun ComponentActivity.SuppressStatusBarIcons() {
+    LifecycleStartEffect(Unit) {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        val status = WindowInsetsCompat.Type.statusBars()
+        val manager = getSystemService("statusbar")
+        // During a transient launch the foreground app still controls window insets.
+        val disable = runCatching {
+            val type = requireNotNull(manager).javaClass
+            val flags = listOf("DISABLE_CLOCK", "DISABLE_SYSTEM_INFO", "DISABLE_NOTIFICATION_ICONS")
+                .fold(0) { mask, name -> mask or type.getField(name).getInt(null) }
+            type.getMethod("disable", Integer.TYPE).also { it.invoke(manager, flags) }
+        }.getOrNull()
+        if (disable == null) bars.hide(status)
+        onStopOrDispose {
+            if (disable == null) bars.show(status)
+            else {
+                runCatching { disable.invoke(manager, 0) }.onFailure { bars.show(status) }
+            }
+        }
+    }
 }
 
 @Composable
