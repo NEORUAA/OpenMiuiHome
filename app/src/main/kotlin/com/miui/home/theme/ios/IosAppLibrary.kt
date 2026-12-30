@@ -68,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -91,6 +92,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
@@ -382,6 +384,7 @@ internal fun IosAppLibraryPage(
 
     LaunchedEffect(ui.inAppLibrary) {
         if (!ui.inAppLibrary) {
+            ui.libraryLaunch = null
             expandedPod = null
             if (searching) dismissSearch()
         }
@@ -414,9 +417,14 @@ internal fun IosAppLibraryPage(
         }
     }
 
-    val onLaunchEntry: (AppEntry, android.graphics.Rect?) -> Unit = remember(ui) {
-        { entry: AppEntry, bounds: android.graphics.Rect? ->
-            ui.activity.launch(entry.item(), bounds)
+    val page = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val onLaunchEntry: (AppEntry, LibraryIcon) -> Unit = remember(ui) {
+        { entry, icon ->
+            if (ui.appDock == null) {
+                icon.page = page[0]
+                ui.libraryLaunch = icon
+            }
+            ui.activity.launch(entry.item(), icon.returnBounds() ?: icon.bounds)
             ui.appDock?.close()
         }
     }
@@ -493,7 +501,8 @@ internal fun IosAppLibraryPage(
     }
     val floatingMenu = if (ui.appDock != null) ui.menuAnchor else null
     val menuScene = if (floatingMenu != null) rememberIosScene() else null
-    Box(modifier = modifier.fillMaxSize().then(overlay).then(menuScene?.capture ?: Modifier)) {
+    Box(modifier = modifier.fillMaxSize().then(overlay).then(menuScene?.capture ?: Modifier)
+        .onPlaced { page[0] = it }) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -868,7 +877,7 @@ private fun IosCategoryPodCard(
     badgeFor: (AppEntry) -> Int,
     selected: Boolean,
     geometryHolder: PodGeometryHolder,
-    onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
+    onLaunch: (AppEntry, LibraryIcon) -> Unit,
     onExpand: (AppLibraryPod) -> Unit,
     flight: LibraryPodFlight?,
 ) {
@@ -982,29 +991,25 @@ private fun PodAppSlot(
     size: Dp,
     badgeFor: (AppEntry) -> Int,
     onPositioned: (Rect) -> Unit,
-    onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
+    onLaunch: (AppEntry, LibraryIcon) -> Unit,
 ) {
     if (entry == null) {
         Spacer(Modifier.size(size))
         return
     }
-    val boundsRef = remember(entry.key) { arrayOfNulls<android.graphics.Rect>(1) }
-    val sourceRef = remember(entry.key) { arrayOfNulls<DragSource>(1) }
+    val anchor = remember(entry) { LibraryIcon(entry) }
     Box(
         modifier = Modifier
             .size(size)
             .onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
                 onPositioned(b)
-                boundsRef[0] = android.graphics.Rect(
-                    b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
-                )
-                sourceRef[0]?.bounds = b
+                anchor.source.bounds = b
             }
-            .libraryIcon(ui, entry, sourceRef) { boundsRef[0] }
-            .then(if (ui != null) Modifier.pressScale { onLaunch(entry, boundsRef[0]) } else Modifier),
+            .onPlaced { anchor.slot = it }.libraryIcon(ui, anchor)
+            .then(if (ui != null) Modifier.pressScale { onLaunch(entry, anchor) } else Modifier),
     ) {
-        AppIcon(entry = entry, size = size, badge = badgeFor(entry))
+        AppIcon(entry, size, Modifier.libraryFace(ui, anchor), badge = badgeFor(entry))
     }
 }
 
@@ -1039,7 +1044,7 @@ private fun IosExpandedPodSurface(
     navBarBottom: Dp,
     metrics: Geometry,
     badgeFor: (AppEntry) -> Int,
-    onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
+    onLaunch: (AppEntry, LibraryIcon) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val density = metrics.density
@@ -1140,8 +1145,7 @@ private fun IosExpandedPodSurface(
                     delay(iosPodIconDelay(opening, delays[index]))
                     flight.animateTo(if (opening) 1f else 0f, spring(1f, 246.74f, .0002f))
                 }
-                val boundsRef = remember(entry.key) { arrayOfNulls<android.graphics.Rect>(1) }
-                val sourceRef = remember(entry.key) { arrayOfNulls<DragSource>(1) }
+                val anchor = remember(entry) { LibraryIcon(entry) }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxWidth().height(rowHeight).graphicsLayer {
@@ -1156,13 +1160,13 @@ private fun IosExpandedPodSurface(
                         transformOrigin = TransformOrigin(.5f, icon * .5f / size.height.coerceAtLeast(1f))
                         if (slot == null) outsets = iosLabelOutsets
                         alpha = if (slot == null) p else 1f
-                    }.libraryIcon(ui.takeIf { opening }, entry, sourceRef) { boundsRef[0] }
-                        .pressScale { if (opening) onLaunch(entry, boundsRef[0]) },
+                    }.onPlaced { anchor.slot = it }.libraryIcon(ui.takeIf { opening }, anchor)
+                        .pressScale { if (opening) onLaunch(entry, anchor) },
                 ) {
-                    AppIcon(entry, side, Modifier.onGloballyPositioned {
+                    AppIcon(entry, side, Modifier.libraryFace(ui, anchor).onGloballyPositioned {
+                        anchor.side = it.size.width
                         val b = it.boundsInRoot()
-                        boundsRef[0] = b.androidBounds()
-                        sourceRef[0]?.bounds = b
+                        anchor.source.bounds = b
                     }, badge = badgeFor(entry))
                     Spacer(Modifier.height((metrics.labelGap / density).dp))
                     IconLabel(entry.title, metrics.text, Modifier.graphicsLayer {
@@ -1184,7 +1188,7 @@ private fun IosAppLibraryAlphabeticalList(
     topPadding: Dp,
     bottomPadding: Dp,
     badgeFor: (AppEntry) -> Int,
-    onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
+    onLaunch: (AppEntry, LibraryIcon) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val results = remember(apps, query) {
@@ -1231,16 +1235,15 @@ private fun IosAppLibraryAlphabeticalList(
 internal fun IosAppResult(
     entry: AppEntry,
     badge: Int,
-    onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
+    onLaunch: (AppEntry, LibraryIcon) -> Unit,
     library: Interactions? = null,
     enabled: Boolean = true,
 ) {
-    val iconRectRef = remember(entry.key) { arrayOfNulls<android.graphics.Rect>(1) }
-    val sourceRef = remember(entry.key) { arrayOfNulls<DragSource>(1) }
+    val anchor = remember(entry) { LibraryIcon(entry) }
     Row(
         Modifier.fillMaxWidth().height(72.dp)
-            .libraryIcon(library, entry, sourceRef) { iconRectRef[0] }
-            .clickable(enabled = enabled) { onLaunch(entry, iconRectRef[0]) }
+            .libraryIcon(library, anchor)
+            .clickable(enabled = enabled) { onLaunch(entry, anchor) }
             .drawBehind {
                 val y = size.height - .5f
                 drawLine(Color.White.copy(.22f), Offset(64.dp.toPx(), y), Offset(size.width, y))
@@ -1248,36 +1251,54 @@ internal fun IosAppResult(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        AppIcon(entry, 48.dp, Modifier.onGloballyPositioned {
+        AppIcon(entry, 48.dp, Modifier.libraryFace(library, anchor).onGloballyPositioned {
+            anchor.slot = it
             val b = it.boundsInRoot()
-            iconRectRef[0] = b.androidBounds()
-            sourceRef[0]?.bounds = b
+            anchor.source.bounds = b
         }, badge = badge)
         Text(entry.title, color = Color.White, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f))
     }
 }
 
+// Resolve in page coordinates so workspace zoom and press feedback never move the endpoint.
+internal class LibraryIcon(entry: AppEntry) {
+    val source = DragSource(entry)
+    val bounds get() = source.bounds.takeUnless { it.isEmpty }?.androidBounds()
+    var page: LayoutCoordinates? = null
+    var slot: LayoutCoordinates? = null
+    var side = 0
+
+    fun returnBounds(): android.graphics.Rect? {
+        val root = page?.takeIf { it.isAttached } ?: return null
+        val cell = slot?.takeIf { it.isAttached } ?: return null
+        val width = side.takeIf { it > 0 } ?: cell.size.width
+        val point = root.localPositionOf(cell, Offset((cell.size.width - width) * .5f, 0f))
+        if (!point.x.isFinite() || !point.y.isFinite() || width <= 0) return null
+        val x = point.x.roundToInt()
+        val y = point.y.roundToInt()
+        if (x < 0 || y < 0 || x + width > root.size.width || y + width > root.size.height) return null
+        return android.graphics.Rect(x, y, x + width, y + width)
+    }
+}
+
+private fun Modifier.libraryFace(ui: Interactions?, anchor: LibraryIcon): Modifier {
+    if (ui == null || ui.appDock != null) return this
+    return drawWithContent {
+        if (!ui.home.transitions.motion.coversLibraryIcon(anchor)) drawContent()
+    }
+}
+
 @Composable
-private fun Modifier.libraryIcon(
-    ui: Interactions?,
-    entry: AppEntry,
-    sourceRef: Array<DragSource?>,
-    icon: () -> android.graphics.Rect?,
-): Modifier {
-    if (ui == null) {
-        sourceRef[0] = null
-        return this
-    }
-    val source = remember(entry) { DragSource(entry) }
-    sourceRef[0] = source
-    val rect = icon()
-    if (rect != null && source.bounds.isEmpty) {
-        source.bounds = Rect(rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat())
-    }
-    DisposableEffect(ui, source) {
+private fun Modifier.libraryIcon(ui: Interactions?, anchor: LibraryIcon): Modifier {
+    if (ui == null) return this
+    val source = anchor.source
+    DisposableEffect(ui, anchor) {
         ui.externalIcons.add(source)
-        onDispose { ui.externalIcons.remove(source) }
+        onDispose {
+            ui.externalIcons.remove(source)
+            if (ui.libraryLaunch === anchor) ui.libraryLaunch = null
+        }
     }
     val hit = onGloballyPositioned { source.hitArea = it.boundsInRoot() }.semantics {
         onLongClick { ui.showDrawerMenu(source); true }

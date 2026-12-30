@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.core.animation.doOnEnd
 import com.miui.home.model.AppEntry
+import com.miui.home.theme.ios.LibraryIcon
 import com.miui.home.model.Catalog
 import com.miui.home.model.Workspace
 
@@ -103,6 +104,7 @@ class HomeMotion {
     private class Layer(val token: Any) {
         var taskId = -1
         var itemId by mutableStateOf<Long?>(null)
+        var libraryIcon by mutableStateOf<LibraryIcon?>(null)
         var entry by mutableStateOf<AppEntry?>(null)
         var widget by mutableStateOf<WidgetSnapshot?>(null)
         var amount by mutableFloatStateOf(0f)
@@ -188,6 +190,7 @@ class HomeMotion {
         val layer = layer(token)
         layer.taskId = taskId
         layer.itemId = target?.itemId
+        layer.libraryIcon = target?.libraryIcon
         layer.entry = target?.entry
         layer.widget = if (pkg == null || task) null else target?.widget
         layer.pkg = pkg
@@ -226,8 +229,11 @@ class HomeMotion {
     }
 
     fun coversIcon(packageName: String?, itemId: Long) = layers.any { layer ->
-        layer.pkg != null && (layer.itemId?.let { it == itemId } ?: (layer.pkg == packageName))
+        layer.pkg != null && layer.libraryIcon == null &&
+            (layer.itemId?.let { it == itemId } ?: (layer.pkg == packageName))
     }
+
+    internal fun coversLibraryIcon(icon: LibraryIcon) = layers.any { it.libraryIcon === icon && it.pkg != null }
 
     internal fun coversWidget(itemId: Long) = layers.any {
         it.itemId == itemId && it.widget?.image != null && it.widget?.partialLayer == null
@@ -334,7 +340,7 @@ class HomeMotion {
             }
             key(layer.token) {
                 val item = remember(workspace, layer.itemId) { workspace.items.firstOrNull { it.id == layer.itemId } }
-                val entry = remember(catalog, item, layer.pkg) {
+                val entry = layer.entry ?: remember(catalog, item, layer.pkg) {
                     item?.let(catalog::resolve) ?: layer.pkg?.let(catalog::first)
                 }
                 Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {

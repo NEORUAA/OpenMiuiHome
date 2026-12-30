@@ -544,7 +544,7 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
                 }
             } else {
                 items(results, key = { it.key.key }) { entry ->
-                    IosAppResult(entry, 0, ::launch)
+                    IosAppResult(entry, 0, { app, icon -> launch(app, icon.bounds) })
                 }
             }
             if (!metrics.tablet) {

@@ -54,6 +54,7 @@ import com.miui.home.model.isLauncherTablet
 import com.miui.home.model.appKey
 import com.miui.home.recents.HomeTransitions
 import com.miui.home.theme.ios.IosSearchMotion
+import com.miui.home.theme.ios.LibraryIcon
 import com.miui.home.theme.ios.iosDragEdge
 import com.miui.home.theme.ios.iosDragPeek
 import com.miui.home.theme.ios.trackIosSearch
@@ -161,6 +162,7 @@ class Interactions internal constructor(
     var drawerScrolled: () -> Boolean = { false }
     internal var drawerIndex = Rect.Zero
     var inAppLibrary by mutableStateOf(false)
+    internal var libraryLaunch: LibraryIcon? = null
     var libraryOverlay by mutableStateOf(false)
     internal var homeSearch by mutableStateOf<IosSearchMotion?>(null)
     var workOnly by mutableStateOf(false)
@@ -256,7 +258,18 @@ class Interactions internal constructor(
     }
 
     internal fun returnIcon(pkg: String, user: Int, component: android.content.ComponentName?): HomeTransitions.IconTarget? {
-        if (editing || inModal || activity.pickingGrid || activePage < 0) return null
+        if (editing || activity.pickingGrid) return null
+        // A workspace copy (especially the hidden Dock) cannot receive a Library return.
+        if (inAppLibrary) {
+            val icon = libraryLaunch ?: return null
+            val entry = icon.source.entry
+            if (entry.packageName != pkg || entry.userId != user) return null
+            if (component != null && component != entry.key.component &&
+                home.catalog.value.entries.any { it.key.component == component && it.userId == user }) return null
+            val bounds = icon.returnBounds() ?: return null
+            return HomeTransitions.IconTarget(bounds, null, true, entry = entry, libraryIcon = icon) { Offset.Zero }
+        }
+        if (inModal || activePage < 0) return null
         val state = launcherState
         val space = state.workspace
         val catalog = home.catalog.value

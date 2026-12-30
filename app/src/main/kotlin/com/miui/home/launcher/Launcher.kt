@@ -347,6 +347,7 @@ open class Launcher : ComponentActivity() {
             } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                 returningIcon = null
                 val item = home.state.value?.workspace?.items?.firstOrNull { it.id == hit.itemId }
+                    ?: hit.entry?.item()
                 if (item != null && !home.overview.value &&
                     (hit.widget == null || home.transitions.returning?.reopenWidget(item.id) == true)) {
                     // The window and the icon can cross the pointer during a tap.

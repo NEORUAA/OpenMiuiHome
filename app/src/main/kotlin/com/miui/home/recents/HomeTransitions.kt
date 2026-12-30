@@ -29,6 +29,7 @@ import com.miui.home.HomeApplication
 import com.miui.home.launcher.Launcher
 import com.miui.home.launcher.WidgetSnapshot
 import com.miui.home.model.AppEntry
+import com.miui.home.theme.ios.LibraryIcon
 import com.miui.home.theme.ios.IOS_TRANSITION_ICON_ROUNDING
 import kotlin.math.roundToInt
 
@@ -37,10 +38,11 @@ class HomeTransitions(private val app: HomeApplication) {
     private val handler = Handler(Looper.getMainLooper())
     internal class IconTarget(
         val bounds: Rect,
-        val itemId: Long,
+        val itemId: Long?,
         val aboveDock: Boolean,
         val widget: WidgetSnapshot? = null,
         val entry: AppEntry? = null,
+        val libraryIcon: LibraryIcon? = null,
         val movement: () -> Offset,
     ) {
         fun translated(pose: WindowPose, inverse: Boolean = false, rotation: WindowRotation? = null): WindowPose {
