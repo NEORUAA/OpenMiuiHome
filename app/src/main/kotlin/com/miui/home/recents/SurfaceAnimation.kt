@@ -189,7 +189,10 @@ internal class SurfaceAnimation private constructor(
         onFrame = frame
         onEnd = complete
         val parameters = surfaceParameters(initial, target, width, opening, speed, height, ios, relativeY)
-        transaction.setVisibility(window, true).setVisibility(icon, true).setAlpha(icon, 1f)
+        crop.set(0, 0, width, height)
+        corners.reset(transaction, icon)
+        transaction.setScale(icon, 1f, 1f).setPosition(icon, 0f, 0f).setCrop(icon, crop)
+            .setVisibility(window, true).setVisibility(icon, true).setAlpha(icon, 1f)
         api.start.invoke(transaction, window, parameters, APP, callback, main, progress, animationId)
         api.start.invoke(transaction, icon, parameters, ICON, null, main, progress, animationId)
         transaction.apply()
@@ -319,7 +322,15 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val wid
     }
 
     fun release(tx: SurfaceControl.Transaction?) {
-        if (icon.isValid) tx?.setVisibility(icon, false)?.reparent(icon, null)
+        if (icon.isValid) {
+            if (tx != null) {
+                tx.setVisibility(icon, false).setAlpha(icon, 0f).reparent(icon, null)
+            } else {
+                SurfaceControl.Transaction().use {
+                    it.setVisibility(icon, false).setAlpha(icon, 0f).reparent(icon, null).apply()
+                }
+            }
+        }
         icon.release()
     }
 
@@ -352,7 +363,8 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val wid
                         .setBufferSize(width, height).setFormat(PixelFormat.RGBA_8888)
                         .setHidden(true).setParent(parent).build()
                     layer = icon
-                    transaction.setBuffer(icon, it).setLayer(icon, Int.MAX_VALUE)
+                    transaction.setBuffer(icon, it).setCrop(icon, Rect(0, 0, width, height))
+                        .setLayer(icon, Int.MAX_VALUE)
                     IconSurface(icon, width, height)
                 }
             }.onFailure {
