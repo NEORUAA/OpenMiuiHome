@@ -90,7 +90,7 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
 
     val shouldShow: Boolean
         get() = normal && enabled && !reduced &&
-            (app.state.value?.layoutOverride != null || app.state.value?.get(Preference.SPEED) != "2")
+            (app.state.value?.iosHome == true || app.state.value?.get(Preference.SPEED) != "2")
 
     fun workspace(metrics: Geometry, screenId: Long, available: Boolean) {
         normal = available && !launcher.isInMultiWindowMode

@@ -42,6 +42,7 @@ import com.miui.home.model.secondPackage
 import com.miui.home.model.horizontalSplit
 import com.miui.home.ui.HomeScreen
 import com.miui.home.ui.HomeTheme
+import com.miui.home.theme.ios.restoreIosGestureBarIfNeeded
 import com.miui.home.widget.WidgetController
 import com.miui.home.widget.AssistantWidgets
 import androidx.compose.runtime.mutableStateOf
@@ -148,7 +149,10 @@ open class Launcher : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) userPresent?.show()
+        if (hasFocus) {
+            if (primary && home.state.value?.iosHome != true) restoreIosGestureBarIfNeeded(window)
+            userPresent?.show()
+        }
     }
 
     override fun onAttachedToWindow() {

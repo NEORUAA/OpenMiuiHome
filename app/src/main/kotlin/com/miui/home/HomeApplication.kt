@@ -67,6 +67,7 @@ import com.miui.home.model.appKey
 import com.miui.home.model.packageName
 import com.miui.home.model.secondPackage
 import com.miui.home.model.syncGameSpace
+import com.miui.home.theme.ios.IosGenieTransition
 import com.miui.home.theme.ios.iosPadGrid
 import com.miui.home.theme.ios.withIosLayout
 import kotlinx.coroutines.CoroutineScope
@@ -324,6 +325,15 @@ class HomeApplication : Application() {
         current.value = after
         val old = before.workspace
         val active = after.workspace
+        val oldPrimary = before.primaryLayout().workspace
+        val activePrimary = after.primaryLayout().workspace
+        if (before.iosHome != after.iosHome) {
+            appDock?.let { dock -> mainExecutor.execute { dock.close() } }
+            if (!after.iosHome) {
+                overviewMotion.floatingDockHeight = 0f
+                IosGenieTransition.releaseThreads()
+            }
+        }
         if (before.layoutKey != after.layoutKey) scope.launch { restoreMissingWidgets(after) }
         if (before.get(Preference.SEARCH) == "4" && after.get(Preference.SEARCH) != "4") {
             scope.launch {
@@ -335,9 +345,9 @@ class HomeApplication : Application() {
             releaseRemovedWidgets(before.widgetItems().toList(), after.widgetItems().toList())
             pinnedShortcuts.releaseRemoved(before, after)
         }
-        if (old.items != active.items) notifyTable("favorites")
-        if (old.screens != active.screens || old.screenMetadata != active.screenMetadata) notifyTable("screens")
-        if (before.preferences != after.preferences || old.defaultScreen != active.defaultScreen || old.grid != active.grid) {
+        if (oldPrimary.items != activePrimary.items) notifyTable("favorites")
+        if (oldPrimary.screens != activePrimary.screens || oldPrimary.screenMetadata != activePrimary.screenMetadata) notifyTable("screens")
+        if (before.preferences != after.preferences || oldPrimary.defaultScreen != activePrimary.defaultScreen || oldPrimary.grid != activePrimary.grid) {
             runCatching { systemPreferences.sync(before.primaryLayout(), after.primaryLayout()) }
                 .onFailure { Log.w("OpenHome", "Unable to mirror launcher settings", it) }
         }
@@ -473,7 +483,7 @@ class HomeApplication : Application() {
         super.onConfigurationChanged(newConfig)
         if (state.value != null && isLauncherTablet()) {
             if (BuildConfig.FLAVOR == "system") edit { systemPreferences.tabletState(it) }
-            else if (state.value?.iosAppearance == true) edit { it.primaryLayout() }
+            else if (state.value?.iosHome == true) edit { it.primaryLayout() }
         }
     }
 

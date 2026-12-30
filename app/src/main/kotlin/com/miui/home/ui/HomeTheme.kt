@@ -39,11 +39,11 @@ import androidx.compose.animation.core.tween
 import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.miui.home.home
+import com.miui.home.launcher.SecondaryDisplayLauncher
 import com.miui.home.theme.ios.IosGlassChrome
 import com.miui.home.theme.ios.IosWallpaperBackdropHost
 import com.miui.home.theme.ios.LocalIosAppearance
 import com.miui.home.widget.WidgetMaterial
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -121,7 +121,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
         ) {
             if (wallpaper) {
                 val homeState by context.home.state.collectAsStateWithLifecycle()
-                val iosActive = homeState?.iosHome == true
+                val iosActive = homeState?.iosHome == true && context !is SecondaryDisplayLauncher
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
                 val wallpaperImage = wallpaperSample(fullSize = true)
                 val image = wallpaperImage?.bitmap
@@ -320,7 +320,6 @@ internal fun WorkspaceGlass(
         IosGlassChrome(
             modifier = modifier,
             shape = iosShape,
-            material = NavigationGlassMaterial.Clear,
             contentAlignment = Alignment.TopStart,
             content = content,
         )
@@ -405,7 +404,7 @@ fun Glass(
     }
 }
 
-private val effects = android.util.LruCache<Int, androidx.compose.ui.graphics.RenderEffect>(48)
+private val effects = android.util.LruCache<Int, androidx.compose.ui.graphics.RenderEffect>(192)
 
 internal fun blurEffect(radius: Int) = blurEffect(radius.toFloat())
 

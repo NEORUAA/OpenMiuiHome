@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.miui.home.BuildConfig
 import com.miui.home.R
@@ -79,14 +80,14 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
             val state by home.state.collectAsStateWithLifecycle()
             val catalog by home.catalog.collectAsStateWithLifecycle()
             val current = state
-            if (current != null && current.iosAppearance && !current.simple && (titleId == R.string.home || titleId == R.string.about)) {
+            if (current != null && current.iosHome && (titleId == R.string.home || titleId == R.string.about)) {
                 IosHomeSettingsScreen(
                     state = current,
                     tablet = tablet,
                     startAtAbout = titleId == R.string.about,
                     showBack = !tablet || titleId == R.string.about,
                     onSet = { key, value -> home.set(key, value) },
-                    onOpenUrl = { launchSettings(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(it))) },
+                    onOpenUrl = { launchSettings(Intent(Intent.ACTION_VIEW, it.toUri())) },
                     onOpenDefaultLauncher = if (BuildConfig.FLAVOR == "standalone") {
                         { launchSettings(Intent(Settings.ACTION_HOME_SETTINGS)) }
                     } else null,

@@ -74,7 +74,7 @@ import top.yukonga.miuix.kmp.symbol.Symbol
 
 @Composable
 internal fun recentDockTasks(ui: Interactions, state: HomeState, catalog: Catalog): List<RecentTask> {
-    if (state.iosAppearance && !state.laptop && !state.enabled(Preference.IOS_DOCK_RECENTS)) return emptyList()
+    if (state.iosHome && !state.enabled(Preference.IOS_DOCK_RECENTS)) return emptyList()
     val repository = remember(ui) { TaskRepository(ui.activity) }
     DisposableEffect(repository) { onDispose { repository.release() } }
     val overview by ui.home.overview.collectAsStateWithLifecycle()

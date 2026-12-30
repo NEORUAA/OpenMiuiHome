@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -136,6 +137,13 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
             metrics = geometry
             count = slots
             floating.geometry = geometry
+            if (!following) {
+                val margin = geometry.size.height - geometry.dockY - geometry.dockHeight / 2f
+                pull = PadDockPull(geometry.dockHeight, margin)
+            }
+        }
+        LaunchedEffect(geometry.libraryIcon) {
+            if (!geometry.libraryIcon) floating.libraryOverlay = false
         }
         val dark = isSystemInDarkTheme()
         val palette = remember(dark) { if (dark) darkColorScheme() else lightColorScheme() }

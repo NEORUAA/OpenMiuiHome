@@ -134,6 +134,9 @@ fun HomeScreen(activity: Launcher) {
             }
         } else {
             val pickingGrid = activity.pickingGrid
+            LaunchedEffect(data.iosHome, pickingGrid) {
+                if (data.iosHome && pickingGrid) activity.finishGridPicker(null)
+            }
             val original = data.workspace.grid
             var proposed by rememberSaveable(pickingGrid, original.toString()) { mutableStateOf(original.toString()) }
             var displayed by remember(pickingGrid, original) { mutableStateOf(original.toString()) }
@@ -978,7 +981,7 @@ private fun WorkspaceSurface(
         }
         if (ui.panel == Panel.SEARCH_MENU) SearchBarMenu(ui, metrics)
         ui.menuAnchor?.let { item ->
-            key(item.id) {
+            key(item.id, item.intent, item.title) {
                 CompositionLocalProvider(LocalGlassBackdrop provides workspaceBackdrop?.takeIf { wallpaper != null }) {
                     WithIosScene(scene) { ShortcutMenu(ui, item, catalog) }
                 }

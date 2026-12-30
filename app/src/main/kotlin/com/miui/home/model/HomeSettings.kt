@@ -77,7 +77,7 @@ data class HomeState(
     val savedLayouts: Map<String, Workspace> = emptyMap(),
     internal val layoutOverride: String? = null,
 ) {
-    val appearance get() = get(Preference.APPEARANCE)
+    val appearance get() = get(Preference.APPEARANCE).takeIf { it in Preference.choices.getValue(Preference.APPEARANCE) } ?: "miuix"
     val iosAppearance get() = appearance == "ios"
     internal val iosHome get() = iosAppearance && !simple && !laptop
     val mode get() = get(Preference.MODE)
@@ -90,7 +90,7 @@ data class HomeState(
     internal fun primaryLayout(): HomeState {
         val key = layoutOverride ?: return this
         return copy(
-            workspace = savedLayouts.getValue(mode),
+            workspace = savedLayouts[mode] ?: workspace,
             savedLayouts = savedLayouts - mode + (key to workspace),
             layoutOverride = null,
         )
@@ -127,6 +127,7 @@ data class HomeState(
     }
 
     internal fun restoreOrganization(saved: HomeState): HomeState {
+        if (layoutOverride != null) return primaryLayout().restoreOrganization(saved)
         require(mode == saved.mode && workspace.grid == saved.workspace.grid)
         val restored = saved.workspace.items.filter(Item::isStack).map { stackKey(it.id) }.toSet()
         val selections = saved.preferences.filterKeys { it in restored }
@@ -158,7 +159,7 @@ data class HomeState(
     }
 
     val hidden by lazy(LazyThreadSafetyMode.PUBLICATION) { entries(Preference.HIDDEN) }
-    val durationScale get() = if (layoutOverride != null) 1f else when (get(Preference.SPEED)) {
+    val durationScale get() = if (iosHome) 1f else when (get(Preference.SPEED)) {
         "1" -> .86f
         "2" -> .75f
         else -> 1f

@@ -19,7 +19,6 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.RoundedRectangle
 import com.miui.home.theme.ios.IosGlassChrome
 import com.miui.home.theme.ios.LocalIosAppearance
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -173,7 +172,7 @@ fun ThemeWidget(ui: Interactions, item: Item, time: LocalDateTime, weather: Weat
         when {
             picture != null -> Canvas(target) { drawIntoCanvas { it.nativeCanvas.drawPicture(picture) } }
             image != null -> Image(image.asImageBitmap(), title, target)
-            ios -> IosGlassChrome(target, shape = clipShape, material = NavigationGlassMaterial.Clear) {
+            ios -> IosGlassChrome(target, shape = clipShape) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(title, color = LocalHomeInk.current)
                 }

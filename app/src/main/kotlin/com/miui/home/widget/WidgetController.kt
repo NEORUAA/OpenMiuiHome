@@ -43,7 +43,6 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.RoundedRectangle
 import com.miui.home.theme.ios.IosGlassChrome
 import com.miui.home.theme.ios.LocalIosAppearance
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Constraints
@@ -552,7 +551,6 @@ fun HostedWidget(
             IosGlassChrome(
                 modifier = modifier,
                 shape = ContinuousRoundedRectangle(fallbackRadius),
-                material = NavigationGlassMaterial.Clear,
                 onClick = { controller.rebind(item) },
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

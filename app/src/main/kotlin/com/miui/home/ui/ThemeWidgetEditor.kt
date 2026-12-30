@@ -37,12 +37,9 @@ import com.kyant.capsule.ContinuousCapsule
 import com.miui.home.R
 import com.miui.home.model.Item
 import com.miui.home.model.parsedIntent
+import com.miui.home.theme.ios.rememberIosSheetGlass
 import com.miui.home.widget.ThemeOption
 import com.miui.home.widget.ThemeWidget
-import io.github.neoruaa.glasmio.core.LocalGlassAppearance
-import io.github.neoruaa.glasmio.core.LocalGlassColors
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
-import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop as LocalGlasmioBackdrop
 import com.miui.home.widget.SystemMamlWidget
 import com.miui.home.widget.WidgetPhotos
 import com.miui.home.widget.editsPhotos
@@ -130,9 +127,7 @@ internal fun ThemeWidgetEditor(
     val height = (ui.geometry.size.height / ui.geometry.density).dp
     // The sheet hosts its content above the workspace. Capture the glass locals here,
     // before the preview's loading placeholder or MAML background can request them.
-    val backdrop = if (ui.geometry.ios) LocalGlasmioBackdrop.current else null
-    val appearance = if (backdrop != null) LocalGlassAppearance.current else null
-    val colors = if (backdrop != null) LocalGlassColors.current else null
+    val iosGlass = if (ui.geometry.ios) rememberIosSheetGlass() else null
     GlassBottomSheet(
         show = shown,
         title = stringResource(R.string.edit_widget),
@@ -179,10 +174,8 @@ internal fun ThemeWidgetEditor(
                             ThemeWidget(ui, item, now, weather, surface, values, loading)
                         }
                     }
-                    if (backdrop != null && appearance != null && colors != null) {
-                        CompositionLocalProvider(LocalGlassAppearance provides appearance, LocalGlassColors provides colors) {
-                            GlasmioBackdropProvider(backdrop, widget)
-                        }
+                    if (iosGlass != null) {
+                        iosGlass.Provide(widget)
                     } else {
                         widget()
                     }

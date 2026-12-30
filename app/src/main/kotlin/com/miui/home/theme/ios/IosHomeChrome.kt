@@ -108,6 +108,32 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
+private val hiddenGestureBarWindows = java.util.WeakHashMap<Window, Boolean>()
+
+private fun setNavigationBarAlpha(window: Window, alpha: Float, signal: CancellationSignal) {
+    val bars = window.insetsController ?: return
+    val type = WindowInsets.Type.navigationBars()
+    bars.controlWindowInsetsAnimation(type, 0, null, signal, object : WindowInsetsAnimationControlListener {
+        override fun onReady(controller: WindowInsetsAnimationController, types: Int) {
+            if (signal.isCanceled) {
+                controller.finish(true)
+                return
+            }
+            controller.setInsetsAndAlpha(controller.shownStateInsets, alpha, 1f)
+            controller.finish(true)
+        }
+        override fun onFinished(controller: WindowInsetsAnimationController) = Unit
+        override fun onCancelled(controller: WindowInsetsAnimationController?) = Unit
+    })
+}
+
+/** Restore navigation bar alpha if the iOS theme was disabled while the launcher was unfocused. */
+internal fun restoreIosGestureBarIfNeeded(window: Window) {
+    if (hiddenGestureBarWindows.remove(window) == true && window.decorView.hasWindowFocus()) {
+        setNavigationBarAlpha(window, 1f, CancellationSignal())
+    }
+}
+
 /** Keep the navigation surface logically shown, so an edge swipe goes straight to the launcher. */
 @Composable
 internal fun IosHomeGestureBar(window: Window) {
@@ -124,14 +150,9 @@ internal fun IosHomeGestureBar(window: Window) {
             pending?.cancel()
             val signal = CancellationSignal()
             pending = signal
-            bars?.controlWindowInsetsAnimation(type, 0, null, signal, object : WindowInsetsAnimationControlListener {
-                override fun onReady(controller: WindowInsetsAnimationController, types: Int) {
-                    controller.setInsetsAndAlpha(controller.shownStateInsets, alpha, 1f)
-                    controller.finish(true)
-                }
-                override fun onFinished(controller: WindowInsetsAnimationController) = Unit
-                override fun onCancelled(controller: WindowInsetsAnimationController?) = Unit
-            })
+            if (alpha == 0f) hiddenGestureBarWindows[window] = true
+            else hiddenGestureBarWindows.remove(window)
+            setNavigationBarAlpha(window, alpha, signal)
         }
         val listener = WindowInsetsController.OnControllableInsetsChangedListener { _, types ->
             val available = types and type != 0

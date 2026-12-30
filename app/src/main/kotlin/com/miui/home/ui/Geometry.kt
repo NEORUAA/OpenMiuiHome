@@ -466,7 +466,7 @@ internal fun rememberGeometry(
         secondary, relays, mirror, tablet, recentDock, split, rtl) {
         val half = split != null && size.width > size.height
         val pad = if (tablet) TabletDisplay(context.resources.displayMetrics, context.display.mode) else null
-        val radius = if (state.iosAppearance && !tablet && !secondary) {
+        val radius = if (state.iosHome && !tablet && !secondary) {
             val corners = context.home.screenCorners()
             max(corners.bottomLeft, corners.bottomRight)
         } else 0f

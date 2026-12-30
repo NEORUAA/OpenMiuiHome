@@ -18,8 +18,7 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Dp
-import com.miui.home.theme.ios.iosClearEdge
-import io.github.neoruaa.glasmio.glass.render.highlight.createFusedArtworkHighlightShader
+import com.miui.home.theme.ios.iosFusedIconShader
 
 /** The icon fill and the compositor snapshot use the same antialiased outline.
  * Badges and labels are separate layers and never contribute to the light mask.
@@ -37,7 +36,7 @@ internal fun IconImage(
     Spacer(modifier.drawWithCache {
         val corner = minOf(radius.toPx(), size.minDimension * .5f)
         val fused = if (iosHighlight && !bloom) {
-            createFusedArtworkHighlightShader(bitmap, size, corner, density, iosClearEdge)
+            iosFusedIconShader(bitmap, size, corner, density)
         } else null
         if (fused != null) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { shader = fused }

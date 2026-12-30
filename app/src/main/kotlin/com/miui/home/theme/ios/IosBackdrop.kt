@@ -1,7 +1,9 @@
 package com.miui.home.theme.ios
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.Shader
 import android.os.Build
 import android.view.WindowManager.LayoutParams
 import androidx.compose.foundation.Canvas
@@ -29,6 +31,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -61,8 +64,11 @@ import com.miui.home.ui.WallpaperBlurLayer
 import com.miui.home.ui.at
 import com.miui.home.ui.blurEffect
 import com.miui.home.ui.drawWallpaper
+import io.github.neoruaa.glasmio.core.GlassColors
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
@@ -83,6 +89,7 @@ import io.github.neoruaa.glasmio.glass.render.drawBackdrop
 import io.github.neoruaa.glasmio.glass.render.highlight.GlassHighlightCache
 import io.github.neoruaa.glasmio.glass.render.highlight.Highlight
 import io.github.neoruaa.glasmio.glass.render.highlight.HighlightStyle
+import io.github.neoruaa.glasmio.glass.render.highlight.createFusedArtworkHighlightShader
 import io.github.neoruaa.glasmio.glass.render.highlight.drawGlassHighlight
 import io.github.neoruaa.glasmio.glass.render.rememberBackdropLuminance
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
@@ -140,6 +147,30 @@ private fun IosGlass.writeFaceMatrix(out: ColorMatrix, dark: Boolean, expanded: 
 internal val iosClearEdge = Highlight.Default.copy(style = HighlightStyle.Default(
     clear = true, blendMode = if (Build.VERSION.SDK_INT >= 36) BlendMode.SrcOver else BlendMode.Plus,
 ))
+
+internal fun iosFusedIconShader(bitmap: Bitmap, size: Size, corner: Float, density: Float): Shader? =
+    createFusedArtworkHighlightShader(bitmap, size, corner, density, iosClearEdge)
+
+internal class IosSheetGlass(
+    private val backdrop: Backdrop,
+    private val appearance: GlassAppearance,
+    private val colors: GlassColors,
+) {
+    @Composable
+    fun Provide(content: @Composable () -> Unit) {
+        CompositionLocalProvider(LocalGlassAppearance provides appearance, LocalGlassColors provides colors) {
+            GlasmioBackdropProvider(backdrop, content)
+        }
+    }
+}
+
+@Composable
+internal fun rememberIosSheetGlass(): IosSheetGlass {
+    val backdrop = LocalGlassBackdrop.current
+    val appearance = LocalGlassAppearance.current
+    val colors = LocalGlassColors.current
+    return remember(backdrop, appearance, colors) { IosSheetGlass(backdrop, appearance, colors) }
+}
 
 /** Shared Glasmio capture, SDF lens and coverage. The scene owns wallpaper blur and dimming. */
 @Composable
