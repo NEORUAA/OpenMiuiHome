@@ -11,6 +11,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +57,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -84,6 +88,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
@@ -383,6 +389,7 @@ internal fun IosAppLibraryPage(
     }
     fun dismissLibraryContent() {
         when {
+            ui.menu != null -> ui.menu = null
             expandedPod != null -> expandedPod = null
             searching -> dismissSearch()
             else -> ui.libraryOverlay = false
@@ -400,7 +407,11 @@ internal fun IosAppLibraryPage(
             val dispatcher = view.findOnBackInvokedDispatcher()
             val callback = OnBackInvokedCallback { onBack() }
             dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
-            onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
+            onDispose {
+                dispatcher?.unregisterOnBackInvokedCallback(callback)
+                ui.menu = null
+                ui.menuAnchor = null
+            }
         }
     }
 
@@ -481,7 +492,9 @@ internal fun IosAppLibraryPage(
             },
         )
     }
-    Box(modifier = modifier.fillMaxSize().then(overlay)) {
+    val floatingMenu = if (ui.appDock != null) ui.menuAnchor else null
+    val menuScene = if (floatingMenu != null) rememberIosScene() else null
+    Box(modifier = modifier.fillMaxSize().then(overlay).then(menuScene?.capture ?: Modifier)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -646,6 +659,9 @@ internal fun IosAppLibraryPage(
                 onDismiss = { expandedPod = null },
             )
         }
+    }
+    if (floatingMenu != null) key(floatingMenu) {
+        WithIosScene(menuScene) { IosShortcutMenu(ui, floatingMenu, catalog) }
     }
 }
 
@@ -1215,7 +1231,23 @@ private fun Modifier.libraryIcon(ui: Interactions?, entry: AppEntry, icon: () ->
         onDispose { ui.externalIcons.remove(source) }
     }
     if (rect != null) source.bounds = Rect(rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat())
-    return onGloballyPositioned { source.hitArea = it.boundsInRoot() }.semantics {
+    val hit = onGloballyPositioned { source.hitArea = it.boundsInRoot() }.semantics {
         onLongClick { ui.showDrawerMenu(source); true }
+    }
+    // The in-app window has no Home pager to dispatch a workspace long press.
+    if (ui.appDock == null) return hit
+    return hit.pointerInput(ui, source) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            if (source.bounds.isEmpty || ui.menu != null) return@awaitEachGesture
+            held.consume()
+            ui.haptic()
+            ui.showDrawerMenu(source)
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+        }
     }
 }

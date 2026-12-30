@@ -293,6 +293,7 @@ internal fun IosShortcutMenu(
             liftScale.animateTo(if (visible) 1.08f else 1f, if (visible) openSpring else closeSpring)
         }
         progress.animateTo(if (visible) 1f else 0f, if (visible) openSpring else closeSpring)
+        if (!visible && ui.appDock != null && ui.menu == null) ui.menuAnchor = null
     }
 
     val anchorModifier = Modifier.at(rect, metrics).graphicsLayer {
@@ -392,7 +393,10 @@ internal fun IosShortcutMenu(
                     } else Modifier
                     GlasmioMenuItem(
                         title = action.title,
-                        onClick = action.onClick,
+                        onClick = {
+                            action.onClick()
+                            ui.appDock?.close()
+                        },
                         modifier = rowModifier,
                         systemName = action.systemName,
                         destructive = action.destructive,
