@@ -680,7 +680,7 @@ internal fun BoxScope.IosNotificationBadge(
     val scale = (iconSize.value / 64f).coerceIn(0.65f, 1.15f)
     val diameter = (26f * scale).dp
     val offset = (11f * scale).dp
-    val locale = LocalConfiguration.current.locales.let { if (it.isEmpty) java.util.Locale.getDefault() else it[0] }
+    val locale = androidx.compose.ui.text.intl.Locale.current.platformLocale
     val numberFormat = remember(locale) { java.text.NumberFormat.getIntegerInstance(locale) }
     val badgeText = if (count > 999) stringResource(R.string.ios_badge_overflow, numberFormat.format(999))
         else numberFormat.format(count)
