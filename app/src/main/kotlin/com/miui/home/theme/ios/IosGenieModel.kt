@@ -107,7 +107,7 @@ internal fun advanceGenieScalar(scalar: GenieScalar, seconds: Double, dampingRat
     val velocity = scalar.velocity
     val nextError: Double
     val nextVelocity: Double
-    if (dampingRatio == 1.0) {
+    if (abs(dampingRatio - 1.0) < 1e-6) {
         val tau = omega * seconds
         if (tau > 700.0) {
             nextError = 0.0
@@ -286,8 +286,6 @@ internal class GenieAnimation {
         return true
     }
 
-    fun retarget(minimized: Boolean): Boolean = retarget(parameters, minimized)
-
     fun retarget(params: GenieParameters, minimized: Boolean): Boolean {
         if (!initialized || !validateGenieParameters(params)) return false
         if (!configureEndpoint(params, !minimized, scratch) ||
@@ -312,6 +310,7 @@ internal class GenieAnimation {
 
     /** Writes 9 row-major (x, y) normalized contour points into [out] (length >= 18). */
     fun writeContourMesh(out: FloatArray) {
+        require(out.size >= 18) { "Contour mesh output array must have length >= 18" }
         if (!initialized) {
             writeIdentity(out)
             return
@@ -353,11 +352,24 @@ internal class GenieAnimation {
         if (q > 0.0) {
             val seedW = p.width + q * (p.minimizedWidth - p.width)
             val seedH = p.height + q * (p.minimizedHeight - p.height)
+            if (!isPositiveFinite(seedW) || !isPositiveFinite(seedH)) {
+                writeIdentity(out)
+                return
+            }
             val seedFactor = (p.minimizedHeight / p.minimizedWidth) * seedW / seedH
             val factor = 1.0 + progress / q * (seedFactor - 1.0)
+            if (!factor.isFinite() || factor <= 0.0) {
+                writeIdentity(out)
+                return
+            }
             val cy = out[9].toDouble() // mesh[4].y
             for (i in 0 until 9) {
-                out[i * 2 + 1] = (cy + (out[i * 2 + 1].toDouble() - cy) * factor).toFloat()
+                val adapted = cy + (out[i * 2 + 1].toDouble() - cy) * factor
+                if (!adapted.isFinite()) {
+                    writeIdentity(out)
+                    return
+                }
+                out[i * 2 + 1] = adapted.toFloat()
             }
         }
     }

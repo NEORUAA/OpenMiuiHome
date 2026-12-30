@@ -13,6 +13,7 @@ import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.hardware.HardwareBuffer
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -20,19 +21,22 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import android.view.Choreographer
+import android.view.Display
 import android.view.Surface
 import android.view.SurfaceControl
-import androidx.annotation.RequiresApi
+import com.miui.home.BuildConfig
 import com.miui.home.HomeApplication
 import com.miui.home.recents.HomeTransitions
 import com.miui.home.recents.WindowCorners
 import com.miui.home.recents.WindowPose
 import com.miui.home.recents.WindowSample
 import com.miui.home.recents.WindowSurface
+import java.lang.reflect.Method
 import java.time.LocalDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -52,10 +56,10 @@ import kotlin.math.min
  *    handoffs (`finishOpen`, `handoffToLiveWindow`, `parkReturn`, `finishReturn`) swap atomically
  *    in one transaction or `applyTransactionOnDraw` VSync with zero blank frames.
  */
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal class IosGenieTransition private constructor(
     private val window: SurfaceControl,
     private val screen: Rect,
+    private val taskId: Int,
     private val iconRect: GenieRect,
     private val windowRect: GenieRect,
     private val hostMinRect: GenieRect,
@@ -66,6 +70,9 @@ internal class IosGenieTransition private constructor(
     private val shader: RuntimeShader,
     private val paint: Paint,
     private var appBitmap: Bitmap,
+    private val ownedIconBitmap: Bitmap?,
+    private val renderHandler: Handler,
+    private val captureHandler: Handler,
     private val mainHandler: Handler,
 ) {
     private val lock = Any()
@@ -121,7 +128,6 @@ internal class IosGenieTransition private constructor(
                     }
                     val ok = try {
                         drawLocked(frameTimeNanos, waitForPresent = false)
-                        true
                     } catch (t: Throwable) {
                         Log.w(TAG, "Aborting Genie frame on render error", t)
                         false
@@ -161,12 +167,11 @@ internal class IosGenieTransition private constructor(
         opening: Boolean,
         speed: Float,
         complete: () -> Unit,
-    ) {
-        check(!released)
+    ): Boolean {
         val startPose = initial.pose
         val startVel = initial.velocity
         val response = if (opening) IOS_GENIE_OPENING_RESPONSE else IOS_GENIE_CLOSING_RESPONSE
-        val params = genieParametersForIcon(iconRect, windowRect)?.copy(response = response) ?: return
+        val params = genieParametersForIcon(iconRect, windowRect)?.copy(response = response) ?: return false
         val startRect = GenieRect(
             startPose.x - startPose.width * 0.5,
             startPose.y - startPose.height * 0.5,
@@ -179,15 +184,18 @@ internal class IosGenieTransition private constructor(
             target.width.toDouble(),
             target.height.toDouble(),
         )
-        iconCornerPx = if (opening) startPose.corners.topLeft.toDouble() else target.corners.topLeft.toDouble()
-        windowCornerPx = if (opening) target.corners.topLeft.toDouble() else startPose.corners.topLeft.toDouble()
-
         val initialHost = if (opening) hostMinRect else startRect
         val targetHost = if (opening) windowRect else hostMinRect
 
         val startLatch = CountDownLatch(1)
+        val frame0Ok = AtomicBoolean(false)
         val nowNanos = System.nanoTime()
+        val startWidthLog: Int
+        val targetWidthLog: Int
         synchronized(lock) {
+            if (released) return false
+            iconCornerPx = if (opening) startPose.corners.topLeft.toDouble() else target.corners.topLeft.toDouble()
+            windowCornerPx = if (opening) target.corners.topLeft.toDouble() else startPose.corners.topLeft.toDouble()
             this.opening = opening
             this.speed = speed.coerceAtLeast(0.01f)
             this.onEnd = complete
@@ -215,6 +223,8 @@ internal class IosGenieTransition private constructor(
             hostW.velocity = if (opening) 0.0 else startVel.width.toDouble()
             hostW.target = targetHost.width
             hostW.response = response
+            startWidthLog = hostW.value.toInt()
+            targetWidthLog = hostW.target.toInt()
 
             corner.value = genieCornerRatio(startPose.corners.topLeft.toDouble(), startRect)
             corner.velocity = 0.0
@@ -230,24 +240,45 @@ internal class IosGenieTransition private constructor(
         }
 
         // Render frame 0 on the display thread before atomically hiding the live leash -> zero flash!
-        renderHandler.post {
-            synchronized(lock) {
-                if (!released && surface.isValid && meshSurfaceControl.isValid) {
-                    val t0 = System.nanoTime()
-                    lastFrameNanos = t0
-                    try {
-                        drawLocked(t0, waitForPresent = true)
-                        updateSampleLocked(t0)
-                        if (isRunning) Choreographer.getInstance().postFrameCallback(frameCallback)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "Frame 0 Genie render failed", t)
+        val posted = renderHandler.post {
+            try {
+                synchronized(lock) {
+                    if (!released && isRunning && surface.isValid && meshSurfaceControl.isValid) {
+                        val t0 = System.nanoTime()
+                        lastFrameNanos = t0
+                        try {
+                            if (drawLocked(t0, waitForPresent = true)) {
+                                updateSampleLocked(t0)
+                                frame0Ok.set(true)
+                                if (isRunning) Choreographer.getInstance().postFrameCallback(frameCallback)
+                            } else {
+                                isRunning = false
+                                onEnd = null
+                            }
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Frame 0 Genie render failed", t)
+                            isRunning = false
+                            onEnd = null
+                        }
+                    } else {
                         isRunning = false
+                        onEnd = null
                     }
                 }
+            } finally {
+                startLatch.countDown()
             }
-            startLatch.countDown()
         }
-        startLatch.await(40L, TimeUnit.MILLISECONDS)
+        val ready = posted && try {
+            startLatch.await(80L, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!ready || !frame0Ok.get()) {
+            pause()
+            return false
+        }
 
         tx.setVisibility(meshSurfaceControl, true)
             .setAlpha(meshSurfaceControl, 1f)
@@ -255,23 +286,26 @@ internal class IosGenieTransition private constructor(
             .setVisibility(window, true)
             .setAlpha(window, 0f)
             .apply()
-        Log.d(TAG, "start opening=$opening icon=(${iconRect.left.toInt()},${iconRect.top.toInt()}) hostW=${hostW.value.toInt()}->${hostW.target.toInt()}")
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "start opening=$opening icon=(${iconRect.left.toInt()},${iconRect.top.toInt()}) hostW=$startWidthLog->$targetWidthLog")
+        }
 
         // Cold-start apps can post their real first buffer 30-70 ms after animation start; refresh
         // `appTex` asynchronously off the UI/render threads so cold opens show live content smoothly.
         if (opening) {
             scheduleColdStartRefresh(delayMs = 55L)
         }
+        return true
     }
 
     private fun scheduleColdStartRefresh(delayMs: Long) {
         val task = Runnable {
             val shouldRefresh = synchronized(lock) { isRunning && !released && opening }
             if (!shouldRefresh || !window.isValid) return@Runnable
-            val fresh = captureTaskBitmap(window, screen, taskId = -1) ?: return@Runnable
-            renderHandler.post {
+            val fresh = captureTaskBitmap(window, screen, taskId = taskId) ?: return@Runnable
+            val posted = renderHandler.post {
                 synchronized(lock) {
-                    if (released || !isRunning) {
+                    if (released || !isRunning || !opening) {
                         try { if (!fresh.isRecycled) fresh.recycle() } catch (_: Throwable) {}
                         return@post
                     }
@@ -285,6 +319,9 @@ internal class IosGenieTransition private constructor(
                     shader.setInputShader("appTex", appShader)
                     shader.setFloatUniform("appSize", fresh.width.toFloat(), fresh.height.toFloat())
                 }
+            }
+            if (!posted) {
+                try { if (!fresh.isRecycled) fresh.recycle() } catch (_: Throwable) {}
             }
         }
         synchronized(lock) {
@@ -300,6 +337,8 @@ internal class IosGenieTransition private constructor(
      * Zero SurfaceControl teardown, zero re-capture, zero flash!
      */
     fun retarget(opening: Boolean, speed: Float, complete: () -> Unit): Boolean {
+        var cancelRefresh: Runnable? = null
+        val hostLog: String?
         synchronized(lock) {
             if (released) return false
             val response = if (opening) IOS_GENIE_OPENING_RESPONSE else IOS_GENIE_CLOSING_RESPONSE
@@ -322,6 +361,11 @@ internal class IosGenieTransition private constructor(
             appAlpha.target = if (opening) 1.0 else 0.0
             appAlpha.response = if (opening) 0.14 else 0.36
 
+            if (!opening) {
+                cancelRefresh = pendingRefresh
+                pendingRefresh = null
+            }
+
             this.opening = opening
             this.speed = speed.coerceAtLeast(0.01f)
             this.onEnd = complete
@@ -339,9 +383,11 @@ internal class IosGenieTransition private constructor(
                     }
                 }
             }
-            Log.d(TAG, "retarget opening=$opening hostW=${hostW.value.toInt()}->${hostW.target.toInt()}")
-            return true
+            hostLog = if (BuildConfig.DEBUG) "retarget opening=$opening hostW=${hostW.value.toInt()}->${hostW.target.toInt()}" else null
         }
+        cancelRefresh?.let { captureHandler.removeCallbacks(it) }
+        if (hostLog != null) Log.d(TAG, hostLog)
+        return true
     }
 
     /** Stops advancing while keeping the current frame visible until the replacement commits. */
@@ -414,27 +460,36 @@ internal class IosGenieTransition private constructor(
         if (alreadyReleased) return
         if (cancelRefresh != null) captureHandler.removeCallbacks(cancelRefresh)
         val destroyed = AtomicBoolean(false)
-        val destroyGpu = Runnable {
+        lateinit var destroyGpu: Runnable
+        destroyGpu = Runnable {
             if (!destroyed.compareAndSet(false, true)) return@Runnable
-            renderHandler.post {
-                Choreographer.getInstance().removeFrameCallback(frameCallback)
+            renderHandler.removeCallbacks(destroyGpu)
+            val cleanup = Runnable {
+                try { Choreographer.getInstance().removeFrameCallback(frameCallback) } catch (_: Throwable) {}
+                try { rootNode.discardDisplayList() } catch (_: Throwable) {}
+                try { renderer.setSurface(null) } catch (_: Throwable) {}
                 try { renderer.destroy() } catch (_: Throwable) {}
                 try { surface.release() } catch (_: Throwable) {}
-                meshSurfaceControl.release()
+                try { meshSurfaceControl.release() } catch (_: Throwable) {}
                 synchronized(lock) {
                     try { if (!appBitmap.isRecycled) appBitmap.recycle() } catch (_: Throwable) {}
+                    ownedIconBitmap?.let {
+                        try { if (!it.isRecycled) it.recycle() } catch (_: Throwable) {}
+                    }
                     for (bmp in retiredBitmaps) {
                         try { if (!bmp.isRecycled) bmp.recycle() } catch (_: Throwable) {}
                     }
                     retiredBitmaps.clear()
                 }
+                activeCount.decrementAndGet()
             }
+            if (!renderHandler.post(cleanup)) cleanup.run()
         }
         if (tx != null && meshSurfaceControl.isValid) {
             tx.setVisibility(meshSurfaceControl, false).reparent(meshSurfaceControl, null)
             tx.addTransactionCommittedListener({ it.run() }) { destroyGpu.run() }
             // Safety fallback in case the caller closes tx without applying it.
-            renderHandler.postDelayed(destroyGpu, 140L)
+            renderHandler.postDelayed(destroyGpu, 250L)
         } else {
             destroyGpu.run()
         }
@@ -453,7 +508,7 @@ internal class IosGenieTransition private constructor(
         advanceGenieScalar(appAlpha, dt, 1.0)
     }
 
-    private fun drawLocked(vsyncNanos: Long, waitForPresent: Boolean) {
+    private fun drawLocked(vsyncNanos: Long, waitForPresent: Boolean): Boolean {
         animation.writeContourMesh(contour)
         val curW = hostW.value.coerceAtLeast(2.0)
         val curH = curW * aspect
@@ -496,19 +551,23 @@ internal class IosGenieTransition private constructor(
         val w = screen.width()
         val h = screen.height()
         val canvas = rootNode.beginRecording(w, h)
-        canvas.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
-        val l = (minX - 4f).coerceIn(0f, sw)
-        val t = (minY - 4f).coerceIn(0f, sh)
-        val r = (maxX + 4f).coerceIn(0f, sw)
-        val b = (maxY + 4f).coerceIn(0f, sh)
-        if (r > l && b > t) {
-            canvas.drawRect(l, t, r, b, paint)
+        try {
+            canvas.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
+            val l = (minX - 4f).coerceIn(0f, sw)
+            val t = (minY - 4f).coerceIn(0f, sh)
+            val r = (maxX + 4f).coerceIn(0f, sw)
+            val b = (maxY + 4f).coerceIn(0f, sh)
+            if (r > l && b > t) {
+                canvas.drawRect(l, t, r, b, paint)
+            }
+        } finally {
+            rootNode.endRecording()
         }
-        rootNode.endRecording()
-        renderer.createRenderRequest()
+        val status = renderer.createRenderRequest()
             .setVsyncTime(vsyncNanos)
             .setWaitForPresent(waitForPresent)
             .syncAndDraw()
+        return status != HardwareRenderer.SYNC_LOST_SURFACE_REWARD_IF_FOUND
     }
 
     private fun updateSampleLocked(nowNanos: Long) {
@@ -565,25 +624,78 @@ internal class IosGenieTransition private constructor(
     companion object {
         private const val TAG = "IosGenie"
 
-        // Single persistent display-priority thread across launcher lifetime (zero spawn overhead).
-        private val renderThread = HandlerThread("IosGenieRender", Process.THREAD_PRIORITY_DISPLAY).apply {
-            start()
-        }
-        private val renderHandler = Handler(renderThread.looper)
+        private val threadLock = Any()
+        private val activeCount = AtomicInteger(0)
+        private var renderThread: HandlerThread? = null
+        private var renderHandlerRef: Handler? = null
+        private var captureThread: HandlerThread? = null
+        private var captureHandlerRef: Handler? = null
 
-        // Dedicated background thread for zero-stall gesture pre-capture & cold-start refresh.
-        private val captureThread = HandlerThread("IosGenieCapture", Process.THREAD_PRIORITY_MORE_FAVORABLE).apply {
-            start()
+        private fun ensureRenderHandler(): Handler = synchronized(threadLock) {
+            val current = renderThread
+            val handler = renderHandlerRef
+            if (current != null && current.isAlive && handler != null) return handler
+            val thread = HandlerThread("IosGenieRender", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+            Handler(thread.looper).also {
+                renderThread = thread
+                renderHandlerRef = it
+            }
         }
-        private val captureHandler = Handler(captureThread.looper)
+
+        private fun ensureCaptureHandler(): Handler = synchronized(threadLock) {
+            val current = captureThread
+            val handler = captureHandlerRef
+            if (current != null && current.isAlive && handler != null) return handler
+            val thread = HandlerThread("IosGenieCapture", Process.THREAD_PRIORITY_MORE_FAVORABLE).apply { start() }
+            Handler(thread.looper).also {
+                captureThread = thread
+                captureHandlerRef = it
+            }
+        }
+
+        /** Release background threads when the iOS appearance is disabled and no transition is active. */
+        fun releaseThreads() {
+            synchronized(threadLock) {
+                if (activeCount.get() > 0) return
+                renderThread?.quitSafely()
+                renderThread = null
+                renderHandlerRef = null
+                captureThread?.quitSafely()
+                captureThread = null
+                captureHandlerRef = null
+            }
+        }
+
+        private val screenCaptureMethods: List<Pair<String, Method>> by lazy {
+            val classNames = if (Build.VERSION.SDK_INT >= 37) {
+                arrayOf("android.window.ScreenCaptureInternal")
+            } else {
+                arrayOf("android.window.ScreenCapture", "android.window.ScreenCaptureInternal")
+            }
+            classNames.mapNotNull { name ->
+                runCatching {
+                    val cls = Class.forName(name)
+                    name to cls.getMethod(
+                        "captureLayers",
+                        SurfaceControl::class.java,
+                        Rect::class.java,
+                        java.lang.Float.TYPE,
+                    )
+                }.getOrNull()
+            }
+        }
 
         fun preCapture(window: SurfaceControl, screen: Rect, taskId: Int, onReady: (Bitmap?) -> Unit) {
-            if (!window.isValid || screen.isEmpty || screen.height() <= screen.width()) return
+            if (!window.isValid || screen.isEmpty || screen.height() <= screen.width()) {
+                onReady(null)
+                return
+            }
             val bounds = Rect(screen)
-            captureHandler.post {
+            val posted = ensureCaptureHandler().post {
                 val bmp = if (window.isValid) captureTaskBitmap(window, bounds, taskId) else null
                 onReady(bmp)
             }
+            if (!posted) onReady(null)
         }
 
         fun create(
@@ -597,20 +709,38 @@ internal class IosGenieTransition private constructor(
             taskId: Int,
             preCaptured: Bitmap? = null,
         ): IosGenieTransition? {
-            if (target?.widget != null || !window.isValid || !parent.isValid || screen.isEmpty) return null
-            if (screen.height() <= screen.width()) return null // Portrait fullscreen only (matching hyperGenie).
+            fun dropPreCaptured(): IosGenieTransition? {
+                if (preCaptured != null && !preCaptured.isRecycled) {
+                    try { preCaptured.recycle() } catch (_: Throwable) {}
+                }
+                return null
+            }
+            if (target?.widget != null || !window.isValid || !parent.isValid || screen.isEmpty) return dropPreCaptured()
+            if (screen.height() <= screen.width()) return dropPreCaptured() // Portrait fullscreen only (matching hyperGenie).
             val iconRect = GenieRect(
                 iconBounds.left.toDouble(), iconBounds.top.toDouble(),
                 iconBounds.width().toDouble(), iconBounds.height().toDouble(),
             )
             val windowRect = GenieRect(0.0, 0.0, screen.width().toDouble(), screen.height().toDouble())
-            val hostMin = genieHostViewportForIcon(iconRect, windowRect) ?: return null
-            val entry = target?.entry ?: app.catalog.value.first(pkg) ?: return null
-            val iconBitmap = app.apps.cachedIcon(entry, LocalDateTime.now()) ?: return null
-            val captured = preCaptured?.takeIf { !it.isRecycled } ?: captureTaskBitmap(window, screen, taskId) ?: return null
+            val hostMin = genieHostViewportForIcon(iconRect, windowRect) ?: return dropPreCaptured()
+            val entry = target?.entry ?: app.catalog.value.first(pkg) ?: return dropPreCaptured()
+            val cachedIcon = app.apps.cachedIcon(entry, LocalDateTime.now())?.takeIf { !it.isRecycled }
+                ?: return dropPreCaptured()
+            val ownedIcon = if (cachedIcon.isMutable) {
+                cachedIcon.copy(cachedIcon.config ?: Bitmap.Config.ARGB_8888, false) ?: return dropPreCaptured()
+            } else null
+            val iconBitmap = ownedIcon ?: cachedIcon
+            val captured = preCaptured?.takeIf { !it.isRecycled } ?: captureTaskBitmap(window, screen, taskId) ?: run {
+                ownedIcon?.let { try { if (!it.isRecycled) it.recycle() } catch (_: Throwable) {} }
+                return null
+            }
+            val rHandler = ensureRenderHandler()
+            val cHandler = ensureCaptureHandler()
             var meshSc: SurfaceControl? = null
             var surface: Surface? = null
             var renderer: HardwareRenderer? = null
+            val targetRate = (app.getSystemService(DisplayManager::class.java)
+                ?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 120f).coerceAtLeast(120f)
             return runCatching {
                 val sc = SurfaceControl.Builder()
                     .setName("IosGenieMesh")
@@ -622,9 +752,7 @@ internal class IosGenieTransition private constructor(
                 meshSc = sc
                 SurfaceControl.Transaction().use { tx ->
                     tx.setLayer(sc, Int.MAX_VALUE)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        tx.setFrameRate(sc, 120f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-                    }
+                    tx.setFrameRate(sc, targetRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
                     tx.apply()
                 }
                 val s = Surface(sc)
@@ -654,16 +782,19 @@ internal class IosGenieTransition private constructor(
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                     shader = runtime
                 }
+                activeCount.incrementAndGet()
                 IosGenieTransition(
-                    window, Rect(screen), iconRect, windowRect, hostMin,
-                    sc, s, hr, node, runtime, paint, captured, Handler(Looper.getMainLooper()),
+                    window, Rect(screen), taskId, iconRect, windowRect, hostMin,
+                    sc, s, hr, node, runtime, paint, captured, ownedIcon,
+                    rHandler, cHandler, Handler(Looper.getMainLooper()),
                 )
             }.onFailure {
                 Log.w(TAG, "Cannot initialize GPU Genie mesh surface", it)
                 try { renderer?.destroy() } catch (_: Throwable) {}
                 try { surface?.release() } catch (_: Throwable) {}
-                meshSc?.release()
+                try { meshSc?.release() } catch (_: Throwable) {}
                 try { if (!captured.isRecycled) captured.recycle() } catch (_: Throwable) {}
+                ownedIcon?.let { icon -> try { if (!icon.isRecycled) icon.recycle() } catch (_: Throwable) {} }
             }.getOrNull()
         }
 
@@ -676,24 +807,12 @@ internal class IosGenieTransition private constructor(
         }
 
         private fun captureViaScreenCapture(window: SurfaceControl, crop: Rect, scale: Float): Bitmap? {
-            val classNames = if (Build.VERSION.SDK_INT >= 37) {
-                arrayOf("android.window.ScreenCaptureInternal")
-            } else {
-                arrayOf("android.window.ScreenCapture", "android.window.ScreenCaptureInternal")
-            }
-            for (name in classNames) {
+            for ((name, method) in screenCaptureMethods) {
                 val result = runCatching {
-                    val cls = Class.forName(name)
-                    val method = cls.getMethod(
-                        "captureLayers",
-                        SurfaceControl::class.java,
-                        Rect::class.java,
-                        java.lang.Float.TYPE,
-                    )
                     val bufferObj = method.invoke(null, window, crop, scale) ?: return@runCatching null
                     extractBitmapFromScreenshotBuffer(bufferObj)
                 }.onFailure {
-                    Log.d(TAG, "ScreenCapture($name) failed: ${it.message}")
+                    if (BuildConfig.DEBUG) Log.d(TAG, "ScreenCapture($name) failed: ${it.message}")
                 }.getOrNull()
                 if (result != null) return result
             }
@@ -702,14 +821,17 @@ internal class IosGenieTransition private constructor(
 
         private fun extractBitmapFromScreenshotBuffer(bufferObj: Any): Bitmap? {
             val cls = bufferObj.javaClass
-            val secure = runCatching { cls.getMethod("containsSecureLayers").invoke(bufferObj) as? Boolean }.getOrNull()
-            if (secure == true) return null
-            val direct = runCatching { cls.getMethod("asBitmap").invoke(bufferObj) as? Bitmap }.getOrNull()
-            if (direct != null) return direct
             val hwBuf = runCatching { cls.getMethod("getHardwareBuffer").invoke(bufferObj) as? HardwareBuffer }.getOrNull()
-                ?: return null
-            val cs = runCatching { cls.getMethod("getColorSpace").invoke(bufferObj) as? ColorSpace }.getOrNull()
-            return hwBuf.use { Bitmap.wrapHardwareBuffer(it, cs) }
+            val secure = runCatching { cls.getMethod("containsSecureLayers").invoke(bufferObj) as? Boolean }.getOrNull()
+            if (secure == true) {
+                try { hwBuf?.close() } catch (_: Throwable) {}
+                return null
+            }
+            if (hwBuf != null) {
+                val cs = runCatching { cls.getMethod("getColorSpace").invoke(bufferObj) as? ColorSpace }.getOrNull()
+                return hwBuf.use { Bitmap.wrapHardwareBuffer(it, cs) }
+            }
+            return runCatching { cls.getMethod("asBitmap").invoke(bufferObj) as? Bitmap }.getOrNull()
         }
 
         private fun captureViaTaskSnapshot(taskId: Int): Bitmap? {
