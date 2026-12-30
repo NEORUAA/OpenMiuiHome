@@ -767,7 +767,10 @@ private fun WorkspaceSurface(
             opacity = folderOpacity,
         ) else Modifier
         val cacheWorkspace = showingSearch && !metrics.tablet && !ui.editing
-        Box(Modifier.fillMaxSize().then(menuSample).then(modalFilter).graphicsLayer {
+        // Capture the surface that actually contains the pressed icon. The modal library
+        // sits above the pager and supplies its own visible pods to shortcut-menu glass.
+        val captureLibrary = presentingLibrary && ui.menuAnchor != null
+        Box(Modifier.fillMaxSize().then(if (captureLibrary) Modifier else menuSample).then(modalFilter).graphicsLayer {
             // Keep the stationary page at native resolution while its parent animates the blur.
             // Changes from widgets and the search drag continue to invalidate this layer.
             compositingStrategy = if (cacheWorkspace) CompositingStrategy.Offscreen else CompositingStrategy.Auto
@@ -877,7 +880,8 @@ private fun WorkspaceSurface(
 
         if (presentingLibrary) {
             WithIosScene(filteredWallpaper) {
-                IosAppLibraryPage(ui, state, catalog, metrics, presentation = modalLibrary)
+                IosAppLibraryPage(ui, state, catalog, metrics,
+                    modifier = if (captureLibrary) menuSample else Modifier, presentation = modalLibrary)
             }
         }
         if (showingFolder != null) {

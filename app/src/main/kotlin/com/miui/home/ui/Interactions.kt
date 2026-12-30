@@ -889,8 +889,12 @@ fun Modifier.homeGestures(
         if (library && source == null) return@awaitEachGesture
         val shortcut = source?.shortcut != null
         if (state.folderZone?.finishRename != null || state.menu != null && !shortcut) return@awaitEachGesture
-        if (state.inModal && !inDrawer && !shortcut || state.activePage < 0 || state.drawerMenu != null) return@awaitEachGesture
-        val corner = if (inDrawer || shortcut) null else state.cornerAt(start)
+        // A Dock presentation owns the pointer, but its app icons still use the workspace
+        // long-press and external drag path, just like the last library page.
+        val libraryIcon = library && state.libraryOverlay && source != null
+        if (state.inModal && !inDrawer && !shortcut && !libraryIcon ||
+            state.activePage < 0 || state.drawerMenu != null) return@awaitEachGesture
+        val corner = if (inDrawer || library || shortcut) null else state.cornerAt(start)
         if (corner != null) {
             resizeItem(state, corner, down, direction)
             return@awaitEachGesture

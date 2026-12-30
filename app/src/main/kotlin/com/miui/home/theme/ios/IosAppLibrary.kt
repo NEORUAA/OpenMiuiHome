@@ -340,6 +340,9 @@ internal fun IosAppLibraryPage(
     val content = LocalDockLibrary.current ?: rememberLibraryContent(ui, state, catalog)
     val visibleApps = content.apps
     val pods = content.pods
+    val activeLibrary = if (presentation == null) {
+        !ui.libraryOverlay && LocalDockLibraryMotion.current?.visible != true
+    } else ui.libraryOverlay && presentation.visible
 
     var expandedPod by remember { mutableStateOf<AppLibraryPod?>(null) }
     var presentedPod by remember { mutableStateOf<AppLibraryPod?>(null) }
@@ -559,7 +562,7 @@ internal fun IosAppLibraryPage(
                         LibraryPodTransition(presentation, index, holder, metrics, podSize, pods.first().apps) { flight ->
                             IosCategoryPodCard(
                                 ui = ui,
-                                interactive = presentedPod == null && !showingResults && presentation?.wave == null,
+                                interactive = activeLibrary && presentedPod == null && !showingResults,
                                 pod = pod,
                                 podSize = podSize,
                                 badgeFor = badgeFor,
@@ -578,7 +581,7 @@ internal fun IosAppLibraryPage(
                     drawRect(Color.Black, alpha = .25f * searchProgress.value)
                 })
                 IosAppLibraryAlphabeticalList(
-                    ui = ui.takeIf { resultsInteractive },
+                    ui = ui.takeIf { activeLibrary && resultsInteractive },
                     apps = visibleApps,
                     query = searchField.text.toString().trim(),
                     listState = listState,
