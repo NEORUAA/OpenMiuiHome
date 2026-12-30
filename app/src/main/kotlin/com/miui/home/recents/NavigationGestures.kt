@@ -41,6 +41,9 @@ import com.miui.home.model.foldableDevice
 import com.miui.home.model.isLauncherTablet
 import com.miui.home.theme.ios.IosDeckHome
 import com.miui.home.ui.AppDock
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
@@ -107,6 +110,74 @@ internal fun gestureDelayBounds(
 }
 
 internal data class EdgeStubLayout(val width: Int, val top: Int, val height: Int)
+
+internal data class IntentBallCoords(
+    val edgeX: Float,
+    val edgeY: Float,
+    val fingerX: Float,
+    val fingerY: Float,
+)
+
+// Thread-safe session coordinator shared between NavigationGestures (main thread) and
+// WindowVisibilityProvider.call("xiaoai_ball_ready") (binder thread), matching HyperOS 4
+// (8.01.03.1675) IntentBallHelper.
+internal class IntentBallState {
+    private val lock = Any()
+    private var session: String? = null
+    private var gestureActive = false
+    private var ballReady = false
+    private var coords = IntentBallCoords(0f, 0f, 0f, 0f)
+
+    val hasSession: Boolean get() = synchronized(lock) { session != null }
+    val isReady: Boolean get() = synchronized(lock) { ballReady }
+
+    fun begin(
+        edgeX: Float,
+        edgeY: Float,
+        fingerX: Float,
+        fingerY: Float,
+        sessionId: String = UUID.randomUUID().toString(),
+    ): String = synchronized(lock) {
+        session = sessionId
+        gestureActive = true
+        ballReady = false
+        coords = IntentBallCoords(edgeX, edgeY, fingerX, fingerY)
+        sessionId
+    }
+
+    fun update(edgeX: Float, edgeY: Float, fingerX: Float, fingerY: Float) = synchronized(lock) {
+        if (gestureActive && !ballReady) {
+            coords = IntentBallCoords(edgeX, edgeY, fingerX, fingerY)
+        }
+    }
+
+    fun confirmReady(incomingSession: String): IntentBallCoords? = synchronized(lock) {
+        if (!gestureActive || session == null || session != incomingSession) return null
+        ballReady = true
+        coords
+    }
+
+    fun end(isUp: Boolean): Pair<String, String>? = synchronized(lock) {
+        val activeSession = session
+        val wasReady = ballReady
+        session = null
+        gestureActive = false
+        ballReady = false
+        if (activeSession == null) return null
+        when {
+            isUp && wasReady -> NavigationActions.INTENT_BALL_UP to activeSession
+            !wasReady -> NavigationActions.INTENT_BALL_CANCEL to activeSession
+            // ACTION_CANCEL after ballReady is the FLAG_SLIPPERY handoff to XiaoAi's window.
+            else -> null
+        }
+    }
+
+    fun clear() = synchronized(lock) {
+        session = null
+        gestureActive = false
+        ballReady = false
+    }
+}
 
 // Matches stock HyperOS 4 (8.01.03.1675) BaseRecentsImpl::should_add_gesture_stub.
 internal fun shouldAttachEdgeStubs(gestureNavigation: Boolean, hasEdgeHold: Boolean): Boolean =
@@ -280,6 +351,9 @@ class NavigationGestures(
     private var holdZoneEnteredAt = 0L
     private var stationarySince = 0L
     private var feedbackSession = 0
+    private val intentBall = IntentBallState()
+    private var intentBallAction: NavAction? = null
+    private var slipperyStub: View? = null
     private val extraFlagsField by lazy {
         runCatching { WindowManager.LayoutParams::class.java.getField("extraFlags") }.getOrNull()
     }
@@ -444,6 +518,7 @@ class NavigationGestures(
             service.contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false, assistantSettings)
         }
         displays?.registerDisplayListener(displayListener, main)
+        service.home.intentBallReady = ::handleIntentBallReady
         assistantSettings.onChange(false)
         refresh()
     }
@@ -454,6 +529,7 @@ class NavigationGestures(
             service.contentResolver.unregisterContentObserver(assistantSettings)
             displays?.unregisterDisplayListener(displayListener)
         }
+        service.home.intentBallReady = null
         if (observed) GestureDelayRegion.set(Display.DEFAULT_DISPLAY, null, force = true)
         observed = false
         exclusions.update(false)
@@ -562,11 +638,67 @@ class NavigationGestures(
     }
 
     private fun releaseEdgeStubs() {
+        slipperyStub = null
         leftStub?.let { if (it.parent != null) window.removeViewImmediate(it) }
         rightStub?.let { if (it.parent != null) window.removeViewImmediate(it) }
         leftStub = null
         rightStub = null
         lastStubLayout = null
+    }
+
+    // Matches HyperOS 4 (8.01.03.1675) GestureStubViewWindow::set_slippery (FLAG_SLIPPERY = 0x20000000).
+    private fun setStubSlippery(stub: View?, enabled: Boolean) {
+        val view = stub ?: return
+        if (view.parent == null) return
+        val attrs = view.layoutParams as? WindowManager.LayoutParams ?: return
+        val nextFlags = if (enabled) attrs.flags or FLAG_SLIPPERY else attrs.flags and FLAG_SLIPPERY.inv()
+        if (attrs.flags == nextFlags) return
+        attrs.flags = nextFlags
+        runCatching { window.updateViewLayout(view, attrs) }
+            .onSuccess { slipperyStub = if (enabled) view else slipperyStub?.takeUnless { it === view } }
+            .onFailure { Log.w(TAG, "Cannot update slippery flag ($enabled)", it) }
+    }
+
+    private fun clearStubSlippery() {
+        val stub = slipperyStub ?: return
+        slipperyStub = null
+        setStubSlippery(stub, enabled = false)
+    }
+
+    // Invoked on Binder thread from WindowVisibilityProvider.call("xiaoai_ball_ready").
+    private fun handleIntentBallReady(session: String): Bundle? {
+        val coords = intentBall.confirmReady(session) ?: return null
+        val applyHandoff = {
+            if (sideEdge != SideEdge.NONE) {
+                val activeStub = if (sideEdge == SideEdge.RIGHT) rightStub else leftStub
+                if (sideFromStub) setStubSlippery(activeStub, enabled = true)
+                service.home.haptics.play(HomeHaptics.Effect.HOLD)
+                backNavigation?.finish(false)
+                if (feedback.parent != null) feedback.dismiss(::removeFeedback)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyHandoff()
+        } else {
+            val latch = CountDownLatch(1)
+            main.post {
+                try {
+                    applyHandoff()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            try {
+                latch.await(INTENT_BALL_READY_WAIT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+            }
+        }
+        return Bundle(4).apply {
+            putFloat("edge_x", coords.edgeX)
+            putFloat("edge_y", coords.edgeY)
+            putFloat("finger_x", coords.fingerX)
+            putFloat("finger_y", coords.fingerY)
+        }
     }
 
     private fun release() {
@@ -904,10 +1036,15 @@ class NavigationGestures(
             sideLastX = x
             sideLastY = y
             sideLastTime = event.eventTime
+            if (intentBall.isReady) return true
+            if (intentBall.hasSession) {
+                val edgeX = if (sideEdge == SideEdge.RIGHT) displayWidth.toFloat() else 0f
+                intentBall.update(edgeX, y, x, y)
+            }
             val pull = backPull(inward / density)
             val ready = inward > 55f * density
             if (feedback.parent != null) feedback.show(inward, ready && gestureNavigation)
-            if (gestureNavigation && !sidebarSplit) backNavigation?.move(x, y, ready)
+            if (gestureNavigation && !sidebarSplit && !intentBall.hasSession) backNavigation?.move(x, y, ready)
             trackSideHold(x, y, inward, pull, moveSpeed, event.eventTime)
             return true
         }
@@ -917,6 +1054,16 @@ class NavigationGestures(
                 // MiInputDispatcher auto-penetrates GESTURE_LEFT/RIGHT on UP before gesture trigger.
                 resetSideEdge()
                 return false
+            }
+            if (intentBall.hasSession) {
+                val ballEvent = intentBall.end(isUp = true)
+                val action = intentBallAction
+                intentBallAction = null
+                if (ballEvent != null) {
+                    shortcuts.invokeIntentBall(action, ballEvent.first, ballEvent.second)
+                }
+                resetSideEdge()
+                return true
             }
             if (sidebarSplit) {
                 backNavigation?.finish(false)
@@ -963,22 +1110,28 @@ class NavigationGestures(
         val action = shortcuts.options.value.selected(NavTrigger.EDGE_HOLD) ?: return
         if (keys.isKeyguardLocked || shadeVisible || accessibility.isTouchExplorationEnabled) return
 
-        if (action.id == SidebarOverlay.ID) {
-            if (!sidebarEligible && !sideCommitted) {
-                sidebarEligible = sidebar.canShow()
-            }
-            if (!sidebarEligible) return
-            if (sidebarSplit) {
-                if (pull < SIDEBAR_SPLIT_EXIT_PULL) {
-                    sidebarSplit = false
-                    holdZoneEnteredAt = 0L
-                    stationarySince = 0L
-                    main.removeCallbacks(sidePauseCheck)
-                    main.removeCallbacks(sideFallbackTrigger)
-                    feedback.setSidebarSplit(false)
-                } else {
-                    feedback.updateSidebarFollow(x - splitAnchorX, y - splitAnchorY)
+        val isSidebar = action.id == SidebarOverlay.ID
+        val isIntentBall = action.id == NavigationActions.INTENT_BALL_ID
+        if (isSidebar || isIntentBall) {
+            if (isSidebar) {
+                if (!sidebarEligible && !sideCommitted) {
+                    sidebarEligible = sidebar.canShow()
                 }
+                if (!sidebarEligible) return
+                if (sidebarSplit) {
+                    if (pull < SIDEBAR_SPLIT_EXIT_PULL) {
+                        sidebarSplit = false
+                        holdZoneEnteredAt = 0L
+                        stationarySince = 0L
+                        main.removeCallbacks(sidePauseCheck)
+                        main.removeCallbacks(sideFallbackTrigger)
+                        feedback.setSidebarSplit(false)
+                    } else {
+                        feedback.updateSidebarFollow(x - splitAnchorX, y - splitAnchorY)
+                    }
+                    return
+                }
+            } else if (intentBall.hasSession) {
                 return
             }
             if (pull < SIDEBAR_SPLIT_ENTER_PULL) {
@@ -990,7 +1143,8 @@ class NavigationGestures(
             }
             if (holdZoneEnteredAt == 0L) {
                 holdZoneEnteredAt = eventTime
-                main.postDelayed(sideFallbackTrigger, SIDEBAR_HOLD_FALLBACK_MS)
+                val fallbackMs = if (isSidebar) SIDEBAR_HOLD_FALLBACK_MS else ACTION_HOLD_FALLBACK_MS
+                main.postDelayed(sideFallbackTrigger, fallbackMs)
             }
             if (speedPxPerMs < SIDEBAR_PAUSE_SPEED_PX_MS) {
                 if (stationarySince == 0L) stationarySince = eventTime
@@ -1020,7 +1174,10 @@ class NavigationGestures(
     }
 
     private fun evaluateSideHoldPause(now: Long) {
-        if (sideEdge == SideEdge.NONE || !sidebarEligible || sidebarSplit || holdZoneEnteredAt == 0L) return
+        if (sideEdge == SideEdge.NONE || sidebarSplit || intentBall.hasSession || holdZoneEnteredAt == 0L) return
+        val actionId = shortcuts.options.value.selected(NavTrigger.EDGE_HOLD)?.id ?: return
+        if (actionId == SidebarOverlay.ID && !sidebarEligible) return
+        if (actionId != SidebarOverlay.ID && actionId != NavigationActions.INTENT_BALL_ID) return
         val inward = if (sideEdge == SideEdge.RIGHT) sideDownX - sideLastX else sideLastX - sideDownX
         if (backPull(inward / density) < SIDEBAR_SPLIT_ENTER_PULL) return
         if (stationarySince > 0L && now - stationarySince >= SIDEBAR_PAUSE_DURATION_MS ||
@@ -1033,7 +1190,7 @@ class NavigationGestures(
     private fun triggerSideHold() {
         main.removeCallbacks(sidePauseCheck)
         main.removeCallbacks(sideFallbackTrigger)
-        if (sideEdge == SideEdge.NONE || sidebarSplit || sideShortcutActive) return
+        if (sideEdge == SideEdge.NONE || sidebarSplit || sideShortcutActive || intentBall.hasSession) return
         val action = shortcuts.options.value.selected(NavTrigger.EDGE_HOLD) ?: return
         if (keys.isKeyguardLocked || shadeVisible || accessibility.isTouchExplorationEnabled) return
 
@@ -1049,6 +1206,22 @@ class NavigationGestures(
             if (gestureNavigation) backNavigation?.move(sideDownX, sideDownY, false)
             if (feedback.parent == null) attachFeedback()
             feedback.setSidebarSplit(true)
+            return
+        }
+
+        if (action.id == NavigationActions.INTENT_BALL_ID) {
+            if (!sideCommitted) {
+                if (!sideFromStub && !takePointers()) return
+                sideCommitted = true
+            }
+            if (gestureNavigation) backNavigation?.move(sideDownX, sideDownY, false)
+            val edgeX = if (sideEdge == SideEdge.RIGHT) displayWidth.toFloat() else 0f
+            val session = intentBall.begin(edgeX, sideLastY, sideLastX, sideLastY)
+            intentBallAction = action
+            if (!shortcuts.invokeIntentBall(action, NavigationActions.INTENT_BALL_START, session)) {
+                intentBall.clear()
+                intentBallAction = null
+            }
             return
         }
 
@@ -1488,6 +1661,13 @@ class NavigationGestures(
     private fun resetSideEdge(keepFeedback: Boolean = false, immediateFeedback: Boolean = false) {
         main.removeCallbacks(sidePauseCheck)
         main.removeCallbacks(sideFallbackTrigger)
+        clearStubSlippery()
+        val cancelBall = intentBall.end(isUp = false)
+        val pendingBallAction = intentBallAction
+        intentBallAction = null
+        if (cancelBall != null) {
+            shortcuts.invokeIntentBall(pendingBallAction, cancelBall.first, cancelBall.second)
+        }
         sideDownId = null
         holdZoneEnteredAt = 0L
         stationarySince = 0L
@@ -1593,6 +1773,8 @@ class NavigationGestures(
         private const val NAV_PANEL = 2024
         private const val EDGE_PANEL = 2027
         private const val WINDOW_EXTRA_FLAG_DISABLE_FADE_ROTATION_ANIMATION = 0x10000000
+        private const val FLAG_SLIPPERY = 0x20000000
+        private const val INTENT_BALL_READY_WAIT_MS = 150L
         // Matches stock RedirectTimeoutHandler (150 ms) in 8.01.03.1675.
         private const val REDIRECT_TIMEOUT_MS = 150L
         // Matches stock HyperOS 4 (8.01.03.1675) back-gesture sidebar hold thresholds.

@@ -1798,4 +1798,43 @@ class WorkspaceTest {
         assertEquals(1f, animator.arrowIconScale, 0.01f)
         assertEquals(1f, animator.arrowIconAlpha, 0.01f)
     }
+
+    @Test
+    fun intentBallStateCoordinatesHandshakeAndHandoffLifecycle() {
+        val state = com.miui.home.recents.IntentBallState()
+        assertFalse(state.hasSession)
+        assertNull(state.confirmReady("stale"))
+        assertNull(state.end(isUp = true))
+
+        // Start session, update finger position before ball_ready, reject mismatched session.
+        val s1 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-1")
+        assertTrue(state.hasSession)
+        assertFalse(state.isReady)
+        state.update(0f, 1520f, 340f, 1520f)
+        assertNull(state.confirmReady("wrong-session"))
+        assertFalse(state.isReady)
+
+        // Matching xiaoai_ball_ready returns latest coords and marks ready.
+        val coords = state.confirmReady(s1)
+        assertEquals(com.miui.home.recents.IntentBallCoords(0f, 1520f, 340f, 1520f), coords)
+        assertTrue(state.isReady)
+        // Coordinates freeze once handed off.
+        state.update(0f, 1600f, 400f, 1600f)
+
+        // ACTION_CANCEL after ballReady is the FLAG_SLIPPERY handoff: must NOT send cancel.
+        assertNull(state.end(isUp = false))
+        assertFalse(state.hasSession)
+        assertFalse(state.isReady)
+
+        // ACTION_UP after ballReady sends home_intentional_ball_up.
+        val s2 = state.begin(1224f, 1400f, 900f, 1400f, sessionId = "sess-2")
+        assertNotNull(state.confirmReady(s2))
+        assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_UP to s2, state.end(isUp = true))
+
+        // Ending (UP or CANCEL) before ballReady sends home_intentional_ball_cancel.
+        val s3 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-3")
+        assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_CANCEL to s3, state.end(isUp = true))
+        val s4 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-4")
+        assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_CANCEL to s4, state.end(isUp = false))
+    }
 }
