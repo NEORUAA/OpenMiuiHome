@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.pager.PagerState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -202,7 +203,7 @@ fun HomePage(
             if (metrics.ios) {
                 if (item.isWidget || item.isShortcut) {
                     IosEditRemoveBadge(
-                        modifier = Modifier.offset {
+                        modifier = Modifier.zIndex(1f).offset {
                             IntOffset((rect.left - 10f * metrics.density).roundToInt(), (rect.top - 10f * metrics.density).roundToInt())
                         },
                     ) { ui.requestRemoval(item) }
