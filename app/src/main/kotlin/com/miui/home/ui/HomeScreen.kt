@@ -291,10 +291,14 @@ private fun WorkspaceSurface(
         metrics.tablet -> IOS_GRID_HOME_RESPONSE
         else -> IOS_DECK_HOME_RESPONSE
     }
+    val overviewSpeed = state.durationScale.coerceAtLeast(.01f)
     val entered by animateFloatAsState(if (overview.inline) 1f else 0f, when {
         drag != null || retireDeck -> androidx.compose.animation.core.snap()
         metrics.ios -> spring(1f, 39.47842f / (entryResponse * entryResponse), .0005f)
-        else -> spring(.92f, 455f / state.durationScale)
+        else -> spring(
+            com.miui.home.recents.RecentLayout.VERTICAL_ENTER_DAMPING,
+            com.miui.home.recents.RecentLayout.VERTICAL_ENTER_STIFFNESS / (overviewSpeed * overviewSpeed),
+        )
     })
     // The backdrop, Home content and card layout have separate settings in SBFluidSwitcherAnimationSettings.
     val deckTarget = if (metrics.ios && (overview.inline || drag?.held == true)) 1f else 0f
@@ -329,9 +333,14 @@ private fun WorkspaceSurface(
     }
     val overviewProgress by remember(overview, metrics.ios) {
         derivedStateOf {
+            val active = overview.drag
             when {
-                overview.inline && overview.drag != null -> 1f
+                metrics.ios && overview.inline && active != null -> 1f
                 metrics.ios && !overview.inline && !overview.exitingToHome -> overview.homePull
+                overview.inline && active != null && active.fromHome ->
+                    maxOf(overview.homePull, active.settling.coerceIn(0f, 1f))
+                overview.inline && active != null ->
+                    maxOf(active.settling.coerceIn(0f, 1f), active.neighborOpacity * .74f)
                 else -> maxOf(entered, overview.homePull)
             }
         }

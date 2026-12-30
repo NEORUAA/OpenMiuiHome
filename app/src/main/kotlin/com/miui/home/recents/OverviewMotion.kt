@@ -256,12 +256,14 @@ internal class OverviewMotion(private val app: HomeApplication) {
     }
 
     fun show(source: OverviewDrag? = null) {
-        stopHomeAnimation()
         deckHome = null
-        homeScale = 1f
         val pull = drag?.takeIf { source == null && it.fromHome }
+        val startPull = if (pull != null) homePull else 0f
+        val startScale = if (pull != null) homeScale else 1f
+        stopHomeAnimation()
         if (source == null && pull == null) app.transitions.gestures?.prepareOverview()
-        homePull = 0f
+        homePull = startPull
+        homeScale = startScale
         sourceId = source?.taskId
         rotation = source?.rotation
         initialPage = source?.targetPage ?: 0
@@ -270,15 +272,26 @@ internal class OverviewMotion(private val app: HomeApplication) {
         app.overview.value = true
         app.wallpaperMotion.animateTo(WallpaperMotion.OVERVIEW)
         if (pull != null) {
-            val spring = if (app.state.value?.iosHome == true) {
+            val ios = app.state.value?.iosHome == true
+            val spring = if (ios) {
                 SpringMotion(IOS_OVERVIEW_DAMPING, IOS_OVERVIEW_RESPONSE)
-            } else SpringMotion(.84, .335)
-            val duration = if (app.state.value?.iosHome == true) .68f else .49f
+            } else {
+                SpringMotion(RecentLayout.VERTICAL_ENTER_DAMPING.toDouble(), .35)
+            }
+            val duration = if (ios) .68f else .56f
             val animator = ValueAnimator.ofFloat(0f, duration)
             animator.duration = (duration * 1000f * (app.state.value?.durationScale ?: 1f)).toLong()
             animator.interpolator = LinearInterpolator()
-            animator.addUpdateListener { pull.settling = spring.progress(it.animatedValue as Float) }
+            animator.addUpdateListener {
+                val progress = spring.progress(it.animatedValue as Float)
+                val clamped = progress.coerceIn(0f, 1f)
+                pull.settling = progress
+                homePull = startPull + (1f - startPull) * clamped
+                homeScale = startScale + (1f - startScale) * clamped
+            }
             animator.doOnEnd {
+                homePull = 0f
+                homeScale = 1f
                 if (drag === pull) drag = null
                 homeAnimation = null
             }

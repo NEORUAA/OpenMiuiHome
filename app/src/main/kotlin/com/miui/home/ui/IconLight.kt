@@ -24,7 +24,7 @@ import io.github.neoruaa.glasmio.glass.render.highlight.createFusedArtworkHighli
 /** The icon fill and the compositor snapshot use the same antialiased outline.
  * Badges and labels are separate layers and never contribute to the light mask.
  */
-internal const val ICON_BLOOM_RADIUS = 16f / 67f
+internal const val ICON_BLOOM_RADIUS = 16f / 60f
 
 @Composable
 internal fun IconImage(

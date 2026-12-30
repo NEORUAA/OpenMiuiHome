@@ -1197,6 +1197,15 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     complete(if (toHome) Destination.HOME else Destination.APP)
                 }
             }
+            val settleVelocity = if (goal == Destination.OVERVIEW) {
+                val widthDelta = end.width - source.pose.width
+                val heightDelta = end.height - source.pose.height
+                when {
+                    kotlin.math.abs(widthDelta) > 1f -> (source.velocity.width / widthDelta * speed).coerceIn(-4f, 6f)
+                    kotlin.math.abs(heightDelta) > 1f -> (source.velocity.height / heightDelta * speed).coerceIn(-4f, 6f)
+                    else -> 0f
+                }
+            } else 0f
             animator.addUpdateListener {
                 val t = it.animatedValue as Float
                 val destination = if (status != null) {
@@ -1205,7 +1214,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 } else end
                 val base = spring.travel(t, source, destination, speed)
                 val pose = if (home && status == null) anchor?.translated(base, rotation = rotation) ?: base else base
-                if (goal == Destination.OVERVIEW) overviewDrag?.settling = spring.size(t)
+                if (goal == Destination.OVERVIEW) overviewDrag?.settling = spring.overviewSettle(t, settleVelocity)
                 else if (t < .095f) overviewDrag?.retreat(1f - t / .095f)
                 else clearPreview()
                 apply(pose, spring.shade(t, source))

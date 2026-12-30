@@ -59,6 +59,46 @@ private fun friction(value: Float): Float {
     return t * (1f - t + t * t / 3f)
 }
 
+internal fun afterFrictionValue(value: Float, maxValue: Float): Float {
+    if (maxValue <= 0f || value == 0f) return 0f
+    val direction = if (value >= 0f) 1f else -1f
+    val t = (abs(value) / maxValue).coerceIn(0f, 1f)
+    return direction * (t - t * t + t * t * t / 3f) * maxValue
+}
+
+internal data class CardSwipePose(
+    val translationY: Float,
+    val scale: Float,
+    val alpha: Float,
+)
+
+/** Matches SwipeTransform.computeVerticalSwipeTransformForStack and computeVerticalSwipeTransform. */
+internal fun cardSwipeTransform(
+    dy: Float,
+    cardHeight: Float,
+    stack: Boolean,
+    canLock: Boolean = true,
+): CardSwipePose {
+    val height = cardHeight.coerceAtLeast(1f)
+    if (dy >= 0f) {
+        val divisor = if (canLock) 3f else 6f
+        return CardSwipePose(translationY = dy / divisor, scale = 1f, alpha = 1f)
+    }
+    val progress = dy / height
+    return if (stack) {
+        val scale = (1f + .5f * progress).coerceIn(.01f, 1f)
+        val anchorShift = height * (1f - scale) * .5f
+        CardSwipePose(translationY = dy + anchorShift, scale = scale, alpha = 1f)
+    } else {
+        val damped = afterFrictionValue(-progress, 1f)
+        val scale = (1f - damped * 2f).coerceIn(0f, 1f)
+        val anchorShift = height * (1f - scale) * .5f
+        val translation = afterFrictionValue(dy, height) + anchorShift
+        val alpha = (1f + progress).coerceIn(0f, 1f)
+        CardSwipePose(translationY = translation, scale = scale, alpha = alpha)
+    }
+}
+
 internal fun backPull(distanceDp: Float): Float {
     val amount = distanceDp.coerceAtLeast(0f) / 110f
     if (amount <= .8f) return amount
@@ -406,6 +446,8 @@ internal class TransitionMotion(
     fun center(t: Float) = amount(center, t)
     fun size(t: Float) = amount(dimension, t).coerceIn(0f, 1f)
     fun radius(t: Float) = amount(rounding, t).coerceIn(0f, 1f)
+    fun overviewSettle(t: Float, initialVelocity: Float = 0f): Float =
+        if (t >= duration) 1f else center.position(t, 0f, 1f, initialVelocity)
     fun alpha(t: Float): Float {
         val progress = amount(opacity, t)
         return when {
@@ -735,11 +777,28 @@ internal class RecentLayout(
         }.coerceIn(0f, 1f)
     }
 
+    /** Matches StackListLayoutCalculator._getAlpha smoothstep falloff. */
+    fun cardAlpha(depth: Float): Float {
+        if (!stack) return 1f
+        val t = 1f - ((-depth - .4f) * 4f).coerceIn(0f, 1f)
+        if (t < .01f) return 0f
+        if (t >= 1f) return 1f
+        return t * t * (3f - 2f * t)
+    }
+
+    /** Matches StackListLayoutCalculator._getShadowAlpha. */
+    fun shadowAlpha(depth: Float, highLevel: Boolean = true): Float {
+        if (!stack) return 0f
+        val threshold = if (highLevel) .15f else .23f
+        val value = 1f - ((-depth - threshold) * 8f).coerceIn(0f, 1f)
+        return if (value < .01f) 0f else value
+    }
+
     fun magnification(depth: Float) = if (iosDeck) iosDeckMagnification(depth) else 1f + depth * .2f
 
     fun cardAlpha(index: Int, depth: Float): Float {
         if (iosDeck) return if (index == 0) 1f else 1f - ((-depth - .41f) * 8f).coerceIn(0f, 1f)
-        return 1f - ((-depth - .4f) * 4f).coerceIn(0f, 1f)
+        return cardAlpha(depth)
     }
 
     fun shift(index: Float, page: Float, depth: Float, count: Int = 2): Float {
@@ -769,9 +828,13 @@ internal class RecentLayout(
         return width
     }
 
-    private companion object {
-        const val overscrollRange = 7f / 3f
-        val overscroll = CubicBezierEasing(.2f, .175f, .25f, .3f)
+    companion object {
+        const val FILL_DAMPING = .85f
+        const val FILL_STIFFNESS = 246.74f // (2 * PI / 0.40)^2
+        const val VERTICAL_ENTER_DAMPING = .86f
+        const val VERTICAL_ENTER_STIFFNESS = 322.27f // (2 * PI / 0.35)^2
+        private const val overscrollRange = 7f / 3f
+        private val overscroll = CubicBezierEasing(.2f, .175f, .25f, .3f)
     }
 }
 
