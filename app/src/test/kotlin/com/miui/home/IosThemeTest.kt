@@ -845,4 +845,126 @@ class IosThemeTest {
         repeat(60) { anim.advance(0.016) }
         assertTrue(anim.settled())
     }
+
+    @Test
+    fun appearanceNormalizationPrimaryLayoutAndRestoreIsolation() {
+        val primary = Workspace(
+            grid = Grid(5, 6),
+            screens = listOf(1L, 2L),
+            items = listOf(
+                Item(1L, "Browser", cell = Cell(1L, 0, 0)),
+                Item(2L, "Camera", cell = Cell(1L, 1, 0)),
+                Item(3L, "Clock", type = ItemType.STACK, cell = Cell(2L, 0, 0), spanX = 2, spanY = 2),
+                Item(4L, "Phone", cell = Cell(0L, 0, 0, container = HOTSEAT)),
+            ),
+            defaultScreen = 1L,
+        )
+        // Unknown or legacy appearance values fall back cleanly to miuix.
+        val unknown = HomeState(primary, preferences = mapOf(Preference.APPEARANCE to "legacy_theme"))
+        assertEquals("miuix", unknown.appearance)
+        assertFalse(unknown.iosAppearance)
+        assertFalse(unknown.iosHome)
+
+        // Simple and Workbench (laptop) modes keep HyperOS behavior even when appearance is ios.
+        val simple = HomeState(primary, preferences = mapOf(Preference.APPEARANCE to "ios", Preference.MODE to "elderlyMan"))
+        assertTrue(simple.iosAppearance)
+        assertFalse(simple.iosHome)
+        assertEquals(1f, simple.durationScale, 0f)
+        val laptop = HomeState(primary, preferences = mapOf(Preference.APPEARANCE to "ios", Preference.MODE to com.miui.home.model.LAPTOP))
+        assertTrue(laptop.iosAppearance)
+        assertFalse(laptop.iosHome)
+
+        // restoreOrganization operates on the primary layout when an iOS layoutOverride is active.
+        val iosProjected = HomeState(primary, preferences = mapOf(Preference.APPEARANCE to "ios")).withIosLayout()
+        assertEquals("ios:desktop", iosProjected.layoutOverride)
+        val reorderedPrimary = primary.copy(
+            items = listOf(
+                Item(2L, "Camera", cell = Cell(1L, 0, 0)),
+                Item(1L, "Browser", cell = Cell(1L, 1, 0)),
+                Item(3L, "Clock", type = ItemType.STACK, cell = Cell(2L, 0, 0), spanX = 2, spanY = 2),
+                Item(4L, "Phone", cell = Cell(0L, 0, 0, container = HOTSEAT)),
+            ),
+        )
+        val restored = iosProjected.restoreOrganization(HomeState(reorderedPrimary))
+        assertEquals(null, restored.layoutOverride)
+        assertEquals(reorderedPrimary, restored.workspace)
+        assertTrue("ios:desktop" in restored.savedLayouts)
+
+        // primaryLayout() degrades safely even if savedLayouts is missing the active mode.
+        val orphaned = HomeState(primary, layoutOverride = "ios:desktop", savedLayouts = emptyMap())
+        assertEquals(primary, orphaned.primaryLayout().workspace)
+        assertEquals(null, orphaned.primaryLayout().layoutOverride)
+    }
+
+    @Test
+    fun iosMathAndGeometryStayFiniteOnDegenerateAndBoundaryInputs() {
+        // Zero / ultra-narrow / zero-unit phone and tablet geometry never produces NaN or inverted dock bounds.
+        val tinyPhone = IosDesktopMetrics.compute(IntSize.Zero, unit = 0f, statusBar = 100, navigationBar = 100, columns = 0, rows = 0)
+        assertTrue(tinyPhone.iconSize.isFinite() && tinyPhone.iconSize >= 1f)
+        assertTrue(tinyPhone.dockRect.width >= 1f && tinyPhone.dockRect.height >= 1f)
+        assertTrue(tinyPhone.dockCornerRadius.isFinite())
+
+        val tinyPad = iosPadMetrics(
+            width = 0f, height = 0f, unit = 0f, status = 48, grid = Grid(2, 2, 16),
+            largeIcons = false, center = 0f, dockBottom = 0f, pinned = 0, first = 0, trailing = 0, divider = false,
+        )
+        assertTrue(tinyPad.iconSize.isFinite() && tinyPad.iconSize >= 1f)
+        assertTrue(tinyPad.dockRect.width.isFinite() && tinyPad.dockRect.height.isFinite())
+
+        val tinySwitcher = IosGridSwitcher(width = 0f, height = 0f, unit = 0f, statusBar = 48, dockHeight = 120f)
+        assertTrue(tinySwitcher.scale.isFinite() && tinySwitcher.scale > 0f)
+        assertTrue(tinySwitcher.top.isFinite() && tinySwitcher.top >= 0f)
+
+        // IosDeckHome handles empty task count and clamps blurProgress.
+        val phoneDeck = RecentLayout(IOS_DECK_STYLE, 1080f, 2400f, 3f)
+        val emptyHome = IosDeckHome(phoneDeck, page = 0f, count = 0, direction = 1f, downX = 540f, radius = 48f)
+        assertEquals(null, emptyHome.selected)
+        emptyHome.move(20f, 300f)
+        emptyHome.advance(0.016f)
+        emptyHome.flyOutNeighbors(0.016f)
+        assertTrue(emptyHome.blurProgress in 0f..1f)
+
+        // IosDeckDrag handles deep stacks (depth far below -layout.scale / slope) and single/empty decks without NaN.
+        val deepDrag = IosDeckDrag(phoneDeck, last = 60, start = 58f, downX = 540f, firstX = 550f, timeMillis = 100L)
+        val moved = deepDrag.move(200f, 132L)
+        assertTrue(moved.isFinite())
+        val emptyFling = com.miui.home.theme.ios.IosDeckFling(phoneDeck, start = 0f, speed = 500f, last = -1, direction = 1f)
+        assertEquals(0f, emptyFling.target, 0f)
+        assertTrue(emptyFling.position(Float.NaN).isFinite())
+        assertTrue(emptyFling.position(-1f).isFinite())
+
+        // IosStackEditor target & IosStackPosition sync / bounds.
+        assertEquals(0, iosStackEditorTarget(offset = 100f, velocity = 500f, step = 0f, unit = 3f, last = 3))
+        assertEquals(0, iosStackEditorTarget(offset = Float.NaN, velocity = 0f, step = 100f, unit = 3f, last = 3))
+        assertEquals(0, iosStackEditorTarget(offset = 50f, velocity = 0f, step = 100f, unit = 3f, last = 0))
+        assertEquals(0, iosStackStep(offset = 100f, velocity = 1000f, height = 0f, unit = 3f))
+        val stackPos = IosStackPosition(listOf(10L, 20L, 30L), initial = 999L)
+        assertEquals(10L, stackPos.selected)
+        stackPos.sync(30L)
+        assertEquals(30L, stackPos.selected)
+        assertEquals(2, stackPos.index)
+
+        // Genie model guards near-critical overdamped springs, invalid rects, and oversized icons.
+        val win = GenieRect(0.0, 0.0, 1080.0, 2400.0)
+        assertEquals(null, genieParametersForIcon(GenieRect(0.0, 0.0, 600.0, 600.0), win))
+        assertEquals(null, genieParametersForIcon(GenieRect(0.0, 0.0, 0.0, 100.0), win))
+        val scalar = com.miui.home.theme.ios.GenieScalar(value = 0.0, velocity = 5.0, target = 1.0, response = 0.3)
+        assertTrue(com.miui.home.theme.ios.advanceGenieScalar(scalar, 0.016, 1.0 + 1e-12))
+        assertTrue(scalar.value.isFinite() && scalar.velocity.isFinite())
+        val uninitialized = GenieAnimation()
+        val mesh = FloatArray(18)
+        uninitialized.writeContourMesh(mesh)
+        assertTrue(mesh.all { it.isFinite() })
+
+        // IosLibraryMotion reset and rubber band non-positive range guards.
+        assertEquals(0f, com.miui.home.theme.ios.iosRubberBand(-10f, 100f), 0f)
+        assertEquals(0f, com.miui.home.theme.ios.iosRubberBand(10f, 0f), 0f)
+        val libMotion = IosLibraryMotion()
+        libMotion.beginDrag(0f)
+        libMotion.drag(-50f, 0f)
+        assertTrue(libMotion.pan.isFinite())
+        libMotion.reset()
+        assertFalse(libMotion.visible)
+        assertEquals(0f, libMotion.pan, 0f)
+    }
 }

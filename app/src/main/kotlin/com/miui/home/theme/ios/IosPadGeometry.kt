@@ -24,24 +24,25 @@ internal class IosGridSwitcher(
     statusBar: Int,
     dockHeight: Float,
 ) {
-    private val portrait = height >= width
-    private val long = maxOf(width, height) / unit
+    private val safeUnit = unit.coerceAtLeast(.01f)
+    private val safeWidth = width.coerceAtLeast(1f)
+    private val safeHeight = height.coerceAtLeast(1f)
+    private val portrait = safeHeight >= safeWidth
+    private val long = maxOf(safeWidth, safeHeight) / safeUnit
     private val large = long >= 1366f
     private val medium = long >= 1112f
-    val header = (IOS_GRID_HEADER_ICON_DP + IOS_GRID_HEADER_GAP_DP) * unit
-    val gap = unit * when {
+    val header = (IOS_GRID_HEADER_ICON_DP + IOS_GRID_HEADER_GAP_DP) * safeUnit
+    val gap = safeUnit * when {
         large -> if (portrait) 57f else 58.5f
         medium -> if (portrait) 44.5f else 48f
         else -> if (portrait) 42.5f else 44f
     }
-    private val spacing = unit * when {
+    private val spacing = safeUnit * when {
         large -> if (portrait) 91f else 84f
         medium -> if (portrait) 74f else 68.5f
         else -> if (portrait) 68f else 63f
     }
     val rowGap = spacing - header
-    private val safeWidth = width.coerceAtLeast(1f)
-    private val safeHeight = height.coerceAtLeast(1f)
     private val available = (safeHeight - dockHeight).coerceAtLeast(1f)
     private val maxHeight = ((available - statusBar - header - spacing) * .5f).coerceAtLeast(1f)
     val scale = min((safeWidth * .30f).roundToInt().coerceAtLeast(1) / safeWidth, maxHeight / safeHeight)
