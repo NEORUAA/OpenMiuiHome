@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.miui.home.BuildConfig
 import com.miui.home.R
@@ -36,6 +37,7 @@ import com.miui.home.model.HomeState
 import com.miui.home.model.internationalBuild
 import com.miui.home.model.isLauncherTablet
 import com.miui.home.model.Preference
+import com.miui.home.theme.ios.IosHomeSettingsScreen
 import com.miui.home.ui.*
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -75,11 +77,27 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
         multiWindow = isInMultiWindowMode
         enableEdgeToEdge()
         setContent {
-            HomeTheme(wallpaper = false) {
-                val state by home.state.collectAsStateWithLifecycle()
-                val catalog by home.catalog.collectAsStateWithLifecycle()
-                CompositionLocalProvider(LocalDensity provides launcherDensity()) {
-                    state?.let { Screen(it, catalog) }
+            val state by home.state.collectAsStateWithLifecycle()
+            val catalog by home.catalog.collectAsStateWithLifecycle()
+            val current = state
+            if (current != null && current.iosHome && (titleId == R.string.home || titleId == R.string.about)) {
+                IosHomeSettingsScreen(
+                    state = current,
+                    tablet = tablet,
+                    startAtAbout = titleId == R.string.about,
+                    showBack = !tablet || titleId == R.string.about,
+                    onSet = { key, value -> home.set(key, value) },
+                    onOpenUrl = { launchSettings(Intent(Intent.ACTION_VIEW, it.toUri())) },
+                    onOpenDefaultLauncher = if (BuildConfig.FLAVOR == "standalone") {
+                        { launchSettings(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                    } else null,
+                    onBack = ::finish,
+                )
+            } else {
+                HomeTheme(wallpaper = false) {
+                    CompositionLocalProvider(LocalDensity provides launcherDensity()) {
+                        current?.let { Screen(it, catalog) }
+                    }
                 }
             }
         }
@@ -268,6 +286,9 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
     protected open fun AdditionalSettings(state: HomeState, catalog: Catalog) = Unit
 
     private fun LazyListScope.homeSettings(state: HomeState, openPrivacy: () -> Unit) {
+        settingsCard {
+            Choice(state, Preference.APPEARANCE, R.string.appearance_style)
+        }
         settingsCard(R.string.home_settings) {
             if (!state.laptop) PreferenceRow(stringResource(R.string.mode), settingLabel(Preference.MODE, state.mode)) {
                 route(AllAppsSettingsActivity::class.java)

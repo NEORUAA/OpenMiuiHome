@@ -36,6 +36,7 @@ import com.miui.home.R
 import com.miui.home.home
 import com.miui.home.launcher.Launcher
 import com.miui.home.model.isLauncherTablet
+import com.miui.home.theme.ios.IosDeckHome
 import com.miui.home.ui.AppDock
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -96,6 +97,7 @@ class NavigationGestures(
     private var trackingSwipe = false
     private var gestureOwner: ComponentName? = null
     private var draggingHome = false
+    private var deckSwipe: IosDeckHome? = null
     private var velocity: VelocityTracker? = null
     private var receiver: Any? = null
     private var monitor: Any? = null
@@ -111,6 +113,7 @@ class NavigationGestures(
     private var committed = false
     private var holding = false
     private var holdFeedbackSent = false
+    private var overviewConfirmed = false
     private val tail = GestureTail()
     private val padSwipe by lazy { if (service.isLauncherTablet()) TabletSwipe() else null }
     private var dockGesture: AppDock? = null
@@ -180,6 +183,9 @@ class NavigationGestures(
     private fun signalOverview() {
         if (holdFeedbackSent) return
         holdFeedbackSent = true
+        // On iOS the pause haptic commits this gesture. UP can carry
+        // an unrelated final velocity sample as the finger rolls off the glass.
+        overviewConfirmed = holding && service.home.state.value?.iosHome == true
         service.home.haptics.play(HomeHaptics.Effect.RECENTS)
     }
 
@@ -197,7 +203,7 @@ class NavigationGestures(
             // startTailCatcher samples both edges of a home hold. While an
             // app owns the drag, it stays in hold mode until release.
             if (holding) {
-                if (!draggingHome) return
+                if (!draggingHome || overviewConfirmed) return
                 if (leavesHomeHold(displayHeight - lastY, lastX - downX)) {
                     holding = false
                     holdFeedbackSent = false
@@ -586,7 +592,7 @@ class NavigationGestures(
             if (switcher.tracking) switcher.cancel()
             reset()
             val dock = service.home.appDock
-            if (dock?.contains(x, y) == true) return false
+            if (dock?.contains(x, y, bottomGestureHeight) == true) return false
             edge = begin(x, y)
             if (edge != Edge.BOTTOM) dock?.hide()
             if (edge != Edge.BOTTOM) switcher.resetHistory()
@@ -711,6 +717,15 @@ class NavigationGestures(
                 }
             }
             val vertical = up > 12 * density && up > abs(dx)
+            if (edge == Edge.BOTTOM && vertical && !trackingSwipe && deckSwipe == null && flags and 4L == 0L) {
+                val host = service.home.overviewMotion
+                if (host.inline) deckSwipe = host.beginDeckHome?.invoke(downX)
+            }
+            deckSwipe?.let { gesture ->
+                gesture.move(dx, up)
+                lastMotion = event.eventTime
+                return true
+            }
             if (bottom && !trackingSwipe && (vertical || dockGesture != null) && flags and 4L == 0L) {
                 if (dockGesture == null && !switcher.tracking) {
                     val split = service.home.splitScreen.beginSwipe(downX, displayWidth, padSwipe?.active == true)
@@ -772,6 +787,22 @@ class NavigationGestures(
         }
         val handled = committed
         if (event.actionMasked == MotionEvent.ACTION_UP) {
+            deckSwipe?.let { gesture ->
+                val host = service.home.overviewMotion
+                if (host.inline && host.deckHome === gesture) {
+                    gesture.move(dx, up)
+                    val tracker = velocity?.takeIf { event.eventTime - lastMotion <= 42L }
+                    tracker?.computeCurrentVelocity(1000)
+                    val dpi = service.resources.displayMetrics.ydpi.takeIf { it > 0 } ?: (160f * density)
+                    if (gesture.release(tracker?.xVelocity ?: 0f, -(tracker?.yVelocity ?: 0f), dpi / 25.4f)) {
+                        switcher.resetHistory()
+                        host.close()
+                    }
+                }
+                deckSwipe = null
+                reset()
+                return true
+            }
             if (linePressed && !committed) finishLineTap(event.eventTime)
             if (switcher.tracking) {
                 velocity?.computeCurrentVelocity(1000)
@@ -790,12 +821,14 @@ class NavigationGestures(
                 val paused = up >= safeArea && (holding || abs(lastY - y) <= slop && tail.settled())
                 velocity?.computeCurrentVelocity(1000)
                 val speed = if (idle >= 40L) 0f else -(velocity?.yVelocity ?: 0f) / density
-                val overview = flags and 128L == 0L && if (draggingHome && holding) {
-                    val sideSpeed = if (idle >= 40L) 0f else (velocity?.xVelocity ?: 0f) / density
-                    tail.releaseHomeHold(up, safeArea, speed, sideSpeed,
-                        service.resources.configuration.smallestScreenWidthDp >= 600)
-                } else {
-                    paused && entersOverview(up / density, speed, elapsed, idle >= 40L, draggingHome)
+                val overview = flags and 128L == 0L && when {
+                    overviewConfirmed -> true
+                    draggingHome && holding -> {
+                        val sideSpeed = if (idle >= 40L) 0f else (velocity?.xVelocity ?: 0f) / density
+                        tail.releaseHomeHold(up, safeArea, speed, sideSpeed,
+                            service.resources.configuration.smallestScreenWidthDp >= 600)
+                    }
+                    else -> paused && entersOverview(up / density, speed, elapsed, idle >= 40L, draggingHome)
                 }
                 if (overview) signalOverview()
                 if (BuildConfig.DEBUG) Log.d(TAG, "End swipe: elapsed=$elapsed idle=$idle up=${up.toInt()} " +
@@ -847,12 +880,15 @@ class NavigationGestures(
     }
 
     private fun reset() {
+        deckSwipe?.cancel()
+        deckSwipe = null
         service.home.splitScreen.endSwipe(SwipeUpTransition.Destination.APP)
         if (padSwipe?.active == true) padSwipe?.reset()
         dockGesture?.hide()
         dockGesture = null
         taskStart = 0f
         holdFeedbackSent = false
+        overviewConfirmed = false
         main.removeCallbacks(hold)
         main.removeCallbacks(triggerShortcut)
         if (shortcut?.id == "VoiceAssistantVoiceInput") shortcuts.sendRegion("cancel", false)

@@ -34,7 +34,9 @@
 
 ## 本地构建
 
-使用 JDK 21，安装 Android SDK Platform 37.2 和 Build Tools 37.0.0。设置 `ANDROID_HOME`，或在 `local.properties` 中指定 `sdk.dir`。
+使用 JDK 21，安装 Android SDK Platform 37.1、Platform 37.2、Build Tools 37.0.0、NDK 27.1.12297006 和 CMake 3.22.1（与 [CI 工作流](.github/workflows/main.yml) 保持一致）。设置 `ANDROID_HOME`，或在 `local.properties` 中指定 `sdk.dir`。
+
+将 [Glasmio](https://github.com/NEORUAA/Glasmio) 的 `main` 源码放在仓库同级的 `Glasmio` 目录，已有检出可在 `local.properties` 中设置 `glasmio.sourceDir`。对应版本及主题实现见 [iOS 外观](docs/ios-theme.md)。
 
 ```sh
 ./gradlew :app:assembleStandaloneDebug
@@ -70,6 +72,7 @@ APK 输出到 `app/build/outputs/apk/` 下的对应变体目录。
 感谢以下开源项目的作者、维护者和每一位贡献者。OpenMiuiHome 的许多细节都离不开你们的工作。
 
 - [Miuix](https://github.com/compose-miuix-ui/miuix) 为桌面设置提供了 HyperOS 风格的界面组件、偏好设置项、玻璃材质和图标。
+- [Glasmio](https://github.com/NEORUAA/Glasmio) 为可选的 iOS 外观提供了液态玻璃渲染、控件、导航栏、设置组件与符号图标。
 - [Kyant](https://github.com/Kyant0) 的 [Shapes](https://github.com/Kyant0/Shapes) 和 [Capsule](https://github.com/Kyant0/Capsule) 让文件夹、最近任务卡片和搜索栏拥有平滑的连续圆角。
 - [Kotlin](https://github.com/JetBrains/kotlin) 和 [AndroidX](https://github.com/androidx/androidx) 是项目的开发基础。桌面界面与手势交互使用 Jetpack Compose，图标取色使用 Palette。
 - [Lottie for Android](https://github.com/airbnb/lottie-android) 和 [AndroidSVG](https://github.com/BigBadaboom/androidsvg) 分别用于播放矢量动画和渲染 SVG 插图。

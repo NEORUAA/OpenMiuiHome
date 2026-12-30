@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import com.kyant.capsule.ContinuousCapsule
+import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
@@ -81,6 +82,14 @@ import com.miui.home.model.parsedIntent
 import com.miui.home.model.secondPackage
 import com.miui.home.model.horizontalSplit
 import com.miui.home.model.toIconBitmap
+import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
+import com.miui.home.theme.ios.IosDesktopGlass
+import com.miui.home.theme.ios.IosFolderIcon
+import com.miui.home.theme.ios.IosGlass
+import com.miui.home.theme.ios.IosIconLabel
+import com.miui.home.theme.ios.IosNotificationBadge
+import com.miui.home.theme.ios.LocalIosAppearance
+import com.miui.home.theme.ios.iosGlassHighlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -129,6 +138,10 @@ fun IconLabel(
     newInstall: Boolean = false,
 ) {
     val font = with(LocalDensity.current) { size.toSp() }
+    if (LocalIosAppearance.current) {
+        IosIconLabel(text, font, modifier, color, newInstall)
+        return
+    }
     val style = TextStyle(shadow = if (color == Color.White) Shadow(Color(0x66000000),
         androidx.compose.ui.geometry.Offset(0f, 1f), 4f) else null)
     if (newInstall) {
@@ -257,17 +270,25 @@ fun AppIcon(
             else -> null
         }
     }.value
-    val corner = if (large == null) size * ICON_BLOOM_RADIUS else workspaceRadius(large, size, size)
-    val shape = remember(corner) { RoundedRectangle(corner) }
+    val ios = LocalIosAppearance.current
+    val corner = if (large == null) size * (if (ios) IOS_ICON_CORNER_RATIO else ICON_BLOOM_RADIUS) else workspaceRadius(large, size, size)
+    val shape = remember(corner, ios) { if (ios) ContinuousRoundedRectangle(corner) else RoundedRectangle(corner) }
     Box(modifier.size(size)) {
         val image = bitmap
+        val fusedIconHighlight = ios && artwork == null && image != null && android.os.Build.VERSION.SDK_INT >= 36
+        // IconImage already fills the continuous path. On API 36+ iOS icons fuse the continuous
+        // SDF coverage and clearEdge vibrant highlight into one shader pass (zero path clip or
+        // RuntimeXfermode dst-read barrier). Unmasked artwork and pre-36 keep the two-pass highlight.
+        val face = if (ios && !fusedIconHighlight) Modifier.fillMaxSize().iosGlassHighlight(shape, clipContent = artwork?.masked == false)
+            else Modifier.fillMaxSize()
         when {
             artwork != null && !artwork.masked -> Image(
-                artwork.image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                artwork.image.asImageBitmap(), null, face, contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
             )
-            image != null -> IconImage(image, corner, Modifier.fillMaxSize(), item != null && LocalWorkspaceMaterial.current.glass)
+            image != null -> IconImage(image, corner, face, !ios && item != null && LocalWorkspaceMaterial.current.glass,
+                iosHighlight = fusedIconHighlight)
             else -> Box(
-                Modifier.fillMaxSize().background(Color.White.copy(alpha = .42f), shape),
+                face.background(Color.White.copy(alpha = .42f), shape),
                 contentAlignment = Alignment.Center
             ) {
                 val first = entry?.title?.firstOrNull() ?: item?.title?.firstOrNull()
@@ -297,10 +318,17 @@ fun AppIcon(
                 if (covered) snap() else tween(350, easing = messageEasing),
                 label = "Badge restore",
             )
-            Badge(badge, size, Modifier.graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            })
+            if (ios) {
+                IosNotificationBadge(badge, size, Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                })
+            } else {
+                Badge(badge, size, Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                })
+            }
         }
     }
 }
@@ -430,6 +458,16 @@ internal class FolderSlots(
     val groupSize get() = side
     val lastSlot get() = minOf(count, capacity) - 1
 
+    // Compose rounds the offset and the icon size separately, then mirrors the placed item.
+    fun placedIcon(index: Int, width: Int, rtl: Boolean): Rect {
+        val icon = icon(index)
+        val size = icon.width.roundToInt()
+        val inset = icon.left.roundToInt()
+        val x = if (rtl) width - inset - size else inset
+        val y = icon.top.roundToInt()
+        return Rect(x.toFloat(), y.toFloat(), (x + size).toFloat(), (y + size).toFloat())
+    }
+
     fun icon(index: Int): Rect {
         val position = index.coerceAtMost(capacity - 1)
         var x = startX + (side + gapX) * (position % columns)
@@ -471,6 +509,11 @@ fun FolderIcon(
     prediction: Boolean? = null,
     onOpen: () -> Unit
 ) {
+    if (metrics.ios && folder.type == ItemType.FOLDER) {
+        val preview = folderPreview(folder, children, catalog, prediction)
+        IosFolderIcon(folder, preview, catalog, width, height, metrics, modifier, interaction, badges, onOpen)
+        return
+    }
     val preview = folderPreview(folder, children, catalog, prediction)
     val density = LocalDensity.current.density
     val slots = remember(folder.type, width, height, children.size, density, metrics.unit, metrics.tablet, metrics.icon) {
@@ -482,12 +525,7 @@ fun FolderIcon(
         DisposableEffect(interaction, folder.id, slots, preview, density, rtl) {
             val positions = buildMap {
                 repeat(slots.visible) { index ->
-                    val icon = slots.icon(index)
-                    val side = icon.width.roundToInt()
-                    val inset = icon.left.roundToInt()
-                    val x = if (rtl) (width.value * density).roundToInt() - inset - side else inset
-                    val y = icon.top.roundToInt()
-                    put(preview[index].id, Rect(x.toFloat(), y.toFloat(), (x + side).toFloat(), (y + side).toFloat()))
+                    put(preview[index].id, slots.placedIcon(index, (width.value * density).roundToInt(), rtl))
                 }
             }
             interaction.folderPreviews[folder.id] = positions
@@ -504,7 +542,7 @@ fun FolderIcon(
         val corner = workspaceRadius(folder, width, height)
         val radius = if (editing) animateDpAsState(corner, spring(.85f, 510f), label = "Folder radius").value
             else corner
-        WorkspaceGlass(Modifier.fillMaxSize().clickable(onClick = onOpen), radius, compactFolder = slots.small) {
+        val folderContent: @Composable BoxScope.() -> Unit = {
             repeat(slots.visible) { index ->
                 val goal = slots.icon(index)
                 val rect = if (editing) animateRectAsState(goal, spring(.85f, 510f), label = "Folder preview").value
@@ -522,6 +560,21 @@ fun FolderIcon(
                 AppIcon(entry, (rect.width / density).dp, action, item)
             }
         }
-        if (total > 0) Badge(total, minOf(60.dp, width, height))
+        if (metrics.ios) {
+            IosDesktopGlass(
+                modifier = Modifier.fillMaxSize(),
+                shape = ContinuousRoundedRectangle(radius),
+                kind = IosGlass.Folder,
+                contentAlignment = Alignment.TopStart,
+                onClick = onOpen,
+                content = folderContent,
+            )
+        } else {
+            WorkspaceGlass(Modifier.fillMaxSize().clickable(onClick = onOpen), radius, compactFolder = slots.small, content = folderContent)
+        }
+        if (total > 0) {
+            if (metrics.ios) IosNotificationBadge(total, minOf(60.dp, width, height))
+            else Badge(total, minOf(60.dp, width, height))
+        }
     }
 }
