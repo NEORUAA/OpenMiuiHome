@@ -62,6 +62,7 @@ import com.miui.home.model.*
 import com.miui.home.theme.ios.IosAppLibraryPage
 import com.miui.home.theme.ios.IosEditOverlayBar
 import com.miui.home.theme.ios.iosEditCaptureHeight
+import com.miui.home.theme.ios.iosEditSamplesWorkspace
 import com.miui.home.theme.ios.IosRemovalDialog
 import com.miui.home.theme.ios.IosSpotlight
 import com.miui.home.theme.ios.rememberIosSearchMotion
@@ -686,7 +687,8 @@ private fun WorkspaceSurface(
         ui.panel != Panel.WIDGETS && showingFolder == null
     val fullScene = metrics.ios && (ui.menuAnchor != null || showingFolder != null ||
         stackPanel != null || showingSearch || ui.pendingRemoval != null)
-    val scene = if (editBar || fullScene) {
+    val editCapture = editBar && (ui.draggingId != null || ui.resizing != null || iosEditSamplesWorkspace(metrics))
+    val scene = if (editCapture || fullScene) {
         // Avoid replaying every animated icon and widget into the two small toolbar lenses.
         rememberIosScene(filteredWallpaper, if (fullScene) Dp.Unspecified else iosEditCaptureHeight(metrics))
     } else null
@@ -889,7 +891,7 @@ private fun WorkspaceSurface(
         }
         if (metrics.ios) {
             if (editBar) {
-                WithIosScene(scene) { IosEditOverlayBar(ui) }
+                WithIosScene(scene ?: filteredWallpaper) { IosEditOverlayBar(ui) }
             }
         } else {
             EditLayer(showEditPanel && ui.panel != Panel.PAGES, metrics, state.durationScale) {

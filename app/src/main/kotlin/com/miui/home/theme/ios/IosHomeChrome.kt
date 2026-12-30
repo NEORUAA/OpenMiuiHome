@@ -552,6 +552,20 @@ internal fun IosEditRemoveBadge(
 
 private const val EditBarTop = 10f
 private const val EditTargetHeight = 44f
+private const val EditButtonHeight = 26f
+
+/** The capture reserve is larger than the lens footprint. The first remove badge can sit
+ * inside that reserve while every visible sample still lands above the moving workspace. */
+internal fun iosEditSamplesWorkspace(metrics: Geometry): Boolean {
+    val grid = metrics.iosMetrics ?: return true
+    if (metrics.tablet) return true
+    val height = EditButtonHeight * metrics.unit / metrics.density
+    val lens = IosGlass.Search.optics(height, dark = true)
+    val bottom = (EditBarTop + (EditTargetHeight + EditButtonHeight) * .5f) * metrics.unit
+    // Allow the full deflection, three blur radii and two half-resolution texels.
+    val reach = bottom + (lens.amount + 3f * lens.radius) * metrics.density + 4f
+    return reach >= grid.firstIconTop - 10f * metrics.density
+}
 
 // Cover both touch targets and the 24 dp source padding used by nativeControlGlass.
 internal fun iosEditCaptureHeight(metrics: Geometry) =
@@ -585,7 +599,7 @@ internal fun IosEditOverlayBar(
     val metrics = ui.geometry
     val unit = metrics.unit / metrics.density
     val target = Modifier.size((64f * unit).dp, (EditTargetHeight * unit).dp)
-    val button = Modifier.size((64f * unit).dp, (26f * unit).dp)
+    val button = Modifier.size((64f * unit).dp, (EditButtonHeight * unit).dp)
     Row(
         modifier = modifier.fillMaxWidth().padding(
             start = (25f * unit).dp, end = (25f * unit).dp, top = (EditBarTop * unit).dp,
