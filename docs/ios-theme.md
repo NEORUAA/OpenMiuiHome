@@ -2,6 +2,8 @@
 
 Home settings offers `miuix` (the default) and `iOS`. Both builds use the same appearance preference. Glasmio provides glass, controls and navigation on phones and tablets.
 
+This implementation under `theme/ios/` also serves as the reference pattern for integrating optional third-party themes or extensions without altering the default HyperOS launcher architecture (see [AGENTS.md](../AGENTS.md)).
+
 ## Build from source
 
 Gradle includes a sibling checkout of `NEORUAA/Glasmio` at `../Glasmio` by default. CI checks out its default branch on each run and installs Android SDK Platform 37.1, Platform 37.2, Build Tools 37.0.0, NDK 27.1.12297006, and CMake 3.22.1. To use a different local checkout, set `glasmio.sourceDir` in `local.properties` or pass the absolute path to Gradle.
@@ -11,7 +13,7 @@ Gradle includes a sibling checkout of `NEORUAA/Glasmio` at `../Glasmio` by defau
     :app:testSystemDebugUnitTest :app:compileStandaloneDebugKotlin :app:assembleSystemRelease
 ```
 
-Record the Glasmio revision when comparing renderings across builds. The explicit `-Pglasmio.source=false` path resolves published packages at `glasmio.version` and requires a release with the APIs used by this branch.
+Record the Glasmio revision when comparing renderings across builds. The explicit `-Pglasmio.source=false` path resolves published packages at `glasmio.version` and requires a release with the APIs used by this repository.
 
 ## Layout ownership
 
