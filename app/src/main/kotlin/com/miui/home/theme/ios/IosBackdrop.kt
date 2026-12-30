@@ -14,11 +14,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -217,7 +220,11 @@ internal fun Modifier.iosGlassHighlight(shape: Shape, clipContent: Boolean = tru
  * `WallpaperSample` (Folder / App Library / Overview blur) reuses the exact same backing layer
  * without allocating or redrawing a second wallpaper backdrop.
  */
-internal val LocalIosWallpaperLayer = staticCompositionLocalOf<GraphicsLayer?> { null }
+internal class IosWallpaperSource(val layer: GraphicsLayer) {
+    var covered by mutableStateOf<State<Boolean>?>(null)
+}
+
+internal val LocalIosWallpaper = staticCompositionLocalOf<IosWallpaperSource?> { null }
 internal val LocalIosPillLuminance = compositionLocalOf<BackdropLuminance?> { null }
 
 /** Window type 2997 floats above another task. SurfaceFlinger owns the live underlay,
@@ -309,6 +316,7 @@ internal fun IosWallpaperBackdropHost(
         ),
     ) {
         val backdrop = rememberStaticLayerBackdrop()
+        val wallpaper = remember(backdrop) { IosWallpaperSource(backdrop.graphicsLayer) }
         // The resting pill covers a fixed wallpaper region. Invalidate its sample only when
         // the wallpaper or display configuration changes, even if the pager disposes the Dock.
         val pillLuminance = if (wallpaperImage != null) {
@@ -319,6 +327,11 @@ internal fun IosWallpaperBackdropHost(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer {
+                            // The filter already draws this opaque source. Keep it recorded for
+                            // the glass and the Assistant without a second full-screen blend.
+                            alpha = if (wallpaper.covered?.value == true) 0f else 1f
+                        }
                         .layerBackdrop(backdrop, reuseContent = true)
                         .trackBackdropPosition(backdrop),
                 ) {
@@ -338,7 +351,7 @@ internal fun IosWallpaperBackdropHost(
                 CompositionLocalProvider(
                     LocalIosAppearance provides true,
                     LocalArtworkHighlights provides remember { ArtworkHighlights() },
-                    LocalIosWallpaperLayer provides if (wallpaperImage != null) backdrop.graphicsLayer else null,
+                    LocalIosWallpaper provides wallpaper.takeIf { wallpaperImage != null },
                     LocalIosPillLuminance provides pillLuminance,
                 ) {
                     content()
@@ -361,7 +374,7 @@ internal fun Modifier.iosAssistantHomeSlice(launcher: Launcher, assistant: Assis
         derivedStateOf { assistant.progress > 0f && assistant.progress < 1f }
     }
     if (!sliding || assistant.blurMode == AssistantOverlay.Blur.NONE) return this
-    val wallpaper = LocalIosWallpaperLayer.current ?: return this
+    val wallpaper = LocalIosWallpaper.current?.layer ?: return this
     val foreground = rememberLayerBackdrop()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     LifecycleStartEffect(launcher, wallpaper, rtl) {
@@ -441,9 +454,17 @@ internal fun Modifier.iosSceneBlur(
 /** Modal glass samples the rendered icons as well as the wallpaper, outside its own layer. */
 @SuppressLint("RestrictedApi")
 @Composable
-internal fun rememberIosScene(underlay: IosScene? = null, captureHeight: Dp = Dp.Unspecified): IosScene {
+internal fun rememberIosScene(
+    underlay: IosScene? = null,
+    captureHeight: Dp = Dp.Unspecified,
+    opaque: State<Boolean>? = null,
+): IosScene {
     val icons = rememberLayerBackdrop()
-    val backdrop = rememberSharedGlassBackdrop(underlay?.backdrop ?: LocalGlassBackdrop.current, icons)
+    val base = underlay?.backdrop ?: LocalGlassBackdrop.current
+    val visibleBase = if (opaque == null) base else rememberBackdrop(base) { drawBase ->
+        if (!opaque.value) drawBase()
+    }
+    val backdrop = rememberSharedGlassBackdrop(visibleBase, icons)
     return remember(icons, backdrop, captureHeight) {
         val capture = Modifier.conditionalLayerBackdrop(
             icons, captureEnabled = true, maxCaptureHeight = captureHeight, reuseContent = true,

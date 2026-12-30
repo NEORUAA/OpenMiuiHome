@@ -85,7 +85,7 @@ import com.miui.home.theme.ios.WithDockLibrary
 import com.miui.home.theme.ios.WithFolderScene
 import com.miui.home.theme.ios.WithIosScene
 import com.miui.home.theme.ios.WithIosEditMotion
-import com.miui.home.theme.ios.LocalIosWallpaperLayer
+import com.miui.home.theme.ios.LocalIosWallpaper
 import com.miui.home.theme.ios.IosHomeGestureBar
 import com.miui.home.widget.currentTime
 import com.miui.home.widget.currentWeather
@@ -625,8 +625,8 @@ private fun WorkspaceSurface(
     }
 
     val wallpaper = LocalGlassBackdrop.current
-    val iosWallpaperLayer = LocalIosWallpaperLayer.current
-    val wallpaperLayer = if (metrics.ios) iosWallpaperLayer else wallpaper?.graphicsLayer
+    val iosWallpaper = LocalIosWallpaper.current
+    val wallpaperLayer = if (metrics.ios) iosWallpaper?.layer else wallpaper?.graphicsLayer
     val wallpaperState by ui.home.wallpaperPalette.colors.collectAsStateWithLifecycle()
     // The wallpaper service keeps texBlur at 76 for its blur effect. Scene
     // animations only own the additional blur above this resting level.
@@ -648,13 +648,22 @@ private fun WorkspaceSurface(
         }
         maxOf(restingBlur, overlayBlur, transition)
     }
-    val filteredWallpaper = if (metrics.ios) rememberIosScene() else null
+    val covered = if (metrics.ios && iosWallpaper != null) {
+        val radius by rememberUpdatedState(wallpaperRadius)
+        val opaque = remember { derivedStateOf { radius() > 0f } }
+        DisposableEffect(iosWallpaper) {
+            iosWallpaper.covered = opaque
+            onDispose { iosWallpaper.covered = null }
+        }
+        opaque
+    } else null
+    val filteredWallpaper = if (metrics.ios) rememberIosScene(opaque = covered) else null
     val wallpaperEffect: @Composable () -> Unit = {
         if (metrics.ios && wallpaperLayer != null) {
             // Sample one opaque, already zoomed wallpaper. Mixing two different crop rectangles
             // during the first few blur frames gives high-contrast edges a second outline.
             Spacer(Modifier.fillMaxSize().drawWithContent {
-                if (wallpaperRadius() > 0f) drawContent()
+                if (covered?.value == true) drawContent()
             }.iosSceneBlur(wallpaperRadius).drawBehind {
                 val zoom = 1f + .05f * maxOf(libraryProgress, spotlight?.blur ?: 0f)
                 if (!wallpaperLayer.isReleased && wallpaperLayer.size.width > 0) {
