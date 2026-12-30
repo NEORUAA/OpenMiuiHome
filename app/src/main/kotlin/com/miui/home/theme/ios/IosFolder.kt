@@ -192,10 +192,10 @@ internal fun IosFolderSurface(
     val density = metrics.density
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
-    val source = remember(folder.id, folder.cell, metrics.size, metrics.iosMetrics) {
+    val source = remember(folder.id, folder.cell, metrics.size, metrics.iosMetrics, rtl) {
         val slot = ui.workspaceBounds(folder)
         (slot ?: ui.bounds[folder.id])?.takeIf { !it.isEmpty }
-            ?: metrics.desktopBounds(folder, metrics.showLabel(folder))
+            ?: metrics.mirrorIosBounds(metrics.desktopBounds(folder, metrics.showLabel(folder)))
     }
     val sourceWidthDp = (source.width / density).dp
     val sourceHeightDp = (source.height / density).dp

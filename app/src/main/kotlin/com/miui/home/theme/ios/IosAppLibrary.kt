@@ -802,9 +802,8 @@ private fun LibraryPodTransition(
     val flight = presentation.wave?.get(index)
     val dock = requireNotNull(metrics.iosMetrics?.floatingDock)
     val stackIndex = flight?.ordinal?.takeIf { it < 4 } ?: 0
-    val origin = iosLibraryStackFrame(dock.lastIcon, stackIndex)
+    val origin = metrics.mirrorIosBounds(iosLibraryStackFrame(dock.lastIcon, stackIndex))
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val sourceX = if (rtl) metrics.size.width - origin.center.x else origin.center.x
     Box(Modifier.zIndex(-index.toFloat()).onPlaced { holder.layoutOrigin = it.positionInRoot() }) {
         Box(Modifier.graphicsLayer {
             val pan = if (rtl) -presentation.pan else presentation.pan
@@ -818,7 +817,7 @@ private fun LibraryPodTransition(
                 transformOrigin = TransformOrigin(.5f, side * .5f / size.height.coerceAtLeast(1f))
                 scaleX = scale + (1f - scale) * flight.depth
                 scaleY = scaleX
-                translationX = (sourceX - center.x) * (1f - flight.position) + pan * flight.position
+                translationX = (origin.center.x - center.x) * (1f - flight.position) + pan * flight.position
                 translationY = (origin.center.y - center.y) * (1f - flight.depth)
                 alpha = flight.alpha
                 outsets = LayerOutsets(16.dp)

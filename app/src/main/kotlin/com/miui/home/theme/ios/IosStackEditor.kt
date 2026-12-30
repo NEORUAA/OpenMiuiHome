@@ -63,7 +63,7 @@ internal fun iosStackEditorTarget(offset: Float, velocity: Float, step: Float, u
 internal class IosStackEditor(private val metrics: Geometry, stack: Item) {
     private val unit = metrics.unit
     private val pad = metrics.tablet
-    private val source = metrics.desktopBounds(stack, false)
+    private val source = metrics.mirrorIosBounds(metrics.desktopBounds(stack, false))
     private val desktop = requireNotNull(metrics.iosMetrics)
     private val medium = stack.spanX == 4 && stack.spanY <= 2
     private val large = stack.spanX >= 4 || stack.spanY >= 4

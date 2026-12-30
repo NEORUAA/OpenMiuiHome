@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -147,7 +148,7 @@ private fun StackContent(
     val front = state.stackTop(panel.id, members) ?: return
     val metrics = ui.geometry
     val density = metrics.density
-    val origin = metrics.slotBounds(stack, ui.editing)
+    val origin = metrics.mirrorIosBounds(metrics.slotBounds(stack, ui.editing))
     val bounds = metrics.slotBounds(stack, false)
     val width = (bounds.width / density).dp
     val height = (bounds.height / density).dp
@@ -316,9 +317,12 @@ private fun StackContent(
             }
         }
     }
-    Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = panel::close)
-        .scrollable(scroller, Orientation.Vertical, enabled = active == null, reverseDirection = true,
-            flingBehavior = snap)) {
+    Box(
+        Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = panel::close)
+            .scrollable(scroller, Orientation.Vertical, enabled = active == null, reverseDirection = true,
+                flingBehavior = snap),
+        contentAlignment = if (editor != null) AbsoluteAlignment.TopLeft else Alignment.TopStart,
+    ) {
         if (editor != null) editor.Surface(panel, members.size, { scroll }, cards)
         else cards()
     }

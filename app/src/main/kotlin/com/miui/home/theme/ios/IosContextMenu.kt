@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -296,7 +297,7 @@ internal fun IosShortcutMenu(
         if (!visible && ui.appDock != null && ui.menu == null) ui.menuAnchor = null
     }
 
-    val anchorModifier = Modifier.at(rect, metrics).graphicsLayer {
+    val anchorModifier = Modifier.at(metrics.mirrorIosBounds(rect), metrics).graphicsLayer {
         scaleX = liftScale.value
         scaleY = liftScale.value
     }
@@ -344,7 +345,7 @@ internal fun IosShortcutMenu(
         val backdrop = LocalGlassBackdrop.current
 
         Box(
-            modifier = Modifier.layout { measurable, constraints ->
+            modifier = Modifier.align(AbsoluteAlignment.TopLeft).layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
                 val w = placeable.width
                 val h = placeable.height

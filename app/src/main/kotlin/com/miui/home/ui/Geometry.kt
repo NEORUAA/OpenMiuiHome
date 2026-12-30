@@ -14,8 +14,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.miui.home.home
 import com.miui.home.launcher.RelayTask
@@ -99,6 +101,7 @@ class Geometry internal constructor(
     private val navButtons: Boolean = false,
     private val displayRadius: Float = 44f * unit,
     pinned: Int = state.workspace.items.count { it.inDock },
+    private val rtl: Boolean = false,
 ) {
     val grid = state.workspace.grid
     val laptop = state.laptop && !secondary
@@ -272,6 +275,11 @@ class Geometry internal constructor(
         val y = top + item.cell.y * rowHeight
         return Rect(x, y, x + item.spanX * cellWidth, y + item.spanY * rowHeight)
     }
+
+    /** Workspace offsets are start-relative. Window and flight rectangles use screen coordinates. */
+    internal fun mirrorIosBounds(rect: Rect): Rect = if (ios && rtl) {
+        Rect(size.width - rect.right, rect.top, size.width - rect.left, rect.bottom)
+    } else rect
 
     fun slotBounds(item: Item, editing: Boolean): Rect {
         val rect = desktopBounds(item, showLabel(item))
@@ -449,12 +457,13 @@ internal fun rememberGeometry(
     val lineHidden = !secondary && actions.hidden
     val navButtons = !secondary && actions.buttons
     val tablet = remember(context) { context.isLauncherTablet() }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val pinned = if (tablet && state.iosHome) {
         val catalog by context.home.catalog.collectAsStateWithLifecycle()
         rememberVisibleChildren(state, catalog, HOTSEAT).size
     } else 0
     return remember(size, density, unit, status, navigation, lineHidden, navButtons, pinned, state.workspace.grid, state.preferences,
-        secondary, relays, mirror, tablet, recentDock, split) {
+        secondary, relays, mirror, tablet, recentDock, split, rtl) {
         val half = split != null && size.width > size.height
         val pad = if (tablet) TabletDisplay(context.resources.displayMetrics, context.display.mode) else null
         val radius = if (state.iosAppearance && !tablet && !secondary) {
@@ -464,6 +473,6 @@ internal fun rememberGeometry(
         val points = if (tablet && state.iosHome) density.density else unit
         Geometry(size, density.density, status, navigation, state, secondary, points, lineHidden,
             relays, mirror, pad?.icon(state.iconScale, half), recentDock, pad?.small == true, split,
-            pad?.icon(state.iconScale), navButtons, radius, pinned)
+            pad?.icon(state.iconScale), navButtons, radius, pinned, rtl)
     }
 }

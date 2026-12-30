@@ -193,6 +193,13 @@ class IosThemeTest {
         val phone = Workspace(Grid(4, 6, 4))
         val state = HomeState(original, mapOf(Preference.APPEARANCE to "ios"), mapOf("ios:desktop" to phone))
         val pad = state.withIosLayout(landscape)
+        val display = Geometry(IntSize(1133, 744), 1f, 24, 0, pad, padIcon = 68f, rtl = true)
+        val folderSlot = display.slotBounds(pad.workspace.items.first { it.id == 3L }, false)
+        val flight = display.mirrorIosBounds(folderSlot)
+        assertEquals(1133f - folderSlot.right, flight.left, .001f)
+        assertEquals(folderSlot, display.mirrorIosBounds(flight))
+        val accessory = requireNotNull(display.iosMetrics?.floatingDock).lastIcon
+        assertEquals(1133f - accessory.right, display.mirrorIosBounds(accessory).left, .001f)
         assertEquals(1, pad.workspace.items.first { it.id == 3L }.spanX)
         assertEquals(52, pad.workspace.items.first { it.id == 1L }.widgetId)
         val rotated = pad.primaryLayout().withIosLayout(portrait)

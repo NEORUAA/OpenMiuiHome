@@ -245,13 +245,14 @@ class Interactions internal constructor(
             val size = geometry.dockIcon(dock.size)
             val left = (geometry.dockX(index, dock.size) - size / 2f).roundToInt().toFloat()
             val top = (geometry.dockY - size / 2f).roundToInt().toFloat()
-            return Rect(left, top, left + size, top + size)
+            return geometry.mirrorIosBounds(Rect(left, top, left + size, top + size))
         }
         if (!item.onDesktop || item.cell.screen != activePage) return null
         val base = geometry.slotBounds(item, false)
-        val x = base.left.roundToInt() + transitions.pageOrigin - transitions.scrollPixels
+        val x = base.left.roundToInt().toFloat()
         val y = base.top.roundToInt().toFloat()
-        return Rect(x, y, x + base.width.roundToInt(), y + base.height.roundToInt())
+        val slot = geometry.mirrorIosBounds(Rect(x, y, x + base.width.roundToInt(), y + base.height.roundToInt()))
+        return slot.translate(transitions.pageOrigin - transitions.scrollPixels, 0f)
     }
 
     internal fun returnIcon(pkg: String, user: Int, component: android.content.ComponentName?): HomeTransitions.IconTarget? {
