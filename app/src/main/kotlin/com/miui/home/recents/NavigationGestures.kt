@@ -236,10 +236,12 @@ class NavigationGestures(
             service.contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false, assistantSettings)
         }
         assistantSettings.onChange(false)
+        service.home.backHook.start()
         refresh()
     }
 
     fun stop() {
+        service.home.backHook.stop()
         if (observed) {
             service.contentResolver.unregisterContentObserver(settings)
             service.contentResolver.unregisterContentObserver(assistantSettings)
@@ -588,6 +590,15 @@ class NavigationGestures(
             val dock = service.home.appDock
             if (dock?.contains(x, y) == true) return false
             edge = begin(x, y)
+            if ((edge == Edge.LEFT || edge == Edge.RIGHT) &&
+                gestureNavigation &&
+                service.home.backHook.acceptEdgeDown(event, edge == Edge.RIGHT)
+            ) {
+                dock?.hide()
+                switcher.resetHistory()
+                edge = Edge.NONE
+                return false
+            }
             if (edge != Edge.BOTTOM) dock?.hide()
             if (edge != Edge.BOTTOM) switcher.resetHistory()
             if (edge == Edge.ASSISTANT) assistantReset?.cancel()

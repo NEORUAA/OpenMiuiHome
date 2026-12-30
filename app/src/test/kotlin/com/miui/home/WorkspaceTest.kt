@@ -1522,4 +1522,33 @@ class WorkspaceTest {
         assertTrue(motion.overviewSettle(0.1f, initialVelocity = 3f) > motion.overviewSettle(0.1f, initialVelocity = 0f))
         assertTrue(motion.overviewSettle(0.4f, initialVelocity = 0f) > 1f)
     }
+
+    @Test
+    fun parseReturnHomeHandoffValidatesBoundsAndSequence() {
+        val valid = com.miui.home.recents.parseReturnHomeHandoff(
+            enabled = true,
+            taskId = 42,
+            sequence = 5L,
+            lastSequence = 4L,
+            leftX100 = 15900,
+            topX100 = 19920,
+            rightX100 = 119600,
+            bottomX100 = 245680,
+            startWidth = 1220,
+            startHeight = 2656,
+        )
+        assertNotNull(valid)
+        assertEquals(42, valid!!.taskId)
+        assertEquals(5L, valid.sequence)
+        assertEquals(159f, valid.left, 0.001f)
+        assertEquals(199.2f, valid.top, 0.001f)
+        assertEquals(1037f / 1220f, valid.scale, 0.0001f)
+
+        // Disabled, stale sequence, invalid task ID, and inverted/empty bounds are rejected.
+        assertNull(com.miui.home.recents.parseReturnHomeHandoff(false, 42, 6L, 5L, 0, 0, 10000, 10000, 100, 100))
+        assertNull(com.miui.home.recents.parseReturnHomeHandoff(true, 42, 5L, 5L, 0, 0, 10000, 10000, 100, 100))
+        assertNull(com.miui.home.recents.parseReturnHomeHandoff(true, -1, 6L, 5L, 0, 0, 10000, 10000, 100, 100))
+        assertNull(com.miui.home.recents.parseReturnHomeHandoff(true, 42, 6L, 5L, 5000, 0, 5000, 10000, 100, 100))
+        assertNull(com.miui.home.recents.parseReturnHomeHandoff(true, 42, 6L, 5L, 0, 0, 10000, 10000, 0, 100))
+    }
 }

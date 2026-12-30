@@ -83,12 +83,17 @@ class HomeTransitions(private val app: HomeApplication) {
         fun parkReturn(ready: (() -> Unit)? = null): Boolean
     }
 
-    private class Transfer(val sample: WindowSample, val started: Long)
+    private class Transfer(val sample: WindowSample, val started: Long, val ttlMs: Long, val fromBackHook: Boolean)
 
-    private fun preserve(taskId: Int, sample: WindowSample) {
-        val transfer = Transfer(sample, SystemClock.uptimeMillis())
+    internal fun preserve(taskId: Int, sample: WindowSample, ttlMs: Long = 250L, fromBackHook: Boolean = false) {
+        val transfer = Transfer(sample, SystemClock.uptimeMillis(), ttlMs, fromBackHook)
         transfers[taskId] = transfer
-        handler.postDelayed({ transfers.remove(taskId, transfer) }, 250L)
+        handler.postDelayed({ transfers.remove(taskId, transfer) }, ttlMs)
+    }
+
+    internal fun isBackHookTransfer(taskId: Int): Boolean {
+        val transfer = transfers[taskId] ?: return false
+        return transfer.fromBackHook && SystemClock.uptimeMillis() - transfer.started <= transfer.ttlMs
     }
 
     internal fun beginRecents(token: IBinder) {
@@ -105,7 +110,7 @@ class HomeTransitions(private val app: HomeApplication) {
         val returning = motion.reclaim(taskId)
         val transfer = transfers.remove(taskId)
         if (returning != null || transfer == null) return returning
-        return transfer.sample.takeIf { SystemClock.uptimeMillis() - transfer.started <= 250L }
+        return transfer.sample.takeIf { SystemClock.uptimeMillis() - transfer.started <= transfer.ttlMs }
     }
 
 

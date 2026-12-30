@@ -301,6 +301,15 @@ private fun WorkspaceSurface(
     val searchCount = activity.searchEvents
     val workCount = activity.workEvents
     val editCount = activity.editEvents
+    if (activity.primary) {
+        val surface = com.miui.home.recents.LauncherSurfaceState(
+            drawer = ui.showingDrawer,
+            folder = ui.folderId != null,
+            editing = editing,
+            homeSurface = ui.canGoBack || gridPreview || overlay?.active == true,
+        )
+        LaunchedEffect(surface) { ui.home.backHook.updateSurfaceState(surface) }
+    }
     if (state.laptop && activity.primary) {
         DisposableEffect(activity) {
             ui.home.desktopWindows.observe(true)

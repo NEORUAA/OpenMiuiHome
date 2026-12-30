@@ -80,6 +80,7 @@ val Context.home: HomeApplication get() = applicationContext as HomeApplication
 class HomeApplication : Application() {
     private val systemPreferences by lazy { SystemPreferences(this) }
     val transitions by lazy { HomeTransitions(this) }
+    internal val backHook by lazy { com.miui.home.recents.BackHookBridge(this) }
     val systemUi by lazy { SystemUiConnection(this) }
     val navigationActions by lazy { NavigationActions(this) }
     val wallpaperMotion by lazy { WallpaperMotion(this) }

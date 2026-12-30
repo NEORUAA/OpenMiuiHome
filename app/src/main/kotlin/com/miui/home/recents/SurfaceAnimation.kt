@@ -99,12 +99,19 @@ internal class SurfaceAnimation private constructor(
         val adjust = type.getMethod("adjustSFAnimation", surface, FloatArray::class.java, integer, integer)
         val stop = type.getMethod("stopSFAnimation", surface, integer)
         val observe = type.getMethod("getSFAnimationParams", surface, IntArray::class.java)
+        val relativeLayer = runCatching {
+            type.getMethod("setRelativeLayer", surface, surface, integer)
+        }.getOrNull()
     }
 
     private val crop = Rect()
     private val corners = SurfaceCorners()
     private val scroll = floatArrayOf(-1f, 0f, -1f, 0f)
     private var animationId = 0
+    private var iconAnimated = false
+    private var overlayIcon = false
+    private var iconElevated = false
+    private var overlayTx: SurfaceControl.Transaction? = null
     private var released = false
     private var onFrame: ((WindowSample) -> Unit)? = null
     private var onEnd: (() -> Unit)? = null
@@ -138,10 +145,13 @@ internal class SurfaceAnimation private constructor(
         opening: Boolean,
         speed: Float,
         frame: (WindowSample) -> Unit,
+        overlayIcon: Boolean = false,
         complete: () -> Unit,
     ) {
         check(!released)
         animationId = ++nextId
+        this.overlayIcon = overlayIcon && !opening
+        iconAnimated = !this.overlayIcon
         scroll[1] = 0f
         scroll[3] = 0f
         startTime = System.nanoTime()
@@ -151,9 +161,37 @@ internal class SurfaceAnimation private constructor(
         onFrame = frame
         onEnd = complete
         val parameters = surfaceParameters(initial, target, width, opening, speed, height)
-        transaction.setVisibility(window, true).setVisibility(icon, true).setAlpha(icon, 1f)
+        transaction.setVisibility(window, true)
+        if (this.overlayIcon) {
+            if (overlayTx == null) overlayTx = SurfaceControl.Transaction()
+            // Keep the closing icon above the window so an intermediate blur scrim
+            // cannot halo it while the card is still opaque.
+            if (api.relativeLayer != null) {
+                api.relativeLayer.invoke(transaction, icon, window, 1)
+                iconElevated = true
+            }
+            placeOverlayIcon(transaction, initial.pose)
+        } else {
+            overlayTx?.close()
+            overlayTx = null
+            if (iconElevated) {
+                transaction.setLayer(icon, Int.MAX_VALUE)
+                iconElevated = false
+            }
+            transaction.setVisibility(icon, true).setAlpha(icon, 1f)
+        }
+        if (BuildConfig.DEBUG) {
+            val from = initial.pose
+            Log.d(TAG, "Start anim $animationId open=$opening overlay=${this.overlayIcon} " +
+                "from=(${from.width.toInt()}x${from.height.toInt()} cx=${from.x.toInt()} cy=${from.y.toInt()} " +
+                "r=${from.radius.toInt()} a=${from.alpha}) " +
+                "to=(${target.width.toInt()}x${target.height.toInt()} cx=${target.x.toInt()} cy=${target.y.toInt()}) " +
+                "icon=${width}x${height}")
+        }
         api.start.invoke(transaction, window, parameters, APP, callback, main, progress, animationId)
-        api.start.invoke(transaction, icon, parameters, ICON, null, main, progress, animationId)
+        if (iconAnimated) {
+            api.start.invoke(transaction, icon, parameters, ICON, null, main, progress, animationId)
+        }
         transaction.apply()
         api.observe.invoke(transaction, window, properties)
         transaction.apply()
@@ -185,6 +223,12 @@ internal class SurfaceAnimation private constructor(
             Log.d(TAG, "Animation $animationId frame=$frameCount t=${(System.nanoTime() - startTime) / 1000000L} " +
                 "w=${pose.width} h=${pose.height} r=${pose.radius} a=${pose.alpha}")
         }
+        if (overlayIcon && !released && icon.isValid) {
+            overlayTx?.let { tx ->
+                placeOverlayIcon(tx, pose, scroll[1], scroll[3])
+                tx.apply()
+            }
+        }
         onFrame?.invoke(value)
     }
 
@@ -203,20 +247,39 @@ internal class SurfaceAnimation private constructor(
         scroll[1] = offset.x
         scroll[3] = offset.y
         api.adjust.invoke(tx, window, scroll, ADJUST_OFFSET, animationId)
-        api.adjust.invoke(tx, icon, scroll, ADJUST_OFFSET, animationId)
+        if (iconAnimated) api.adjust.invoke(tx, icon, scroll, ADJUST_OFFSET, animationId)
+        else lastFrame?.pose?.let { placeOverlayIcon(tx, it, scroll[1], scroll[3]) }
         return true
     }
 
     fun stop(tx: SurfaceControl.Transaction) {
         if (!running) return
         val id = animationId
+        val stopIcon = iconAnimated
         animationId = 0
+        iconAnimated = false
         onFrame = null
         onEnd = null
         runCatching {
             if (window.isValid) api.stop.invoke(tx, window, id)
-            if (icon.isValid) api.stop.invoke(tx, icon, id)
+            if (stopIcon && icon.isValid) api.stop.invoke(tx, icon, id)
         }.onFailure { Log.w(TAG, "Cannot stop compositor animation", it) }
+    }
+
+    private fun placeOverlayIcon(
+        tx: SurfaceControl.Transaction, pose: WindowPose, offsetX: Float = 0f, offsetY: Float = 0f,
+    ) {
+        val alpha = ((.42f - pose.alpha) / .16f).coerceIn(0f, 1f)
+        val visible = alpha > 0f
+        tx.setVisibility(icon, visible)
+        if (!visible) return
+        val scale = maxOf(pose.width / width, pose.height / height)
+        val left = ((width - pose.width / scale) * .5f).roundToInt()
+        val top = ((height - pose.height / scale) * .5f).roundToInt()
+        crop.set(left, top, width - left, height - top)
+        tx.setScale(icon, scale, scale).setCrop(icon, crop).setAlpha(icon, alpha)
+            .setPosition(icon, pose.x + offsetX - width * scale / 2f, pose.y + offsetY - height * scale / 2f)
+        corners.apply(tx, icon, pose, scale)
     }
 
     fun drag(tx: SurfaceControl.Transaction, pose: WindowPose) {
@@ -237,6 +300,10 @@ internal class SurfaceAnimation private constructor(
         if (released) return
         released = true
         stop(tx)
+        overlayTx?.close()
+        overlayTx = null
+        overlayIcon = false
+        iconElevated = false
         layer.release(tx)
     }
 

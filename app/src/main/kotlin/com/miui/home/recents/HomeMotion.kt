@@ -119,10 +119,53 @@ class HomeMotion {
     private var frameTime = 0L
     private var speed = 1f
     private var sceneBlur by mutableFloatStateOf(0f)
+    private var backHookMask by mutableFloatStateOf(1f)
+    private var backHookStandbyBlur by mutableFloatStateOf(0f)
+    private var backHookPreview by mutableFloatStateOf(0f)
+    private val backHookPreviewTimeout = Runnable { updateBackHookPreview(false, 0f) }
+    private var backHookStartNanos = 0L
+    private var backHookDurationMs = BACK_HOOK_DIM_RELEASE_MS
+    private var backHookRunning = false
+    private var backHookAttached = false
+    private val backHookHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val backHookTimeout = Runnable {
+        if (!backHookAttached) cancelBackHookHandoff()
+    }
+    private val backHookFrame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!backHookRunning) return
+            val elapsedMs = (frameTimeNanos - backHookStartNanos) / 1_000_000f
+            val linear = (elapsedMs / backHookDurationMs).coerceIn(0f, 1f)
+            // Keep combined transmission near 0.64 while scrim.dim fades linearly (0.36 -> 0).
+            val p = linear / (BACK_HOOK_TRANSMISSION + BACK_HOOK_DIM_ALPHA * linear)
+            if (backHookAttached) {
+                backHookMask = p
+                backHookStandbyBlur = 0f
+            } else {
+                backHookStandbyBlur = p
+            }
+            if (linear >= 1f) {
+                backHookRunning = false
+                backHookMask = 1f
+                if (backHookAttached) {
+                    backHookStandbyBlur = 0f
+                } else {
+                    backHookStandbyBlur = 1f
+                    backHookHandler.postDelayed(backHookTimeout, BACK_HOOK_STANDBY_TIMEOUT_MS)
+                }
+            } else {
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+    }
     var scale by mutableFloatStateOf(1f)
         private set
     internal var scrollPixels by mutableFloatStateOf(0f)
-    val blur by derivedStateOf { maxOf(sceneBlur, layers.lastOrNull { it.taskId < 0 }?.amount ?: 0f) }
+    val blur by derivedStateOf {
+        val pv = backHookPreview
+        maxOf(sceneBlur * backHookMask, backHookStandbyBlur, pv,
+            layers.lastOrNull { it.taskId < 0 }?.amount ?: 0f)
+    }
     val taskExpansion by derivedStateOf { layers.lastOrNull { it.task }?.amount ?: 0f }
     val openingTask by derivedStateOf { layers.lastOrNull { it.task }?.taskId }
     val animating get() = layers.isNotEmpty() || sceneBlur != 0f || scale != 1f
@@ -142,8 +185,105 @@ class HomeMotion {
         layer(token).amount = amount.coerceIn(0f, 1f)
     }
 
+    /** Crossfade Home's scene dim in sync with MiuiBackGestureHook's scrim dim release. */
+    internal fun beginBackHookHandoff(attached: Boolean) {
+        if (attached) {
+            backHookAttached = true
+            backHookHandler.removeCallbacks(backHookTimeout)
+        }
+        if (backHookRunning) {
+            if (attached) {
+                backHookMask = backHookStandbyBlur
+                backHookStandbyBlur = 0f
+            }
+            return
+        }
+        if (attached && backHookStandbyBlur > 0f) {
+            backHookMask = 1f
+            backHookStandbyBlur = 0f
+            return
+        }
+        backHookAttached = attached
+        backHookStandbyBlur = 0f
+        backHookMask = if (attached) 0f else 1f
+        // Wait for MiuiBackGestureHook's 16ms reveal delay and ValueAnimator VSync start.
+        val delayMs = if (attached) BACK_HOOK_ATTACH_DELAY_MS else BACK_HOOK_PLACE_DELAY_MS
+        backHookStartNanos = System.nanoTime() + delayMs * 1_000_000L
+        backHookDurationMs = BACK_HOOK_DIM_RELEASE_MS
+        backHookRunning = true
+        Choreographer.getInstance().postFrameCallback(backHookFrame)
+    }
+
+    /** Align SceneBlurLayer's fade to SystemUI's exact monotonic scrim-dim release clock. */
+    internal fun syncBackHookDimRelease(startNanos: Long, durationMs: Float) {
+        // Compensate Compose + RenderThread pipeline lag (~1 frame) so the buffer latches
+        // on the same SurfaceFlinger VSync as SystemUI's direct Transaction.apply().
+        backHookStartNanos = startNanos - BACK_HOOK_RENDER_LEAD_NS
+        backHookDurationMs = durationMs.coerceAtLeast(1f)
+        if (!backHookRunning) {
+            backHookStandbyBlur = 0f
+            if (backHookAttached) backHookMask = 0f
+            backHookRunning = true
+            Choreographer.getInstance().postFrameCallback(backHookFrame)
+        }
+    }
+
+    /** Drive OpenMiuiHome's own blur and scale directly during a predictive back preview. */
+    internal fun updateBackHookPreview(active: Boolean, amount: Float) {
+        backHookHandler.removeCallbacks(backHookPreviewTimeout)
+        if (active) {
+            val clamped = amount.coerceIn(0f, 1f)
+            backHookPreview = clamped
+            if (driver == null) scale = 1f - .15f * clamped
+            backHookHandler.postDelayed(backHookPreviewTimeout, BACK_HOOK_PREVIEW_TIMEOUT_MS)
+            return
+        }
+        val previous = backHookPreview
+        backHookPreview = 0f
+        if (previous > 0f && driver == null) {
+            scene = WorkspaceSpring(previous, false)
+            scene.aim(away = false)
+            frameTime = System.nanoTime()
+            driver = settleFrames
+            Choreographer.getInstance().postFrameCallback(settleFrames)
+        }
+    }
+
+    internal val hasBackHookPreview get() = backHookPreview > 0f
+
+    /** Atomically hand preview blur ownership to WorkspaceSpring at CLOSE start. */
+    internal fun takeBackHookPreview(): Float? {
+        backHookHandler.removeCallbacks(backHookPreviewTimeout)
+        backHookHandler.removeCallbacks(backHookTimeout)
+        if (backHookRunning) {
+            backHookRunning = false
+            Choreographer.getInstance().removeFrameCallback(backHookFrame)
+        }
+        backHookAttached = false
+        backHookMask = 1f
+        backHookStandbyBlur = 0f
+        val current = backHookPreview
+        if (current <= 0f) return null
+        backHookPreview = 0f
+        return current
+    }
+
+    internal fun cancelBackHookHandoff() {
+        backHookHandler.removeCallbacks(backHookTimeout)
+        backHookHandler.removeCallbacks(backHookPreviewTimeout)
+        backHookPreview = 0f
+        if (backHookRunning) {
+            backHookRunning = false
+            Choreographer.getInstance().removeFrameCallback(backHookFrame)
+        }
+        backHookAttached = false
+        backHookMask = 1f
+        backHookStandbyBlur = 0f
+    }
+
     internal fun begin(token: Any, source: WindowSample, away: Boolean, durationScale: Float,
         fromTask: Boolean = false, overview: Boolean = false) {
+        if (away) cancelBackHookHandoff()
         val now = System.nanoTime()
         if (driver === settleFrames) Choreographer.getInstance().removeFrameCallback(settleFrames)
         if (driver == null) {
@@ -265,6 +405,7 @@ class HomeMotion {
     }
 
     fun clearAll() {
+        cancelBackHookHandoff()
         if (driver === settleFrames) {
             Choreographer.getInstance().removeFrameCallback(settleFrames)
             driver = null
@@ -387,5 +528,19 @@ class HomeMotion {
                 }
             }
         }
+    }
+
+    private companion object {
+        // Anchor to System.nanoTime() so Choreographer matches the scrim's dim release window
+        // without double-emitting frame 0 like ValueAnimator does.
+        // Fallback delays for hook builds that do not broadcast return_home_dim_release.
+        const val BACK_HOOK_PLACE_DELAY_MS = 20L
+        const val BACK_HOOK_ATTACH_DELAY_MS = 10L
+        const val BACK_HOOK_RENDER_LEAD_NS = 8_333_333L
+        const val BACK_HOOK_DIM_RELEASE_MS = 24f
+        const val BACK_HOOK_DIM_ALPHA = 0.36f
+        const val BACK_HOOK_TRANSMISSION = 1f - BACK_HOOK_DIM_ALPHA
+        const val BACK_HOOK_STANDBY_TIMEOUT_MS = 180L
+        const val BACK_HOOK_PREVIEW_TIMEOUT_MS = 1500L
     }
 }

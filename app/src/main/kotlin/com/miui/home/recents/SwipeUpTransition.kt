@@ -299,6 +299,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         private var element: SurfaceControl? = null
         private var elementRadius = 0f
         private var inherited: WindowSample? = null
+        private var backHookHandoff = false
         private val dragSpring = SpringMotion(.92, .134)
         private var dragTarget: WindowPose? = null
         private var following: WindowSample? = null
@@ -509,6 +510,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 else app.transitions.iconTarget(taskId, packageName, originUser,
                     runningTask?.baseIntent?.component ?: origin, source)
             icon = anchor?.bounds
+            backHookHandoff = app.transitions.isBackHookTransfer(taskId)
             inherited = app.transitions.inherit(taskId)?.let { rotation?.toDisplay(it) ?: it }
         }
 
@@ -573,6 +575,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     app.transitions.motion.clear(motionKey)
                     motionKey = Any()
                 }
+                backHookHandoff = false
                 history = WindowHistory()
                 lastTarget = null
             }
@@ -1018,6 +1021,11 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         private fun reopen(): Boolean {
             if (BuildConfig.DEBUG) Log.d(TAG, "Reopening closing task $taskId")
             stopAnimator()
+            if (backHookHandoff) {
+                // Do not reuse a SurfaceControl that was elevated above the window.
+                releaseFlight()
+                backHookHandoff = false
+            }
             resuming = true
             destination = Destination.APP
             app.transitions.returning = null
@@ -1107,8 +1115,13 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             }
             val end = target()
             lastTarget = end
-            app.transitions.motion.begin(motionKey, source, !home, speed, fromTask, goal == Destination.OVERVIEW)
-            if (runSurfaceAnimation(source, end, goal, spring, speed)) {
+            val previewBlur = if (home && backHookHandoff) app.transitions.motion.takeBackHookPreview() else null
+            val motionSource = if (previewBlur != null) source.copy(blur = previewBlur) else source
+            if (home && backHookHandoff && previewBlur == null) {
+                app.transitions.motion.beginBackHookHandoff(attached = true)
+            }
+            app.transitions.motion.begin(motionKey, motionSource, !home, speed, fromTask, goal == Destination.OVERVIEW)
+            if (runSurfaceAnimation(motionSource, end, goal, spring, speed, previewOwned = previewBlur != null)) {
                 clearPreview()
                 return
             }
@@ -1170,6 +1183,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             goal: Destination,
             spring: TransitionMotion,
             speed: Float,
+            previewOwned: Boolean = false,
         ): Boolean {
             // SfAnimDelegate.canUseSfMode uses the local driver for rotation.
             if (split != null || statusTarget != null || fromTask || goal == Destination.OVERVIEW) return false
@@ -1202,7 +1216,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 for (wall in wallpapers) if (wall.isValid) tx.setVisibility(wall, true).setAlpha(wall, 1f)
                 tx.setVisibility(home, true).setAlpha(home, 1f)
                 record(source)
-                animation.start(tx, source, end, goal == Destination.APP, speed, ::record) {
+                animation.start(tx, source, end, goal == Destination.APP, speed, ::record,
+                    overlayIcon = goal == Destination.HOME && backHookHandoff && !previewOwned) {
                     if (flight === animation && motionKey === key) {
                         if (goal == Destination.HOME) finishReturn(syncWithWorkspace = true) else complete(goal)
                     }
