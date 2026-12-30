@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Dp
+import com.miui.home.theme.ios.iosClearEdge
+import io.github.neoruaa.glasmio.glass.render.highlight.createFusedArtworkHighlightShader
 
 /** The icon fill and the compositor snapshot use the same antialiased outline.
  * Badges and labels are separate layers and never contribute to the light mask.
@@ -25,13 +27,29 @@ import androidx.compose.ui.unit.Dp
 internal const val ICON_BLOOM_RADIUS = 16f / 67f
 
 @Composable
-internal fun IconImage(bitmap: Bitmap, radius: Dp, modifier: Modifier, bloom: Boolean) {
+internal fun IconImage(
+    bitmap: Bitmap,
+    radius: Dp,
+    modifier: Modifier,
+    bloom: Boolean,
+    iosHighlight: Boolean = false,
+) {
     Spacer(modifier.drawWithCache {
         val corner = minOf(radius.toPx(), size.minDimension * .5f)
-        val outline = continuousPath(size, corner).asAndroidPath()
-        val fill = iconPaint(bitmap, size, corner, bloom)
-        onDrawBehind {
-            drawIntoCanvas { it.nativeCanvas.drawPath(outline, fill) }
+        val fused = if (iosHighlight && !bloom) {
+            createFusedArtworkHighlightShader(bitmap, size, corner, density, iosClearEdge)
+        } else null
+        if (fused != null) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { shader = fused }
+            onDrawBehind {
+                drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
+            }
+        } else {
+            val outline = continuousPath(size, corner).asAndroidPath()
+            val fill = iconPaint(bitmap, size, corner, bloom)
+            onDrawBehind {
+                drawIntoCanvas { it.nativeCanvas.drawPath(outline, fill) }
+            }
         }
     })
 }

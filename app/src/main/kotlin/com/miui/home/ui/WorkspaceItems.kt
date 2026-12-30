@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.pager.PagerState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.capsule.ContinuousCapsule
+import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.RoundedRectangle
 import com.miui.home.R
 import com.miui.home.launcher.badgeKey
@@ -146,7 +147,7 @@ fun HomePage(
         }
         val placement = if (item.isStack) rect.translate(-metrics.cellBounds(item).topLeft) else rect
         val jiggle = if (metrics.ios && !faded && resize == null) Modifier.iosJiggle(item) else Modifier
-        val modifier = Modifier.at(placement, metrics).then(jiggle).itemBounds(ui, item).graphicsLayer {
+        val modifier = Modifier.at(placement, metrics).itemBounds(ui, item).then(jiggle).graphicsLayer {
             val motion = ui.home.transitions.motion
             val covered = if (item.isWidget || item.isAppPair) motion.coversWidget(item.id)
                 else item.type == ItemType.APP && motion.coversIcon(entry?.packageName, item.id)
@@ -270,7 +271,9 @@ internal fun WidgetSurface(
     visible: Boolean = true,
 ) {
     val face = if (ui.geometry.ios && !item.isClock()) {
-        modifier.iosGlassHighlight(RoundedRectangle(workspaceRadius(item, width, height)))
+        val radius = workspaceRadius(item, width, height)
+        val widgetShape = remember(radius) { ContinuousRoundedRectangle(radius) }
+        modifier.iosGlassHighlight(widgetShape)
     } else modifier
     when {
         ui.launcherState.simple && item.isClock() -> SimpleClock(now, weather, face, ui.activity::openPackage)
@@ -420,7 +423,7 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
             val side = (size / metrics.density).dp
             val title = itemTitle(item, entry)
             val jiggle = if (metrics.ios && ui.draggingId != item.id) Modifier.iosJiggle(item) else Modifier
-            val modifier = Modifier.at(rect, metrics).then(jiggle).itemBounds(ui, item)
+            val modifier = Modifier.at(rect, metrics).itemBounds(ui, item).then(jiggle)
                 .graphicsLayer {
                     val covered = ui.home.transitions.motion.coversIcon(entry?.packageName, item.id)
                     alpha = if (covered || ui.draggingId == item.id || ui.menuAnchor?.id == item.id || expandedFolder == item.id) 0f else 1f

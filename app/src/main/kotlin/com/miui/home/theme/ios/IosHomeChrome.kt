@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -160,9 +161,13 @@ internal fun IosDockPlatter(
     val radiusDp = (ios.dockCornerRadius / metrics.density).dp
     val dockShape = remember(radiusDp) { ContinuousRoundedRectangle(radiusDp) }
     IosDesktopGlass(
-        modifier = modifier.at(ios.dockRect, metrics),
+        modifier = modifier.at(ios.dockRect, metrics).graphicsLayer {
+            // Cache the stationary Dock glass + vibrant highlight together across page swipes & edit mode.
+            compositingStrategy = CompositingStrategy.Offscreen
+        },
         shape = dockShape,
         kind = IosGlass.Dock,
+        clipForeground = false,
     )
 }
 
@@ -533,9 +538,16 @@ internal fun IosEditRemoveBadge(
     IosDesktopGlass(
         modifier = modifier
             .size(26.dp)
+            .graphicsLayer {
+                // Retain the stationary CloseBox glass + ColorBurn knockout + highlight as one
+                // cached texture across 120Hz edit-mode jiggle frames, invalidating automatically
+                // when page swipes move the badge over the wallpaper.
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
             .semantics { contentDescription = label },
         shape = ContinuousCapsule,
         kind = IosGlass.CloseBox,
+        clipForeground = false,
         onClick = onRemove,
     ) {
         // SBHomeScreenMaterialView draws the knockout over a legibility plate.
@@ -610,13 +622,13 @@ internal fun IosEditOverlayBar(
         if (onAdd == null) Spacer(target)
         else Box(target.clickable(interactionSource = null, indication = null, onClick = onAdd),
             contentAlignment = Alignment.Center) {
-            IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search) {
+            IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search, clipForeground = false) {
                 SfIcon("plus", stringResource(R.string.ios_add_widget), size = (15f * unit).dp, tint = ink)
             }
         }
         Box(target.clickable(interactionSource = null, indication = null, onClick = onDone),
             contentAlignment = Alignment.Center) {
-            IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search) {
+            IosDesktopGlass(button, ContinuousCapsule, IosGlass.Search, clipForeground = false) {
                 SfIcon("checkmark", stringResource(R.string.ios_done), size = (15f * unit).dp, tint = ink)
             }
         }

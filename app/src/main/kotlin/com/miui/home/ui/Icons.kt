@@ -272,18 +272,21 @@ fun AppIcon(
     }.value
     val ios = LocalIosAppearance.current
     val corner = if (large == null) size * (if (ios) IOS_ICON_CORNER_RATIO else ICON_BLOOM_RADIUS) else workspaceRadius(large, size, size)
-    val shape = remember(corner) { RoundedRectangle(corner) }
+    val shape = remember(corner, ios) { if (ios) ContinuousRoundedRectangle(corner) else RoundedRectangle(corner) }
     Box(modifier.size(size)) {
         val image = bitmap
-        // IconImage already fills the continuous path. Only unmasked artwork needs
-        // a second clip around its rectangular image.
-        val face = if (ios) Modifier.fillMaxSize().iosGlassHighlight(shape, clipContent = artwork?.masked == false)
+        val fusedIconHighlight = ios && artwork == null && image != null && android.os.Build.VERSION.SDK_INT >= 36
+        // IconImage already fills the continuous path. On API 36+ iOS icons fuse the continuous
+        // SDF coverage and clearEdge vibrant highlight into one shader pass (zero path clip or
+        // RuntimeXfermode dst-read barrier). Unmasked artwork and pre-36 keep the two-pass highlight.
+        val face = if (ios && !fusedIconHighlight) Modifier.fillMaxSize().iosGlassHighlight(shape, clipContent = artwork?.masked == false)
             else Modifier.fillMaxSize()
         when {
             artwork != null && !artwork.masked -> Image(
                 artwork.image.asImageBitmap(), null, face, contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
             )
-            image != null -> IconImage(image, corner, face, !ios && item != null && LocalWorkspaceMaterial.current.glass)
+            image != null -> IconImage(image, corner, face, !ios && item != null && LocalWorkspaceMaterial.current.glass,
+                iosHighlight = fusedIconHighlight)
             else -> Box(
                 face.background(Color.White.copy(alpha = .42f), shape),
                 contentAlignment = Alignment.Center
