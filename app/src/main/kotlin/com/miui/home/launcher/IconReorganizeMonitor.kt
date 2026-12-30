@@ -84,7 +84,7 @@ internal class DesktopOrganizer(private val app: HomeApplication) {
                 clear()
                 return@withLock
             }
-            app.retainOrganizerWidgets(snapshot.workspace)
+            app.retainOrganizerWidgets(snapshot)
             if (valid()) scheduleClear() else clear()
         }
     }
@@ -101,7 +101,7 @@ internal class DesktopOrganizer(private val app: HomeApplication) {
             val saved = app.database.readBackup(file)
             val target = if (state.layoutOverride != null) saved.savedLayouts[state.layoutOverride] else saved.workspace
             if (state.mode == saved.mode && target != null && state.workspace.grid == target.grid) {
-                app.retainOrganizerWidgets(target)
+                app.retainOrganizerWidgets(saved)
                 return false
             }
         }
@@ -110,7 +110,7 @@ internal class DesktopOrganizer(private val app: HomeApplication) {
         try {
             app.database.backup(staged)
             check(staged.renameTo(file))
-            app.retainOrganizerWidgets(state.workspace)
+            app.retainOrganizerWidgets(state)
         } finally {
             SQLiteDatabase.deleteDatabase(staged)
         }

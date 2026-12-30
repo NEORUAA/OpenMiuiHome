@@ -368,11 +368,12 @@ class HomeApplication : Application() {
             .maxOfOrNull { it.widgetId } ?: 0
     }
 
-    internal fun retainOrganizerWidgets(layout: Workspace?) = synchronized(lock) {
+    internal fun retainOrganizerWidgets(snapshot: HomeState?) = synchronized(lock) {
         val previous = undoWidgets
-        undoWidgets = layout?.items.orEmpty()
-            .filter { it.type == ItemType.WIDGET || it.type == ItemType.MAML }
-            .map { it.copy(icon = null) }
+        undoWidgets = snapshot?.widgetItems()
+            ?.map { it.copy(icon = null) }
+            ?.toList()
+            .orEmpty()
         if (previous.isNotEmpty()) releaseRemovedWidgets(previous, undoWidgets)
     }
 

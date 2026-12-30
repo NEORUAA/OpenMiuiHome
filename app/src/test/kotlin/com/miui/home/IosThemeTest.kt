@@ -890,6 +890,13 @@ class IosThemeTest {
         val preIosSnapshot = HomeState(primary)
         assertEquals(modifiedIos, modifiedIos.restoreOrganization(preIosSnapshot))
 
+        // A widget added only in the themed iOS layout stays owned in the primary-serialized snapshot.
+        val iosOnlyWidget = Item(99L, "Weather", type = ItemType.WIDGET, widgetId = 777, cell = Cell(1L, 0, 1), spanX = 2, spanY = 2)
+        val withIosWidget = iosProjected.copy(workspace = iosProjected.workspace.copy(items = iosProjected.workspace.items + iosOnlyWidget))
+        val serializedSnapshot = withIosWidget.primaryLayout()
+        assertFalse(serializedSnapshot.workspace.items.any { it.widgetId == 777 })
+        assertTrue(serializedSnapshot.ownsWidget(777))
+
         // primaryLayout() degrades safely even if savedLayouts is missing the active mode.
         val orphaned = HomeState(primary, layoutOverride = "ios:desktop", savedLayouts = emptyMap())
         assertEquals(primary, orphaned.primaryLayout().workspace)
