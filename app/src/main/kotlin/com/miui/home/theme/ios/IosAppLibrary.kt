@@ -169,11 +169,11 @@ private fun rememberLibraryContent(ui: Interactions, state: HomeState, catalog: 
     val recentTitle = stringResource(R.string.ios_app_library_recently_added)
     val otherTitle = stringResource(R.string.ios_app_library_other)
 
+    val recentlyAdded = remember(visibleApps) {
+        visibleApps.sortedByDescending { it.firstInstallTime }.take(8)
+    }
     val pods = remember(visibleApps, drawerGroups, suggestionsTitle, recentTitle, otherTitle) {
         val suggestions = visibleApps.take(4)
-        val recentlyAdded = visibleApps
-            .sortedByDescending { it.info.firstInstallTime }
-            .take(8)
         val byKey = visibleApps.associateBy { it.categoryKey }
         val assigned = HashSet<String>(visibleApps.size)
         val categoryPods = drawerGroups.mapNotNull { group ->

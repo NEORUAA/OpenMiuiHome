@@ -44,6 +44,8 @@ data class AppEntry(
     val launcherOrder: Int,
 ) {
     val packageName get() = key.packageName
+    // LauncherActivityInfo may query PackageManager on every read. A new scan replaces the entry.
+    internal val firstInstallTime by lazy { info.firstInstallTime }
     val user get() = info.user
     val userId get() = info.applicationInfo.uid / 100000
     val isDualApp get() = userId == 999
