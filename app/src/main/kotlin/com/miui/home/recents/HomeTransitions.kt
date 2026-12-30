@@ -122,6 +122,7 @@ class HomeTransitions(private val app: HomeApplication) {
 
     private var shell: IBinder? = null
     private var registered: Parcelable? = null
+    private var islandRegistered: Parcelable? = null
     private val available get() = BuildConfig.FLAVOR == "system" &&
         app.checkSelfPermission("android.permission.CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS") == PackageManager.PERMISSION_GRANTED
 
@@ -147,6 +148,12 @@ class HomeTransitions(private val app: HomeApplication) {
             return locateWidget?.invoke(widget.source)
         }
         return locateIcon?.invoke(pkg, user, component)
+    }
+
+    internal fun inheritWidget(taskId: Int, pkg: String, user: Int) {
+        if (widgetTasks[taskId] != null) return
+        val previous = widgetTasks.snapshot().values.lastOrNull { it.pkg == pkg && it.user == user } ?: return
+        widgetTasks.put(taskId, previous)
     }
 
     internal fun finishIconReturns() {
@@ -219,6 +226,16 @@ class HomeTransitions(private val app: HomeApplication) {
                     shell = service
                     registered = remote
                     Log.i(TAG, "Registered home return transition")
+                    if (Build.VERSION.SDK_INT >= 37) {
+                        val islandRemote = remote(Endpoint(null, isIslandOpen = true))
+                        val islandFilter = islandOpenFilter()
+                        islandRemote.javaClass.getMethod("setFilter", islandFilter.javaClass)
+                            .invoke(islandRemote, islandFilter)
+                        if (send(service, REGISTER) { writeTypedObject(islandRemote, 0) }) {
+                            islandRegistered = islandRemote
+                            Log.i(TAG, "Registered island open transition")
+                        }
+                    }
                 }
             }.onFailure { Log.w(TAG, "Home return transition unavailable", it) }
         }
@@ -233,11 +250,19 @@ class HomeTransitions(private val app: HomeApplication) {
         motion.clearAll()
         val service = shell
         val remote = registered
+        val island = islandRegistered
         shell = null
         registered = null
-        if (service != null && remote != null && service.isBinderAlive) {
-            runCatching { send(service, UNREGISTER) { writeTypedObject(remote, 0) } }
-                .onFailure { Log.d(TAG, "Shell already disconnected") }
+        islandRegistered = null
+        if (service != null && service.isBinderAlive) {
+            if (remote != null) {
+                runCatching { send(service, UNREGISTER) { writeTypedObject(remote, 0) } }
+                    .onFailure { Log.d(TAG, "Shell already disconnected") }
+            }
+            if (island != null) {
+                runCatching { send(service, UNREGISTER) { writeTypedObject(island, 0) } }
+                    .onFailure { Log.d(TAG, "Shell already disconnected") }
+            }
         }
     }
 
@@ -265,9 +290,11 @@ class HomeTransitions(private val app: HomeApplication) {
             val launch = endpoint.launch
             val token = SystemClock.elapsedRealtimeNanos()
             runCatching {
-                type.getMethod("setExitToHome", Boolean::class.javaPrimitiveType).invoke(remote, launch == null)
+                type.getMethod("setExitToHome", Boolean::class.javaPrimitiveType)
+                    .invoke(remote, launch == null && !endpoint.isIslandOpen)
                 type.getMethod("setHyperToken", Long::class.javaPrimitiveType).invoke(remote, token)
-                type.getMethod("setRecentRunner", IBinder::class.java).invoke(remote, swipe.remoteRunner(launch, token))
+                type.getMethod("setRecentRunner", IBinder::class.java)
+                    .invoke(remote, swipe.remoteRunner(launch, token, endpoint.isIslandOpen))
                 if (launch != null) {
                     launches[token] = launch
                     handler.postDelayed({ launches.remove(token) }, 2000L)
@@ -291,11 +318,36 @@ class HomeTransitions(private val app: HomeApplication) {
         }
         val home = rule(2, 1, 3)
         requirement.getField("mTopActivity").set(home, ComponentName(app, Launcher::class.java))
-        requirement.getField("mOrder").setInt(home, 1)
+        // Keep order ANY: CLOSE and Dynamic Island element changes precede Home in TransitionInfo.
         val closing = rule(1, 2, 4)
         val requirements = java.lang.reflect.Array.newInstance(requirement, 2)
         java.lang.reflect.Array.set(requirements, 0, home)
         java.lang.reflect.Array.set(requirements, 1, closing)
+        type.getField("mRequirements").set(filter, requirements)
+        return filter as Parcelable
+    }
+
+    private fun islandOpenFilter(): Parcelable {
+        val type = Class.forName("android.window.TransitionFilter")
+        val requirement = Class.forName("android.window.TransitionFilter\$Requirement")
+        val filter = type.getConstructor().newInstance()
+        val notFlags = WindowManager::class.java.getField("KEYGUARD_VISIBILITY_TRANSIT_FLAGS").getInt(null)
+        type.getField("mNotFlags").setInt(filter, notFlags)
+        fun rule(activity: Int, reqFlags: Int, vararg modes: Int): Any {
+            val result = requirement.getConstructor().newInstance()
+            requirement.getField("mActivityType").setInt(result, activity)
+            requirement.getField("mFlags").setInt(result, reqFlags)
+            requirement.getField("mModes").set(result, modes)
+            return result
+        }
+        val opening = rule(1, 0, 1, 3)
+        val home = rule(2, 0, 2, 4)
+        requirement.getField("mTopActivity").set(home, ComponentName(app, Launcher::class.java))
+        val element = rule(0, FLAG_IS_ELEMENT, 1, 3)
+        val requirements = java.lang.reflect.Array.newInstance(requirement, 3)
+        java.lang.reflect.Array.set(requirements, 0, opening)
+        java.lang.reflect.Array.set(requirements, 1, home)
+        java.lang.reflect.Array.set(requirements, 2, element)
         type.getField("mRequirements").set(filter, requirements)
         return filter as Parcelable
     }
@@ -305,6 +357,7 @@ class HomeTransitions(private val app: HomeApplication) {
         val handoff: (() -> Unit)? = null,
         val fromTask: Boolean = false,
         widget: WidgetSnapshot? = null,
+        val isIslandOpen: Boolean = false,
     ) : Binder() {
         val launch = source?.let { LaunchSource(it, fromTask, widget) }
         private val methods = Class.forName("android.window.IRemoteTransition\$Stub")
@@ -388,7 +441,10 @@ class HomeTransitions(private val app: HomeApplication) {
         val index: Int,
         val rotation: Int,
     ) {
+        // During CLOSE transitions, TaskInfo may clear baseActivity/topActivity while keeping origActivity/baseIntent.
         val pkg get() = task.baseActivity?.packageName ?: task.topActivity?.packageName
+            ?: task.origActivity?.packageName ?: task.baseIntent.component?.packageName
+            ?: task.baseIntent.`package`
         val incoming get() = mode == 1 || mode == 3
     }
 
@@ -644,5 +700,6 @@ class HomeTransitions(private val app: HomeApplication) {
         const val REMOTE = "android.window.IRemoteTransition"
         const val REGISTER = 2
         const val UNREGISTER = 3
+        const val FLAG_IS_ELEMENT = Int.MIN_VALUE
     }
 }

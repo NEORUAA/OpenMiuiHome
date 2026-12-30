@@ -24,6 +24,12 @@ internal class AnimationTarget(private val remote: Parcelable) {
     private val type = remote.javaClass
     val leash = type.getField("leash").get(remote) as SurfaceControl
     val bounds = type.getField("screenSpaceBounds").get(remote) as Rect
+    val startBounds: Rect? get() = runCatching {
+        type.getField("startBounds").get(remote) as? Rect
+    }.getOrNull()?.takeUnless { it.isEmpty }
+        ?: runCatching {
+            type.getField("sourceContainerBounds").get(remote) as? Rect
+        }.getOrNull()?.takeUnless { it.isEmpty }
     val displayRotation: Int get() = runCatching {
         val config = type.getField("windowConfiguration").get(remote)
         config.javaClass.getMethod("getRotation").invoke(config) as Int
@@ -36,7 +42,8 @@ internal class AnimationTarget(private val remote: Parcelable) {
     val divider get() = windowType == 2034
     val element = runCatching { type.getField("isElement").getBoolean(remote) }.getOrDefault(false)
     val elementRadius = if (element) runCatching { type.getField("cornerRadius").getFloat(remote) }.getOrDefault(0f) else 0f
-    val component get() = task?.baseActivity ?: task?.topActivity
+    // During CLOSE transitions, TaskInfo may clear baseActivity/topActivity while keeping origActivity/baseIntent.
+    val component get() = task?.baseActivity ?: task?.topActivity ?: task?.origActivity ?: task?.baseIntent?.component
     val home get() = task?.baseIntent?.hasCategory(Intent.CATEGORY_HOME) == true
     val userId get() = runCatching { task!!.javaClass.getField("userId").getInt(task) }
         .getOrDefault(android.os.Process.myUid() / 100000)
