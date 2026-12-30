@@ -1,67 +1,68 @@
-# iOS Appearance Theme (`Glasmio`)
+# iOS appearance
 
-This document summarizes the architecture, implemented subsystems, build configuration, verification status, and follow-up backlog for OpenMiuiHome's secondary **iOS** appearance theme built with [Glasmio](https://github.com/neoruaa/Glasmio).
+Home settings offers `miuix` (the default) and `iOS`. Both builds use the same appearance preference. Glasmio provides glass, controls and navigation on phones and tablets.
 
-## 1. Design Principles & Isolation Boundaries
+## Build from source
 
-- **HyperOS (`miuix`) Default Unchanged**: `Preference.APPEARANCE` defaults to `"miuix"`. When `"miuix"` is active, no Glasmio theme or backdrop host is composed on the launcher surface, and all HyperOS layout, glass, recents, and transition paths run unchanged.
-- **Non-Destructive Switching**: Toggling `Appearance style` between `"miuix"` and `"ios"` never mutates persisted workspace items, coordinates, grid rules, saved layouts, folders, widgets, stacks, or HyperOS-only preferences (`RECENTS`, `SEARCH`, `SPEED`, `FILL`, `LOCK`, `NO_WORD`, etc.).
-- **Dedicated Package**: All iOS-specific UI, geometry, Liquid Glass backdrop wiring, and motion constants live under `app/src/main/kotlin/com/miui/home/theme/ios/`:
-  - `IosBackdrop.kt` — `LocalIosAppearance`, `LocalIosWallpaperLayer`, `IosWallpaperBackdropHost` (`GlasmioTheme` with `GlassAppearance(liquidGlassEnabled = true, adaptiveColorScheme = false)` + single-record `rememberStaticLayerBackdrop()` with `reuseContent = true` unlocking Glasmio's `SharedStaticMipPyramid` so all Clear Liquid Glass surfaces share one GPU mip pyramid and `WallpaperSample` reuses the exact same backing layer with zero redundant wallpaper overdraw or 30 Hz luminance readbacks), and `IosGlassChrome` (`NavigationGlassMaterial.Clear`).
-  - `IosSettings.kt` — Glasmio scaffold (`GlasmioPinnedListPage`, `GlasmioGroupedList`, `GlasmioPreferenceEntry` + `GlasmioPopUpButton`, `GlasmioSwitchPreference`) showing the top `Appearance style` switcher, native iOS Home Screen settings (`Newly Downloaded Apps`, `Notification Badges -> Show in App Library`, `Search -> Show on Home Screen`), and host entries (`Default launcher` on standalone flavor, `About`, `Open source license`).
-  - `IosGeometry.kt` — Phone icon size buckets (`56 / 60 / 64 / 68 dp`), horizontal alignment tying desktop icon columns and multi-cell widgets/folders flush to Dock outer icons, equal left/right/bottom Dock margins in gesture mode, and concentric Dock continuous corner radius.
-  - `IosHomeChrome.kt` — Clear Liquid Glass Dock platter, unified Clear Liquid Glass Search Pill / `GlasmioPageControl` capsule (morphing smoothly in width to hold page dots inside the same glass pill, supporting iOS horizontal drag-scrub across Home pages with selection haptics even starting from the Search pill state), edit-mode jiggle (`±0.4 dp`, `±1.72°`), Clear Liquid Glass close badges (`-`), edit-mode top `+` / `Done` pills, and iOS notification badges.
-  - `IosFolder.kt` — Compact `1×1` Clear Liquid Glass folder icon (`3×3` mini-grid with `folderPreviews` registration) and expanded floaty folder surface (`SBFloatyFolderView` / `SBFolderBackgroundView`: continuous width/height/corner-radius morph at `alpha = 1f` with no stretching or close-fade discontinuity, uniform-scale per-icon flight from closed preview slots with ZERO inner pager/padding clip so only the outer morphing rounded glass card clips both open/close flight and horizontal page swipes, `38 dp` continuous corners, Clear Liquid Glass matching the closed folder, `9 dp` background blur per `folderExpandedBackgroundHome`, `34 sp` editable title above card, balanced `3×3` paged grid, and `GlasmioPageControl` centered in the inner bottom strip). Enlarged desktop folders (`spanX > 1 || spanY > 1`) reuse OpenMiuiHome's original `FolderIcon` / `FolderSlots` implementation styled with `IosGlassChrome(NavigationGlassMaterial.Clear)` and concentric iOS continuous corners (`0.30` ratio for `1×2`/`2×1`, `0.17` for `2×2`+).
-  - `IosAppLibrary.kt` — Rightmost Home Screen page with IO-offloaded usage sorting, full-bleed edge-to-edge scrolling over full-screen `libraryProgress`-driven `30 dp` wallpaper blur + `0.22` dark dim (zero vertical boundary seam during horizontal swipes, cleanly blurred with zero shrunken border when entering App Switcher), floating frosted Clear Liquid Glass Search Bar (`frostRadius = 10 dp`), header-band-only `conditionalLayerBackdrop` + bounded top-strip `saveLayer` fade + `progressiveBlurBackdrop(bodyBackdrop)` (active only while scrolled so resting cost is zero, fading/blurring only scrolled pods/list items without fading or brightening the wallpaper/dim underneath), 2-column frosted Clear Liquid Glass category pods (`Suggestions`, `Recently Added`, `DrawerCategories`, `Other`) with zero-allocation in-place `PodGeometryHolder` tracking and stable skippable callbacks, and draw-phase zero-recomposition `SBHLibraryPodIconZoomAnimator`-aligned expanded category view (`SBHLibraryPodFolderView`: NO glass box behind expanded apps, vertically centered title + 4-column grid in safe area with full-bleed scrolling for large categories, background pods & search bar zoom `1.0 -> 0.80` and fade out, pod glass plate crossfades out during transition, and pod/mini-cluster icons fly with uniform scale from exact slot coordinates into the 4-column grid while overflow icons emerge radially). Vertical gestures on the App Library page are isolated from desktop shade/search interceptors.
-  - `IosWidgetStack.kt` — Vertical cyclic widget stack with Clear Liquid Glass frame, per-frame travel scale (`1 - 46 / W`) and tracking inset (`1 - 6 / W`), and bare trailing-edge vertical floating dots (no glass capsule) rendered outside `captureWidget` so they are never clipped and auto-hide after `800 ms`.
-  - `IosContextMenu.kt` — Dim-only backdrop scrim (no blur on desktop or wallpaper), lifted anchor preview (label hidden), and `GlasmioContextMenu(compact = true)` placed via measured `Modifier.layout` bounds using iOS open/close springs and SF Symbols.
-  - `IosMotion.kt`, `IosGenieModel.kt` & `IosGenieTransition.kt` — Pure iOS 27.2 fluid spring laws (`TransitionMotion`, `WorkspaceSpring`, `WallpaperSpring`, `SurfaceAnimation`), exact 19-spring Genie geometry & analytical oscillator solver (`GenieAnimation`: 18 3×3 vertex springs + 1 progress spring, critically damped `ζ = 1.0`, `0.24 s` open / `0.336 s` close, directional `sqrt` spatial weighting, B/K/T scale & position compensation, `ContourMesh` aspect adaptation, `genieHostViewportForIcon`, and full 19-state velocity-preserving `retarget`), dedicated `THREAD_PRIORITY_DISPLAY` 120 Hz GPU renderer (`HardwareRenderer` + 4-cell 8-triangle barycentric AGSL shader on a dedicated `SurfaceControl` with gesture pre-capture, cold-start transparent-buffer guard & live refresh, atomic commit-gated handoff/release, and automatic `SFAnimation` V3 fallback for secure/landscape/widget windows), and Deck App Switcher (`RecentLayout("ios_deck")`) equations (`0.70` card scale, `centerY = 0.49 * H`, `step = 0.123`, `perspective = 8.5`, `magnification = 1 + depth * 0.12`, `29 dp` header icon, `8 dp` icon-label gap, `10 dp` header-snapshot gap, card shadow & touch press scale `1.03`, hiding HyperOS memory/clear-all chrome on phone).
+Gradle includes a sibling checkout of `NEORUAA/Glasmio` at `../Glasmio` by default. CI checks out its default branch on each run. To use a different local checkout, set `glasmio.sourceDir` in `local.properties` or pass the absolute path to Gradle.
 
-## 2. Host Integration Seams
+```sh
+./gradlew -Pglasmio.sourceDir=/path/to/Glasmio \
+    :app:testSystemDebugUnitTest :app:compileStandaloneDebugKotlin :app:assembleSystemRelease
+```
 
-Minimal guarded seams connect the iOS theme into the host launcher:
+Record the Glasmio revision when comparing renderings across builds. The explicit `-Pglasmio.source=false` path resolves published packages at `glasmio.version` and requires a release with the APIs used by this branch.
 
-- **Preferences**: `Preference.APPEARANCE` (`"appearance_style"`, default `"miuix"`), `Preference.IOS_SHOW_SEARCH` (`"ios_show_home_search"`, default `true`), `Preference.IOS_LIBRARY_BADGES` (`"ios_badges_in_app_library"`, default `false`) in `model/HomeSettings.kt`.
-- **Settings**: Top `GlassDropdownPreference` row in `settings/HomeSettingsActivity.kt` (`miuix` mode), delegating to `IosSettingsHost` when `state.iosAppearance && !state.simple`.
-- **Desktop & Chrome**: `HomeTheme.kt` (wraps in `IosWallpaperBackdropHost` only when `iosActive`, skips redundant miuix wallpaper/`panel` full-screen backdrop double-recording in iOS mode, and routes `WorkspaceGlass` / `WidgetBackground` to Glasmio `IosGlassChrome(NavigationGlassMaterial.Clear)` so every glass widget — `HostedWidget`, `ThemeWidget`, `SystemMaml`, and `SuggestionWidget` — shares unified Clear Liquid Glass), `WallpaperBlur.kt` (`GraphicsLayer` overload so iOS reuses the static wallpaper layer), `Geometry.kt` (computes `IosDesktopMetrics` on phone and aligns multi-cell items + gesture-mode Dock bottom inset), `ContinuousCorners.kt` (`0.26` icon/folder ratio, `0.17` widget/large-folder ratio), `WidgetController.kt`, `ThemeWidget.kt`, `SystemMaml.kt`, `Icons.kt`, `IconLight.kt`, `WorkspaceItems.kt`, `Folders.kt`, `FolderMotion.kt`, `WidgetStack.kt`, `ShortcutMenu.kt`, `Interactions.kt`, and `HomeScreen.kt` (App Library rightmost page, wallpaper blur on App Library swipe, and gesture-bar hiding in gesture navigation mode while preserving 3-button navigation).
-- **Transitions & Recents**: `TransitionMotion.kt`, `SurfaceAnimation.kt`, `HomeMotion.kt`, `HomeTransitions.kt`, `SwipeUpTransition.kt`, `IslandTransition.kt`, `WallpaperMotion.kt`, `OverviewMotion.kt`, `RecentCarousel.kt`, and `RecentsActivity.kt`.
+## Layout ownership
 
-## 3. Dependency & Build Configuration
+`HomeApplication.launcherLayout` selects a projection for supported modes. `HomeState.withIosLayout` restores an existing themed workspace or projects a 4 × 6 phone grid with four Dock slots. Tablets have their own `ios:pad:desktop` and `ios:pad:drawer` workspaces. Rotation maps the 6 × 4 and 4 × 6 grids in both directions. Oversize legacy widgets keep a compatible grid. Stack selection uses the same layout key. `HomeState.primaryLayout` returns the primary workspace for the provider, system preferences and backups.
 
-Glasmio artifacts (`glasmio-core`, `glasmio-glass`, `glasmio-ui`, `glasmio-preference`, `glasmio-scaffold`, `glasmio-icons`) are wired in `app/build.gradle.kts` and `settings.gradle.kts`:
+Use `HomeApplication.layout` when moving icons. Preserve item IDs, container IDs, widget bindings and the other layouts. A canceled drag discards the preview. `IosGeometry` supplies the cell bounds used by the desktop, the folder animator and drop targets.
 
-- **Default / CI**: Resolves `io.github.neoruaa:glasmio-*` (`0.1.7` by default, overrideable via `glasmio.version` in `gradle.properties`).
-- **Local Glasmio Source Checkout (optional)**: Enable Gradle composite build substitution in gitignored `local.properties`:
-  ```properties
-  glasmio.source=true
-  glasmio.sourceDir=/path/to/Glasmio
-  ```
-- **SF Symbol Trimming**: `gradle.properties` configures `glasmio.sfcompose.sourceRoots=app/src/main` and `glasmio.sfcompose.keep=...`. Any dynamically constructed SF Symbol name must be added to `glasmio.sfcompose.keep`.
+## Rendering and input
 
-## 4. Verification Status
+```text
+[Personal Assistant] <-> [Home 1] <-> ... <-> [Home N] <-> [App Library]
+                              [Search / page dots]
+                              [       Dock       ]
+```
 
-### Verified (Build, Unit Tests, and Device Functional Checks)
-- `./gradlew :app:testSystemDebugUnitTest :app:compileStandaloneDebugKotlin :app:assembleSystemRelease` passes with zero warnings, including R8 minification, resource shrinking, and `lintVital`.
-- `IosThemeTest` verifies:
-  - Non-destructive switching `"miuix" -> "ios" -> "miuix"` preserving workspace items, folders, widgets, stacks, and HyperOS preferences.
-  - `IosDesktopMetrics` icon buckets (`60 / 64 / 68 dp`), concentric Dock corner radii, equal left/right/bottom margins in gesture mode, and exact horizontal alignment between desktop columns and Dock icons.
-  - `iosStackWidgetScale` resting, travel, and tracking-inset values.
-  - `RecentLayout("ios_deck")` card scale, vertical center, exponential shift, magnification, title fade, and non-regression of default `"stack"` layout.
-  - Bounded settling of `TransitionMotion`, `WorkspaceSpring`, `WallpaperSpring`, and `surfaceParameters` in iOS mode.
-- Overwrite-installed signed `systemRelease` APK onto a HyperOS phone (`install -r`, preserving user data) and verified via `uiautomator` & `logcat`:
-  - Default `miuix` Home Settings shows top `Appearance style` dropdown defaulting to `miuix` with all HyperOS settings intact.
-  - Switching to `iOS` renders the Glasmio `Home Screen & App Library` settings screen with only the appearance switcher, iOS native Home Screen sections, and `About`.
-  - Desktop columns (`4×7`), widgets, large folders, and Dock icons align horizontally to the pixel (`84 / 370 / 655 / 941 px` on `1224×2912`), and Dock left/right/bottom margins match (`84 px` each to icon edge).
-  - App Library rightmost page renders category pods (`Suggestions`, `Recently Added`, localized categories) with zero runtime exceptions in `logcat`.
-  - Repeatable 14-second `dumpsys gfxinfo` / `meminfo` benchmark covering desktop swipes, App Library scrolling, category pod expand/close, folder open/swipe/close, and app open/close confirmed: **0 janky frames (`0.00%`, down from `3.79%`)**, **0 missed VSync / slow UI thread / slow draw commands**, **95th frame time `73 ms -> 16 ms` (-78%)**, **90th GPU `12 ms -> 8 ms`** (App Library scroll GPU `16 ms -> 8 ms`), **Graphics PSS `96.9 MB -> 65.3 MB` (-32.6%)**, **Total PSS `474.4 MB -> 415.9 MB` (-58.6 MB)**, and **0 idle redraw frames over 4 seconds at rest**.
+- `HomeScreen` places the enabled Assistant and App Library on opposite sides of the phone workspace. The Assistant service provides the live leading page and its scroll callbacks. The Dock and page control travel by the same page fraction. The page dots count Home pages only.
+- `IosBackdrop` records the wallpaper once. When a filter draws an opaque replacement, both the screen and the glass skip the covered copy. `IosDesktopGlass` applies the shape, optical profile and face treatment. The resting search pill samples local luminance and carries the same ink into Spotlight.
+- `IosFolder`, `FolderMotion` and `FolderSlots` share preview placement, folder glass and zoom progress. `WithFolderScene` blends the wallpaper and the moving workspace before applying one lens. The preview maps children by ID, including those on other folder pages.
+- `IosSpotlight` tracks the pull, field bounds and keyboard separately. The field uses a 0.8 damping ratio and 0.47 s response. Its bounds and center can pass the target. The hint and editor each keep their own layout size and scale uniformly. Window focus changes reapply the IME adjustment.
+- `IosAppLibrary` keeps category cards behind the alphabetical results. Its phone search spring uses a 1.0 damping ratio and 0.4698 s response. The backdrop follows the full transition and the results appear over the final 70% of the range.
+- `Interactions` owns the edit hold, second pointer, edge paging and drop. `IosHomeChrome` hides the status bar for editing and keeps the controls in their final positions. The toolbar samples the moving workspace only when its lenses can reach it. The add action uses the host widget picker.
+- `IosWidgetStack` tracks the target member by ID. `IosStackEditor` projects the release velocity onto the nearest widget center and animates the glass aperture.
+- `IosSettings` shares the default Glasmio toolbar across Home, About and License. The page applies its toolbar insets once. Both layouts expose new app placement and App Library badges. Phones expose the Home search pill. Tablets expose large icons, recent apps and the App Library shortcut in the Dock.
 
-### Pending Human Visual & Motion Acceptance
-- Final subjective visual review on hardware of Clear Liquid Glass refraction/contrast across varied light/dark wallpapers, folder open/close zoom feel, expanded App Library pod morph, widget stack vertical swipe + trailing indicator, long-press context menu alignment, app open/close SurfaceFlinger morph alignment, gesture-bar hiding vs 3-button navigation, and Deck App Switcher feel.
+## iPad layout
 
-## 5. Next-Agent Follow-Up Backlog
+```text
+           [      Spotlight      ]
 
-1. **Tablet / Folded-Unfolded Polish**: Currently phone form factor receives full iOS geometry and Deck App Switcher while tablets safely fall back to host `PadTaskGrid` and tablet layout; extend iPadOS-style Dock, grid, and App Switcher grid if requested.
-2. **Edit Stack Modal**: Replicate iOS's `SBHStackConfigurationViewController` modal sheet in Glasmio when tapping "Edit Stack" from an iOS widget stack context menu (currently routes to the host stack editor).
-3. **Interactive Spotlight Pull-Down**: Optionally wire downward swipe on iOS Home Screen pages to a Glasmio Spotlight overlay while keeping status-bar edge pull for notifications/control center.
-4. **App Library Drag-to-Home & Context Menu**: Support long-press context menus and drag-out-to-Home from App Library pods and A-Z list rows.
-5. **CI Verification with Published Glasmio**: Verify `:app:assembleSystemRelease` and `:app:assembleStandaloneRelease` with `glasmio.source=false` once any newer Glasmio APIs used here are published to Maven Central.
+  [Pinned apps] | [Recent apps] [Library]
+                                  |
+                      [ Search App Library ]
+                      [   ] [   ] [   ] [   ]
+```
+
+- `IosPadGeometry` fits pinned apps, recent apps and accessories with one scale. The widget corner radius follows the small widget canvas at every span, including stack editing and window launch. Folders use four columns and four rows.
+- `IosSpotlight` sizes its floating panel to the content up to 600 dp. Its opacity layer includes the entire shadow. App Library uses four columns of categories and six columns in an expanded category.
+- `IosLibraryMotion` drives the Dock presentation. Each visible category moves between its own stack frame and grid cell. Horizontal travel, depth, icon crossfade, search, background and Dock use separate tracks. A horizontal pan can settle back or redirect the wave. The last page continues to follow the pager.
+- The system build can present a floating Dock above another app. `AppDock` and `PadDockWindow` expand the same window for App Library, take keyboard focus and restore the narrow input region on dismissal. SurfaceFlinger supplies the live task blur. Glasmio draws the translucent face and highlights.
+- The Dock and final page share category ordering and icon actions. During a presentation only the visible library handles long presses. Its foreground supplies the menu backdrop. `Geometry.mirrorIosBounds` maps start-relative slots to physical screen coordinates for RTL animations.
+
+## Window transitions
+
+`IosUnlockProjection` supplies the icon and Dock tracks for the host user-present callback. `IosGenieModel` and `IosGenieTransition` provide the icon-to-window animation. `SwipeUpTransition` and `OverviewMotion` own the task surfaces and release destination. The hold haptic commits overview on release. `IosDeckScroll` tracks the touched card and preserves the finger offset during a pan.
+
+The launcher and inline switcher share the gesture bar policy. A separate recents activity or an overview dialog applies the policy to its own window. Three-button navigation keeps the system controls.
+
+On phones, tapping empty space moves the deck out as a group. A bottom swipe follows the selected card, separates its neighbors and returns the card to its icon or the upper-third fallback. `PadTaskGrid` arranges tablet tasks in two rows above the floating Dock.
+
+## Reference work
+
+Compare the SpringBoard and SpringBoardHome state changes, spring settings and material recipes with the corresponding Android code. Use a physical iPhone or iPad for the matching visual reference. Capture the same gesture continuously on Android and compare frame timestamps, bounds, opacity and the final handoff. For unlock motion, pull down Notification Center and dismiss it. Use the visible tablet AVD for layout and interaction checks. Collect frame timing and energy estimates on the physical MIX Flip 2 separately from video capture.
+
+The JVM checks in `IosThemeTest` and `WorkspaceTest` cover geometry, layout projection, drag state, search, stacks and motion. Device checks cover the IME, window ownership, system widget picker, Assistant service and live task surfaces. Keep recordings, device databases, firmware and analysis output outside the repository.
