@@ -9,9 +9,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.Region
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
+import org.json.JSONArray
 import android.os.Handler
 import android.os.Bundle
 import android.os.Looper
@@ -211,6 +213,10 @@ class NavigationGestures(
     private val sidebar = SidebarOverlay(service)
     private var gestureSettings: Job? = null
     private val exclusions = GestureExclusions()
+    @Volatile
+    private var sidebarEnabled = false
+    @Volatile
+    private var sidebarBounds: List<RectF> = emptyList()
     private val shortcuts get() = service.home.navigationActions
     private val accessibility = service.getSystemService<AccessibilityManager>()!!
     private var linePressed = false
@@ -236,6 +242,43 @@ class NavigationGestures(
             assistantSupported = component?.packageName == "com.google.android.googlequicksearchbox" &&
                 Settings.Secure.getInt(service.contentResolver, "google_assist_enable", 1) != 0
         }
+    }
+    private val sidebarSettings = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) {
+            updateSidebarBounds()
+        }
+    }
+
+    private fun updateSidebarBounds() {
+        val resolver = service.contentResolver
+        sidebarEnabled = Settings.Global.getInt(resolver, "dock_switch_status", 0) != 0
+        val raw = Settings.Secure.getString(resolver, "sidebar_bounds").orEmpty()
+        sidebarBounds = if (raw.isBlank()) {
+            emptyList()
+        } else {
+            runCatching {
+                val array = JSONArray(raw)
+                val padX = 12f * service.resources.displayMetrics.density
+                val padY = 8f * service.resources.displayMetrics.density
+                buildList(array.length()) {
+                    for (i in 0 until array.length()) {
+                        val obj = array.optJSONObject(i) ?: continue
+                        val rect = RectF(
+                            obj.optDouble("l", 0.0).toFloat() - padX,
+                            obj.optDouble("t", 0.0).toFloat() - padY,
+                            obj.optDouble("r", 0.0).toFloat() + padX,
+                            obj.optDouble("b", 0.0).toFloat() + padY,
+                        )
+                        if (rect.width() > 0f && rect.height() > 0f) add(rect)
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+
+    private fun insideSidebar(x: Float, y: Float): Boolean {
+        if (!sidebarEnabled) return false
+        return sidebarBounds.any { it.contains(x, y) }
     }
 
     private enum class Edge { NONE, LEFT, RIGHT, BOTTOM, ASSISTANT }
@@ -363,8 +406,11 @@ class NavigationGestures(
         for (key in listOf("assistant", "google_assist_enable")) {
             service.contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false, assistantSettings)
         }
+        service.contentResolver.registerContentObserver(Settings.Global.getUriFor("dock_switch_status"), false, sidebarSettings)
+        service.contentResolver.registerContentObserver(Settings.Secure.getUriFor("sidebar_bounds"), false, sidebarSettings)
         displays?.registerDisplayListener(displayListener, main)
         assistantSettings.onChange(false)
+        updateSidebarBounds()
         refresh()
     }
 
@@ -372,6 +418,7 @@ class NavigationGestures(
         if (observed) {
             service.contentResolver.unregisterContentObserver(settings)
             service.contentResolver.unregisterContentObserver(assistantSettings)
+            service.contentResolver.unregisterContentObserver(sidebarSettings)
             displays?.unregisterDisplayListener(displayListener)
         }
         if (observed) GestureDelayRegion.set(Display.DEFAULT_DISPLAY, null, force = true)
@@ -580,7 +627,7 @@ class NavigationGestures(
             val corner = min(x, displayWidth - x) < 48f * density
             if (corner && assistantSupported && !assistantVisible && flags and 1024L == 0L) return Edge.ASSISTANT
         }
-        if (candidate != Edge.BOTTOM && (exclusions.contains(x, y) || appOwnsGesture() ||
+        if (candidate != Edge.BOTTOM && (exclusions.contains(x, y) || insideSidebar(x, y) || appOwnsGesture() ||
                 service.home.coveringWindows.value.isNotEmpty())) return Edge.NONE
         return candidate
     }
