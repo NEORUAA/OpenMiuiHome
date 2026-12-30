@@ -4,7 +4,7 @@ Home settings offers `miuix` (the default) and `iOS`. Both builds use the same a
 
 ## Build from source
 
-Gradle includes a sibling checkout of `NEORUAA/Glasmio` at `../Glasmio` by default. CI checks out its default branch on each run. To use a different local checkout, set `glasmio.sourceDir` in `local.properties` or pass the absolute path to Gradle.
+Gradle includes a sibling checkout of `NEORUAA/Glasmio` at `../Glasmio` by default. CI checks out its default branch on each run and installs Android SDK Platform 37.1, Platform 37.2, Build Tools 37.0.0, NDK 27.1.12297006, and CMake 3.22.1. To use a different local checkout, set `glasmio.sourceDir` in `local.properties` or pass the absolute path to Gradle.
 
 ```sh
 ./gradlew -Pglasmio.sourceDir=/path/to/Glasmio \
@@ -63,6 +63,6 @@ On phones, tapping empty space moves the deck out as a group. A bottom swipe fol
 
 ## Reference work
 
-Compare the SpringBoard and SpringBoardHome state changes, spring settings and material recipes with the corresponding Android code. Use a physical iPhone or iPad for the matching visual reference. Capture the same gesture continuously on Android and compare frame timestamps, bounds, opacity and the final handoff. For unlock motion, pull down Notification Center and dismiss it. Use the visible tablet AVD for layout and interaction checks. Collect frame timing and energy estimates on the physical MIX Flip 2 separately from video capture.
+Compare the SpringBoard and SpringBoardHome state changes, spring settings and material recipes with the corresponding Android code. Use a physical iPhone or iPad for the matching visual reference. Capture the same gesture continuously on Android and compare frame timestamps, bounds, opacity and the final handoff. For unlock motion, pull down Notification Center and dismiss it. Use a visible tablet AVD for layout and interaction checks, and collect frame timing and energy estimates on a physical high-refresh-rate Android device separately from video capture.
 
 The JVM checks in `IosThemeTest` and `WorkspaceTest` cover geometry, layout projection, drag state, search, stacks and motion. Device checks cover the IME, window ownership, system widget picker, Assistant service and live task surfaces. Keep recordings, device databases, firmware and analysis output outside the repository.
