@@ -54,9 +54,10 @@ internal fun iosStackEditorFrame(origin: StackFrame, time: Float, closing: Boole
 /** SBHStackConfigurationViewController snaps the projected scroll offset to a widget center.
  * A release at 0.05 pt/ms or faster advances even if deceleration stayed in the same slot. */
 internal fun iosStackEditorTarget(offset: Float, velocity: Float, step: Float, unit: Float, last: Int): Int {
+    if (last <= 0 || step <= 0f || !offset.isFinite() || !velocity.isFinite() || !step.isFinite()) return 0
     val current = (offset / step).roundToInt()
     val projected = ((offset + velocity * .099f) / step).roundToInt()
-    val advance = if (projected == current && abs(velocity) >= 50f * unit) sign(velocity).toInt() else 0
+    val advance = if (projected == current && abs(velocity) >= 50f * unit.coerceAtLeast(0f)) sign(velocity).toInt() else 0
     return (projected + advance).coerceIn(0, last)
 }
 
@@ -75,7 +76,7 @@ internal class IosStackEditor(private val metrics: Geometry, stack: Item) {
         else -> 1f
     }
     private val gap = if (pad) desktop.cellWidth - desktop.widgetSide else desktop.rowHeight - desktop.iconSize
-    val step = (source.height + gap) * scale
+    val step = ((source.height + gap) * scale).coerceAtLeast(1f)
     private val outset = when {
         !pad -> 0f
         stack.spanX == 1 && stack.spanY == 1 -> 15f * unit
@@ -121,8 +122,8 @@ internal class IosStackEditor(private val metrics: Geometry, stack: Item) {
         val frame = lerp(source, aperture, progress)
         val density = metrics.density
         val radius = desktop.padWidgetCornerRadius ?: (minOf(source.width, source.height) * IOS_WIDGET_CORNER_RATIO)
-        val concentric = radius * scale + (aperture.width - source.width * scale) * .5f
-        val shape = ContinuousRoundedRectangle(((radius + (concentric - radius) * progress) / density).dp)
+        val concentric = (radius * scale + (aperture.width - source.width * scale) * .5f).coerceAtLeast(0f)
+        val shape = ContinuousRoundedRectangle((((radius + (concentric - radius) * progress) / density).coerceAtLeast(0f)).dp)
         val offset = IntOffset(frame.left.roundToInt(), frame.top.roundToInt())
         IosDesktopGlass(
             Modifier.absoluteOffset { offset }.size((frame.width / density).dp, (frame.height / density).dp),
@@ -139,10 +140,12 @@ internal class IosStackEditor(private val metrics: Geometry, stack: Item) {
             val margin = (if (pad) 14f else if (medium || large) 17f else 10f) * unit
             val indicator = if (rtl) aperture.left - margin else aperture.right + margin
             val selected by remember(count, position) { derivedStateOf { (position() / step).roundToInt().coerceIn(0, count - 1) } }
+            val dotPx = 8f * unit
+            val dotDp = (dotPx / density).dp
             IosStackDots(count, selected, Modifier.absoluteOffset {
-                IntOffset((indicator.coerceIn(8f * unit, width - 8f * unit) - 4f * unit).roundToInt(),
-                    (centerY - (count * 16f - 8f) * .5f * unit).roundToInt())
-            }.graphicsLayer { alpha = panel.frame.opacity }, diameter = 8.dp, gap = 8.dp)
+                IntOffset((indicator.coerceIn(dotPx, (width - dotPx).coerceAtLeast(dotPx)) - dotPx * .5f).roundToInt(),
+                    (centerY - (count * 2f - 1f) * dotPx * .5f).roundToInt())
+            }.graphicsLayer { alpha = panel.frame.opacity }, diameter = dotDp, gap = dotDp)
         }
     }
 }

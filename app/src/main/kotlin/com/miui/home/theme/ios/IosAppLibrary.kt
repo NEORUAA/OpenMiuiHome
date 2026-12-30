@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
@@ -110,7 +111,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.toSize
@@ -226,7 +226,7 @@ private fun LibraryIconFaces(apps: List<AppEntry>, side: Dp) {
     val small = side / 3f
     val step = side - inset * 2 - small
     Box(Modifier.size(side).clearAndSetSemantics {}) {
-        apps.forEachIndexed { index, entry ->
+        apps.take(4).forEachIndexed { index, entry ->
             AppIcon(entry, small, Modifier.offset(inset + step * (index % 2), inset + step * (index / 2)))
         }
     }
@@ -347,6 +347,10 @@ internal fun IosAppLibraryPage(
     var presentedGeometry by remember { mutableStateOf<PodSnapshotGeometry?>(null) }
     val motion = remember { PodMotion() }
     val podGeometries = remember { HashMap<String, PodGeometryHolder>() }
+    LaunchedEffect(pods) {
+        val validIds = pods.mapTo(HashSet(pods.size)) { it.id }
+        podGeometries.keys.retainAll(validIds)
+    }
     LaunchedEffect(expandedPod?.id) {
         val target = expandedPod
         if (target != null) {
@@ -398,7 +402,7 @@ internal fun IosAppLibraryPage(
         }
     }
     if (ui.appDock == null) {
-        BackHandler(enabled = ui.menu == null && (expandedPod != null || searching)) {
+        BackHandler(enabled = activeLibrary && ui.menu == null && (expandedPod != null || searching)) {
             dismissLibraryContent()
         }
     } else {
@@ -437,7 +441,7 @@ internal fun IosAppLibraryPage(
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val desktop = requireNotNull(metrics.iosMetrics)
+    val desktop = metrics.iosMetrics ?: return
     val pad = metrics.tablet
     val largePad = pad && metrics.grid.dockCapacity == 26
     val mini = pad && metrics.grid.dockCapacity == 16
@@ -474,12 +478,15 @@ internal fun IosAppLibraryPage(
 
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val overlay = if (presentation == null) Modifier else {
+        DisposableEffect(presentation) {
+            onDispose { presentation.reset() }
+        }
         val opening = ui.libraryOverlay
         LaunchedEffect(presentation, opening) {
             if (!opening && searching) dismissSearch()
             val layout = snapshotFlow { gridState.layoutInfo }.first { it.viewportSize.height > 0 }
             val displayed = layout.visibleItemsInfo
-            presentation.play(opening, displayed.firstOrNull()?.index ?: 0, displayed.size, state.durationScale)
+            presentation.play(opening, displayed.firstOrNull()?.index ?: 0, displayed.size, state.durationScale.coerceAtLeast(.01f))
         }
         Modifier.clickable(interactionSource = null, indication = null) {
             dismissLibraryContent()
@@ -564,7 +571,7 @@ internal fun IosAppLibraryPage(
                         val holder = remember(pod.id) {
                             podGeometries.getOrPut(pod.id) { PodGeometryHolder() }
                         }
-                        LibraryPodTransition(presentation, index, holder, metrics, podSize, pods.first().apps) { flight ->
+                        LibraryPodTransition(presentation, index, holder, metrics, podSize, pods.firstOrNull()?.apps.orEmpty()) { flight ->
                             IosCategoryPodCard(
                                 ui = ui,
                                 interactive = activeLibrary && presentedPod == null && !showingResults,
@@ -680,6 +687,7 @@ private fun Modifier.librarySearchBackdrop(progress: State<Float>): Modifier {
     val matrix = ColorMatrix()
     var lastBias = Float.NaN
     var lastFilter: ColorFilter? = null
+    val active = derivedStateOf { progress.value > 0f }
     return clearAndSetSemantics {}
         .graphicsLayer {}
         .iosSceneBlur(
@@ -699,6 +707,7 @@ private fun Modifier.librarySearchBackdrop(progress: State<Float>): Modifier {
                 }
             },
             outputScale = { 1f + .05f * progress.value },
+            active = active,
         )
 }
 
@@ -706,6 +715,9 @@ private fun Modifier.librarySearchBackdrop(progress: State<Float>): Modifier {
  * Matches Glasmio's ProgressiveBackdropBlur 0.5x sampling scale (8x fewer shader taps). */
 private fun Modifier.libraryHeaderBlur(height: Dp, searching: Boolean) = drawWithCache {
     val band = IntSize(size.width.roundToInt(), minOf(height.roundToPx(), size.height.roundToInt()))
+    if (band.width <= 0 || band.height <= 0) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+    }
     val reduced = IntSize((band.width * 0.5f).roundToInt().coerceAtLeast(1), (band.height * 0.5f).roundToInt().coerceAtLeast(1))
     val sx = reduced.width.toFloat() / band.width.coerceAtLeast(1)
     val sy = reduced.height.toFloat() / band.height.coerceAtLeast(1)
@@ -778,8 +790,12 @@ private fun IosAppLibrarySearchBar(
                             lineLimits = TextFieldLineLimits.SingleLine,
                         )
                         if (field.text.isNotEmpty()) {
-                            SfIcon("xmark.circle.fill", stringResource(R.string.clear), size = 16.dp,
-                                tint = Color.White.copy(.70f), modifier = Modifier.clickable { field.clearText() })
+                            Box(
+                                modifier = Modifier.size(36.dp).clickable(interactionSource = null, indication = null) { field.clearText() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                SfIcon("xmark.circle.fill", stringResource(R.string.clear), size = 16.dp, tint = Color.White.copy(.70f))
+                            }
                         }
                     }
                 }
@@ -802,12 +818,14 @@ private fun IosAppLibrarySearchBar(
             color = Color.White,
             fontSize = 17.sp,
             maxLines = 1,
-            modifier = Modifier.layout { measurable, constraints ->
-                val button = measurable.measure(constraints)
-                layout((button.width * transition.value).roundToInt(), button.height) {
-                    button.placeRelative(0, 0)
-                }
-            }.graphicsLayer { alpha = transition.value }
+            modifier = Modifier
+                .then(if (!searching) Modifier.clearAndSetSemantics {} else Modifier)
+                .layout { measurable, constraints ->
+                    val button = measurable.measure(constraints)
+                    layout((button.width * transition.value).roundToInt(), button.height) {
+                        button.placeRelative(0, 0)
+                    }
+                }.graphicsLayer { alpha = transition.value }
                 .clickable(enabled = searching, interactionSource = null, indication = null, onClick = onCancel)
                 .padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
         )
@@ -831,7 +849,7 @@ private fun LibraryPodTransition(
         return
     }
     val flight = presentation.wave?.get(index)
-    val dock = requireNotNull(metrics.iosMetrics?.floatingDock)
+    val dock = metrics.iosMetrics?.floatingDock ?: return
     val stackIndex = flight?.ordinal?.takeIf { it < 4 } ?: 0
     val origin = metrics.mirrorIosBounds(iosLibraryStackFrame(dock.lastIcon, stackIndex))
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -890,6 +908,13 @@ private fun IosCategoryPodCard(
     val miniGap = (cellSize * 0.09f).coerceAtLeast(3.dp)
     val miniSize = ((cellSize - miniGap) / 2f).coerceAtLeast(14.dp)
     val hasMore = pod.apps.size > 4
+    SideEffect {
+        if (!hasMore) geometryHolder.cluster = null
+        val limit = if (hasMore) 7 else 4
+        for (i in 0 until geometryHolder.slotRects.size) {
+            if (i >= limit || pod.apps.getOrNull(i) == null) geometryHolder.slotRects[i] = null
+        }
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -898,6 +923,7 @@ private fun IosCategoryPodCard(
         IosDesktopGlass(
             modifier = Modifier
                 .size(podSize)
+                .semantics { contentDescription = pod.title }
                 .then(if (flight != null && flight.ordinal < 4) Modifier.graphicsLayer {
                     alpha = flight.face
                 } else Modifier)
@@ -938,6 +964,7 @@ private fun IosCategoryPodCard(
                         Column(
                             modifier = Modifier
                                 .size(cellSize)
+                                .semantics { contentDescription = pod.title }
                                 .onGloballyPositioned { coords ->
                                     geometryHolder.cluster = Rect(coords.positionInRoot(), coords.size.toSize())
                                 }
@@ -1001,6 +1028,7 @@ private fun PodAppSlot(
     Box(
         modifier = Modifier
             .size(size)
+            .semantics { contentDescription = entry.title }
             .onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
                 onPositioned(b)
@@ -1048,7 +1076,7 @@ private fun IosExpandedPodSurface(
     onDismiss: () -> Unit,
 ) {
     val density = metrics.density
-    val desktop = requireNotNull(metrics.iosMetrics)
+    val desktop = metrics.iosMetrics ?: return
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val pad = metrics.tablet
     val columns = if (pad) 6 else 4
@@ -1075,13 +1103,13 @@ private fun IosExpandedPodSurface(
     val left = (metrics.size.width - cell * columns) * .5f
     val sideMargin = (left.coerceAtLeast(0f) / density).dp
     val titleHeight = 66.dp
-    val firstTop = with(androidx.compose.ui.platform.LocalDensity.current) {
-        val safeTop = statusBarTop.toPx()
-        val safeBottom = metrics.size.height - navBarBottom.toPx()
+    val firstTop = run {
+        val safeTop = statusBarTop.value * density
+        val safeBottom = metrics.size.height - navBarBottom.value * density
         // Center the list and its navigation bar together inside the safe area.
         val listHeight = (rows - 1) * pitch + icon + metrics.caption
-        val inset = (safeBottom - safeTop - listHeight + 114.dp.toPx()) * .5f
-        safeTop + inset.coerceAtLeast(titleHeight.toPx())
+        val inset = (safeBottom - safeTop - listHeight + 114f * density) * .5f
+        safeTop + inset.coerceAtLeast(titleHeight.value * density)
     }
     val cluster = sourceGeometry?.cluster?.takeIf { pod.apps.size > 4 }
     val source = cluster ?: sourceGeometry?.podRect
@@ -1090,8 +1118,13 @@ private fun IosExpandedPodSurface(
         pod.apps.sortedWith(compareBy<AppEntry> { it.initial == '#' }.thenBy { it.initial }.thenBy { it.title.lowercase() })
     }
     val slots = remember(pod, sourceGeometry, cluster) {
-        sourceGeometry?.slotRects.orEmpty().filterKeys { cluster == null || it >= 3 }
-            .mapKeys { (index, _) -> pod.apps[index].key }
+        buildMap {
+            sourceGeometry?.slotRects.orEmpty().forEach { (index, rect) ->
+                if (cluster == null || index >= 3) {
+                    pod.apps.getOrNull(index)?.let { put(it.key, rect) }
+                }
+            }
+        }
     }
     // The distance to the mini-folder determines each icon's delay. The edge
     // leads when opening, the center leads when returning to the library.
@@ -1116,7 +1149,7 @@ private fun IosExpandedPodSurface(
             state = state,
             modifier = Modifier.fillMaxSize().then(if (source != null) Modifier.podAperture(source, motion) else Modifier),
             contentPadding = PaddingValues(start = sideMargin, end = sideMargin,
-                top = (firstTop / density).dp - titleHeight, bottom = navBarBottom + 24.dp),
+                top = ((firstTop / density).dp - titleHeight).coerceAtLeast(0.dp), bottom = navBarBottom + 24.dp),
             userScrollEnabled = opening,
         ) {
             item(key = "heading", span = { GridItemSpan(columns) }) {
@@ -1131,10 +1164,14 @@ private fun IosExpandedPodSurface(
                         .padding(horizontal = ((cell - icon) / 2f / density).dp)
                         .graphicsLayer {
                             alpha = motion.title.value
-                            val start = slots[apps.first().key]?.center ?: origin
-                            val delta = start - centers.first()
-                            translationX = delta.x * (1f - motion.zoom.value)
-                            translationY = delta.y * (1f - motion.zoom.value)
+                            val firstApp = apps.firstOrNull()
+                            val firstCenter = centers.firstOrNull()
+                            if (firstApp != null && firstCenter != null) {
+                                val start = slots[firstApp.key]?.center ?: origin
+                                val delta = start - firstCenter
+                                translationX = delta.x * (1f - motion.zoom.value)
+                                translationY = delta.y * (1f - motion.zoom.value)
+                            }
                         },
                 )
             }
@@ -1246,7 +1283,10 @@ internal fun IosAppResult(
             .clickable(enabled = enabled) { onLaunch(entry, anchor) }
             .drawBehind {
                 val y = size.height - .5f
-                drawLine(Color.White.copy(.22f), Offset(64.dp.toPx(), y), Offset(size.width, y))
+                val inset = 64.dp.toPx()
+                val startX = if (layoutDirection == LayoutDirection.Rtl) 0f else inset
+                val endX = if (layoutDirection == LayoutDirection.Rtl) size.width - inset else size.width
+                drawLine(Color.White.copy(.22f), Offset(startX, y), Offset(endX, y))
             },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),

@@ -762,11 +762,17 @@ private fun WorkspaceSurface(
     val fixedBackdrop = showingFolder != null || showEditPanel
     // Isolate the blurred scene inside its own RenderNode so sibling animations (Recents
     // card panning, Folder interior, Spotlight results) do not re-record the stationary 0.25x blur.
+    val switcherActive = if (deckOpacity != null) remember(deckOpacity, layer, overview, activity.userPresent) {
+        derivedStateOf {
+            iosBackdropRadius() > 0f || deckOpacity.value > 0f || layer.blur > 0f ||
+                overview.homePull > 0f || (activity.userPresent?.opacity ?: 1f) < 0.996f
+        }
+    } else null
     val switcherFilter = if (deckOpacity != null) Modifier.graphicsLayer {}.iosSceneBlur(iosBackdropRadius, opacity = {
         val weight = switcherWeight(deckOpacity.value)
         val opacity = 1f - .4f * weight - .05f * layer.blur * (1f - weight)
         opacity * (activity.userPresent?.opacity ?: 1f)
-    }) else Modifier
+    }, active = switcherActive) else Modifier
     val homeSlice = if (assistantPage && overlay != null && !showTasks) {
         Modifier.iosAssistantHomeSlice(activity, overlay)
     } else Modifier
@@ -781,9 +787,13 @@ private fun WorkspaceSurface(
     }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
         Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.13f * zoom.shade)) })
         val folderOpacity = { 1f - .10f * folderMotion.backdrop }
+        val modalActive = if (metrics.ios) remember(showingFolder, stackPanel, showingSearch) {
+            derivedStateOf { showingFolder != null || stackPanel != null || showingSearch }
+        } else null
         val modalFilter = if (metrics.ios) Modifier.graphicsLayer {}.iosSceneBlur(
             radius = { maxOf(9f * folderFallback(), stackRadius * stackBlur(), 30f * (spotlight?.blur ?: 0f)) },
             opacity = folderOpacity,
+            active = modalActive,
         ) else Modifier
         val cacheWorkspace = showingSearch && !metrics.tablet && !ui.editing
         // Capture the surface that actually contains the pressed icon. The modal library

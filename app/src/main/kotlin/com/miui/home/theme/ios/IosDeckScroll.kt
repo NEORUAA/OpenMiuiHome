@@ -21,9 +21,10 @@ internal class IosDeckDrag(
     firstX: Float,
     timeMillis: Long,
 ) {
-    private val width = layout.width
-    private val count = last + 1
-    private val originX = downX + (firstX - downX).coerceIn(-10f * layout.unit, 10f * layout.unit)
+    private val maxPage = last.coerceAtLeast(0)
+    private val width = layout.width.coerceAtLeast(1f)
+    private val count = maxPage + 1
+    private val originX = downX + (firstX - downX).coerceIn(-10f * layout.unit.coerceAtLeast(.01f), 10f * layout.unit.coerceAtLeast(.01f))
     private val initialOffset = rubberBand(start + (firstX - originX) / width)
     private var index = frontCard(start, firstX)
     private var anchorX = originX
@@ -38,29 +39,29 @@ internal class IosDeckDrag(
         private set
 
     private fun rubberBand(page: Float): Float {
-        val bound = page.coerceIn(0f, last.toFloat())
+        val bound = page.coerceIn(0f, maxPage.toFloat())
         val excess = page - bound
         return if (excess == 0f) page else bound + sign(excess) * iosRubberBand(abs(excess), 1f)
     }
 
     private fun frontCard(page: Float, x: Float): Int {
         // Only the visible part of the deck participates in hit testing.
-        for (rank in (page.toInt() - 1).coerceAtLeast(0) until last) {
+        for (rank in (page.toInt() - 1).coerceAtLeast(0) until maxPage) {
             val depth = layout.depth(rank.toFloat(), page, count)
             if (layout.cardAlpha(rank, depth) == 0f) break
             val center = width * .5f + layout.shift(rank.toFloat(), page, depth)
             if (center - layout.cardWidth * layout.magnification(depth) * .5f < x) return rank
         }
-        return last
+        return maxPage
     }
 
     private fun adjustedPage(input: Float): Float {
-        if (last == 0) return start + input - initialOffset
+        if (maxPage == 0) return start + input - initialOffset
         val rank = index.toFloat()
         val depth = layout.depth(rank, anchorPage, count)
         val offset = layout.shift(rank, anchorPage, depth) / layout.magnification(depth)
         // Scrolling uses an additive scale adjustment. Rendering multiplies the two scales.
-        val scale = layout.scale + IOS_DECK_MAGNIFICATION_SLOPE * depth
+        val scale = (layout.scale + IOS_DECK_MAGNIFICATION_SLOPE * depth).coerceAtLeast(0.01f)
         val anchor = (anchorX - width * .5f - offset) / scale
         val delta = input - anchorInput
         val scaleDelta = (layout.depth(rank, anchorPage + delta, count) - depth) * IOS_DECK_MAGNIFICATION_SLOPE
@@ -115,22 +116,23 @@ internal class IosDeckFling(
     last: Int,
     direction: Float,
 ) {
-    private val width = layout.width
-    private val unit = layout.unit
+    private val maxPage = last.coerceAtLeast(0)
+    private val width = layout.width.coerceAtLeast(1f)
+    private val unit = layout.unit.coerceAtLeast(.01f)
     private val minimumSpeed = 10f * unit
     private val velocity = sign(speed) * (abs(speed) - minimumSpeed).coerceAtLeast(0f)
     private val projected = start + velocity / (decay * width)
-    private val outside = start !in 0f..last.toFloat()
-    val target = if (outside) start.coerceIn(0f, last.toFloat()) else layout.restingPage(projected, last, direction)
+    private val outside = start !in 0f..maxPage.toFloat()
+    val target = if (outside) start.coerceIn(0f, maxPage.toFloat()) else layout.restingPage(projected, maxPage, direction)
     private val travel = (target - start) * width
-    private val hitsEdge = projected !in 0f..last.toFloat() && !outside
+    private val hitsEdge = projected !in 0f..maxPage.toFloat() && !outside
     private val rate = when {
         outside || hitsEdge -> decay
         travel * velocity > 0f && abs(velocity) > abs(travel) * decay -> velocity / travel
         abs(travel) * decay < 250f * unit -> shortDecay
         else -> decay
     }
-    private val hitTime = if (hitsEdge) -ln((1f - travel * decay / velocity).coerceAtLeast(.0001f)) / decay else 0f
+    private val hitTime = if (hitsEdge && velocity != 0f) -ln((1f - travel * decay / velocity).coerceAtLeast(.0001f)) / decay else 0f
     private val edgeVelocity = (if (outside) speed else speed - travel * decay).coerceIn(-3000f * unit, 3000f * unit)
     val duration = when {
         outside || hitsEdge -> hitTime + .65f
@@ -138,6 +140,7 @@ internal class IosDeckFling(
     }
 
     fun position(seconds: Float): Float {
+        if (!seconds.isFinite() || seconds <= 0f) return start
         if (seconds >= duration) return target
         if (seconds < hitTime) return start + velocity * (1f - exp(-decay * seconds)) / (decay * width)
         if (!outside && !hitsEdge) return target - travel * exp(-rate * seconds) / width

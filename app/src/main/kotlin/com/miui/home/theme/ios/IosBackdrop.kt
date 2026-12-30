@@ -104,14 +104,14 @@ private val LocalAppWindow = staticCompositionLocalOf { false }
 internal enum class IosGlass { Dock, Search, Folder, Library, Widget, CloseBox }
 
 /** UIView+SBH uses the medium dock variant only for the platter, and automatic size for the pill. */
-internal data class IosGlassOptics(val radius: Float, val height: Float, val amount: Float, val opacity: Float)
+internal data class IosGlassOptics(val radius: Float, val height: Float, val amount: Float)
 
 internal fun IosGlass.optics(extent: Float, dark: Boolean): IosGlassOptics = when (this) {
-    IosGlass.Dock -> IosGlassOptics(.75f, 20f, 60f, .2f)
-    IosGlass.Search -> IosGlassOptics(.75f, min(20f, extent * .2f), min(60f, extent * if (dark) .44f else .4f), .2f)
-    IosGlass.Widget -> IosGlassOptics(1f, 20f, 60f, 0f)
-    IosGlass.CloseBox -> IosGlassOptics(.75f, 0f, 0f, 0f)
-    IosGlass.Folder, IosGlass.Library -> IosGlassOptics(.75f, min(20f, extent * .36f), min(60f, extent * .65f), 0f)
+    IosGlass.Dock -> IosGlassOptics(.75f, 20f, 60f)
+    IosGlass.Search -> IosGlassOptics(.75f, min(20f, extent * .2f), min(60f, extent * if (dark) .44f else .4f))
+    IosGlass.Widget -> IosGlassOptics(1f, 20f, 60f)
+    IosGlass.CloseBox -> IosGlassOptics(.75f, 0f, 0f)
+    IosGlass.Folder, IosGlass.Library -> IosGlassOptics(.75f, min(20f, extent * .36f), min(60f, extent * .65f))
 }
 
 /** Convert the Glasmio Clear face to the measured glassBackground luminance and chroma endpoints. */
@@ -280,7 +280,6 @@ internal val LocalIosPillLuminance = compositionLocalOf<BackdropLuminance?> { nu
 
 /** Window type 2997 floats above another task. SurfaceFlinger owns the live underlay,
  * and the local platter supplies Glasmio's lens and accessory views with a common source. */
-@SuppressLint("RestrictedApi")
 @Composable
 internal fun IosAppDockHost(
     metrics: Geometry,
@@ -290,7 +289,7 @@ internal fun IosAppDockHost(
     libraryContent: @Composable (IosLibraryMotion) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val dock = requireNotNull(metrics.iosMetrics?.floatingDock)
+    val dock = metrics.iosMetrics?.floatingDock ?: return
     val radius = (dock.radius / metrics.density).dp
     val shape = remember(radius) { ContinuousRoundedRectangle(radius) }
     val backdrop = rememberLayerBackdrop()
@@ -355,16 +354,19 @@ internal fun IosWallpaperBackdropHost(
     wallpaperScale: () -> Float,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    GlasmioTheme(
-        isDark = isDark,
-        appearance = GlassAppearance(
+    val appearance = remember {
+        GlassAppearance(
             liquidGlassEnabled = true,
             // Clear Liquid Glass (`NavigationGlassMaterial.Clear`) uses a single invariant optical
             // recipe (`ClearFills`) and HomeScreen already adapts text ink via `WallpaperPalette`.
             // Keeping per-surface adaptive luminance off avoids 30 Hz GPU-to-CPU `toImageBitmap()`
             // readbacks across every moving Dock/Folder/Widget/Pod card during swipes and scrolls.
             adaptiveColorScheme = false,
-        ),
+        )
+    }
+    GlasmioTheme(
+        isDark = isDark,
+        appearance = appearance,
     ) {
         val backdrop = rememberStaticLayerBackdrop()
         val wallpaper = remember(backdrop) { IosWallpaperSource(backdrop.graphicsLayer, backdrop) }
@@ -432,7 +434,7 @@ internal fun Modifier.iosAssistantHomeSlice(launcher: Launcher, assistant: Assis
     val wallpaper = LocalIosWallpaper.current?.layer ?: return this
     val foreground = rememberLayerBackdrop()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    LifecycleStartEffect(launcher, wallpaper, rtl) {
+    LifecycleStartEffect(launcher, wallpaper, foreground, rtl) {
         val manager = launcher.windowManager
         val page = ComposeView(launcher).apply {
             setViewTreeLifecycleOwner(launcher)
@@ -464,7 +466,8 @@ internal fun Modifier.iosAssistantHomeSlice(launcher: Launcher, assistant: Assis
         }
         val attached = runCatching { manager.addView(page, params) }.isSuccess
         onStopOrDispose {
-            if (attached) manager.removeViewImmediate(page)
+            page.disposeComposition()
+            if (attached) try { manager.removeViewImmediate(page) } catch (_: Throwable) {}
         }
     }
     return layerBackdrop(foreground, reuseContent = true)
@@ -479,7 +482,11 @@ internal fun Modifier.iosSceneBlur(
     opacity: () -> Float = { 1f },
     filter: (() -> ColorFilter?)? = null,
     outputScale: (() -> Float)? = null,
+    active: State<Boolean>? = null,
 ) = drawWithCache {
+    if (active?.value == false) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+    }
     var full: GraphicsLayer? = null
     var half: GraphicsLayer? = null
     var quarter: GraphicsLayer? = null
@@ -577,6 +584,9 @@ internal fun Modifier.iosWallpaperBlur(
     radius: () -> Float,
     zoom: () -> Float,
 ) = drawWithCache {
+    if (covered?.value != true) {
+        return@drawWithCache onDrawBehind {}
+    }
     val width = size.width
     val height = size.height
     val fullCenter = Offset(width * 0.5f, height * 0.5f)
@@ -590,7 +600,7 @@ internal fun Modifier.iosWallpaperBlur(
     var quarterRev = -1L
     var quarterZoom = Float.NaN
     onDrawBehind {
-        if (covered?.value != true) return@onDrawBehind
+        if (!covered.value) return@onDrawBehind
         val layer = source.layer
         if (layer.isReleased || layer.size.width <= 0 || width < 1f || height < 1f) return@onDrawBehind
         val px = radius() * density
@@ -691,6 +701,9 @@ internal fun WithFolderScene(scene: IosScene?, motion: FolderMotion, content: @C
         content()
         return
     }
+    val settledFull by remember(motion) {
+        derivedStateOf { motion.expanded && motion.backdrop >= 0.999f }
+    }
     val wallpaper = LocalGlassBackdrop.current
     val workspace = rememberBackdrop(scene.backdrop) { drawScene ->
         val alpha = (motion.backdrop * 255f).roundToInt()
@@ -703,7 +716,8 @@ internal fun WithFolderScene(scene: IosScene?, motion: FolderMotion, content: @C
             canvas.restoreToCount(checkpoint)
         }
     }
-    GlasmioBackdropProvider(rememberCombinedBackdrop(wallpaper, workspace), content)
+    val combined = rememberCombinedBackdrop(wallpaper, workspace)
+    GlasmioBackdropProvider(if (settledFull) scene.backdrop else combined, content)
 }
 
 /** Shared Clear Liquid Glass surface helper for iOS 27.2 desktop chrome. */

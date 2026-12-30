@@ -91,10 +91,17 @@ internal fun iosStackStep(offset: Float, velocity: Float, height: Float, unit: F
 
 /** Keep the selected data source and the in-flight card position in the same coordinate space. */
 internal class IosStackPosition(private val ids: List<Long>, initial: Long) {
-    var selected by mutableStateOf(initial.takeIf { it in ids } ?: ids.first())
+    init {
+        require(ids.isNotEmpty()) { "Stack position requires at least one widget id" }
+    }
+    var selected by androidx.compose.runtime.mutableLongStateOf(initial.takeIf { it in ids } ?: ids.first())
         private set
     var offset by mutableFloatStateOf(0f)
-    val index get() = ids.indexOf(selected)
+    val index get() = ids.indexOf(selected).coerceAtLeast(0)
+
+    fun sync(id: Long) {
+        if (id in ids && id != selected) selected = id
+    }
 
     fun select(step: Int, height: Float): Long {
         selected = ids[(index + step).mod(ids.size)]
@@ -142,6 +149,11 @@ internal fun IosWidgetStack(
     val scope = rememberCoroutineScope()
     var scrollJob by remember(position) { mutableStateOf<Job?>(null) }
     var tracking by remember(position) { mutableStateOf(false) }
+    LaunchedEffect(front.id, position) {
+        if (!tracking && scrollJob?.isActive != true && abs(position.offset) < 0.5f) {
+            position.sync(front.id)
+        }
+    }
     var pageControlVisible by remember(stack.id) { mutableStateOf(false) }
     var hideJob by remember(stack.id) { mutableStateOf<Job?>(null) }
     DisposableEffect(position) {

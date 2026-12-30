@@ -46,8 +46,9 @@ internal fun IosIconLabel(text: String, size: TextUnit, modifier: Modifier, colo
         textAlign = TextAlign.Center,
     )
     val layout = remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    val ink = androidx.compose.runtime.rememberUpdatedState(color)
     val caption: @Composable (Modifier) -> Unit = { placement ->
-        BasicText(text, placement.then(remember(layout, color) { Modifier.legibility(color) { layout.value } }),
+        BasicText(text, placement.then(remember(layout) { Modifier.legibility({ ink.value }) { layout.value } }),
             style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = { layout.value = it })
     }
     if (newInstall) {
@@ -70,31 +71,42 @@ private val maskPadding = radii.max().roundToInt()
 // mask, including the final partial point rounded up when rasterizing its glyphs.
 internal val iosLabelOutsets = LayerOutsets((maskPadding + 1).dp)
 
-private fun Modifier.legibility(ink: Color, layout: () -> TextLayoutResult?) = drawWithCache {
+private fun Modifier.legibility(ink: () -> Color, layout: () -> TextLayoutResult?) = drawWithCache {
     val label = layout() ?: return@drawWithCache onDrawBehind {}
-    if (size.isEmpty()) return@drawWithCache onDrawBehind {}
+    if (size.isEmpty() || !size.width.isFinite() || !size.height.isFinite() || density <= 0f) {
+        return@drawWithCache onDrawBehind {}
+    }
     val pad = maskPadding
-    val maskWidth = ceil(size.width / density).toInt() + pad * 2
-    val maskHeight = ceil(size.height / density).toInt() + pad * 2
+    val glyphWidth = ceil(size.width / density).toInt().coerceAtLeast(1)
+    val glyphHeight = ceil(size.height / density).toInt().coerceAtLeast(1)
+    val maskWidth = glyphWidth + pad * 2
+    val maskHeight = glyphHeight + pad * 2
     // Cache only coverage at point resolution. Moving a page now draws one texture
     // per caption, and the foreground text stays at native display resolution.
-    val glyph = createBitmap(maskWidth - 2 * pad, maskHeight - 2 * pad, Bitmap.Config.ALPHA_8)
-    val canvas = Canvas(glyph.asImageBitmap())
-    canvas.scale(1f / density, 1f / density)
-    label.multiParagraph.paint(canvas, color = Color.White)
+    val glyph = createBitmap(glyphWidth, glyphHeight, Bitmap.Config.ALPHA_8)
     val mask = createBitmap(maskWidth, maskHeight, Bitmap.Config.ALPHA_8)
-    val target = android.graphics.Canvas(mask)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    for (index in radii.indices) {
-        // A text shadow pass also paints the original glyph, which leaves a hard dark outline.
-        paint.maskFilter = BlurMaskFilter(radii[index], BlurMaskFilter.Blur.NORMAL)
-        paint.alpha = (opacities[index] * 255f).roundToInt()
-        target.drawBitmap(glyph, pad.toFloat(), pad + 1f, paint)
+    try {
+        val canvas = Canvas(glyph.asImageBitmap())
+        canvas.scale(1f / density, 1f / density)
+        label.multiParagraph.paint(canvas, color = Color.White)
+        val target = android.graphics.Canvas(mask)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (index in radii.indices) {
+            // A text shadow pass also paints the original glyph, which leaves a hard dark outline.
+            paint.maskFilter = BlurMaskFilter(radii[index], BlurMaskFilter.Blur.NORMAL)
+            paint.alpha = (opacities[index] * 255f).roundToInt()
+            target.drawBitmap(glyph, pad.toFloat(), pad + 1f, paint)
+        }
+    } finally {
+        glyph.recycle()
     }
     val image = mask.asImageBitmap()
     val inset = (-pad * density).roundToInt()
     val extent = IntSize((maskWidth * density).roundToInt(), (maskHeight * density).roundToInt())
-    val tint = if (ink == Color.Black) Color.White.copy(.75f) else Color.Black.copy(.4f)
-    val filter = ColorFilter.tint(tint)
-    onDrawBehind { drawImage(image, dstOffset = IntOffset(inset, inset), dstSize = extent, colorFilter = filter) }
+    val darkFilter = ColorFilter.tint(Color.Black.copy(.4f))
+    val lightFilter = ColorFilter.tint(Color.White.copy(.75f))
+    onDrawBehind {
+        val filter = if (ink() == Color.Black) lightFilter else darkFilter
+        drawImage(image, dstOffset = IntOffset(inset, inset), dstSize = extent, colorFilter = filter)
+    }
 }

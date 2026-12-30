@@ -40,10 +40,12 @@ internal class IosGridSwitcher(
         else -> if (portrait) 68f else 63f
     }
     val rowGap = spacing - header
-    private val available = (height - dockHeight).coerceAtLeast(1f)
+    private val safeWidth = width.coerceAtLeast(1f)
+    private val safeHeight = height.coerceAtLeast(1f)
+    private val available = (safeHeight - dockHeight).coerceAtLeast(1f)
     private val maxHeight = ((available - statusBar - header - spacing) * .5f).coerceAtLeast(1f)
-    val scale = min((width * .30f).roundToInt() / width, maxHeight / height)
-    val top = ((available - 2f * height * scale - spacing - header) * .5f).coerceAtLeast(0f)
+    val scale = min((safeWidth * .30f).roundToInt().coerceAtLeast(1) / safeWidth, maxHeight / safeHeight)
+    val top = ((available - 2f * safeHeight * scale - spacing - header) * .5f).coerceAtLeast(0f)
 }
 
 /** The widget-enabled root grid, expressed as center distances instead of four edge insets. */
@@ -79,22 +81,24 @@ internal class IosFloatingDock(
     private val groups: Boolean,
     private val pinned: Int,
 ) {
+    private val safeUnit = unit.coerceAtLeast(.01f)
+    private val safeReference = reference.coerceAtLeast(1f)
     val empty = pinned - first + trailing == 0
     private val count = (pinned - first + trailing).coerceAtLeast(1)
     private val divider = groups && pinned > first
-    private val line = if (divider) unit else 0f
+    private val line = if (divider) safeUnit else 0f
     private val gaps = count + 1 + if (divider) 1 else 0
-    private val spacing = floor(reference * .28742515f * 2f) / 2f
-    private val usable = (width - 16f * unit - line).coerceAtLeast(1f)
-    val icon = min(reference * unit, floorToScale(usable / (count + gaps * spacing / reference))).coerceAtLeast(1f)
-    val padding = floorToScale(icon * spacing / reference)
+    private val spacing = floor(safeReference * .28742515f * 2f) / 2f
+    private val usable = (width - 16f * safeUnit - line).coerceAtLeast(1f)
+    val icon = min(safeReference * safeUnit, floorToScale(usable / (count + gaps * spacing / safeReference))).coerceAtLeast(1f)
+    val padding = floorToScale(icon * spacing / safeReference)
     private val span = count * icon + gaps * padding + line
     private val left = (center - span * .5f).roundToInt().toFloat()
-    private val base = bottom - 8f * unit
+    private val base = bottom - 8f * safeUnit
     val rect = Rect(left, base - icon - 2f * padding, left + span, base)
     val radius = icon * IOS_ICON_CORNER_RATIO + padding
-    val shadowRadius = floorToScale(22.5f * icon / reference)
-    val shadowOffset = (3f * icon / reference * 2f / unit).roundToInt() * unit / 2f
+    val shadowRadius = floorToScale(22.5f * icon / safeReference)
+    val shadowOffset = (3f * icon / safeReference * 2f / safeUnit).roundToInt() * safeUnit / 2f
     // translationFromFullyPresentedFrame includes the top shadow outset.
     val hiddenTranslation = bottom - rect.top + shadowRadius - shadowOffset
     val lastIcon: Rect get() {
@@ -102,7 +106,7 @@ internal class IosFloatingDock(
         return Rect(right - icon, rect.top + padding, right, rect.bottom - padding)
     }
 
-    private fun floorToScale(px: Float) = floor(px * 2f / unit) * unit / 2f
+    private fun floorToScale(px: Float) = floor(px * 2f / safeUnit) * safeUnit / 2f
 
     fun forCount(count: Int) = if (count == pinned) this else
         IosFloatingDock(width, center, bottom, unit, reference, first, trailing, groups, count)
@@ -127,28 +131,33 @@ internal fun iosPadMetrics(
     trailing: Int,
     divider: Boolean,
 ): IosDesktopMetrics {
-    val profile = padGrid(minOf(width, height) / unit, maxOf(width, height) / unit, width > height)
+    val safeWidth = width.coerceAtLeast(1f)
+    val safeHeight = height.coerceAtLeast(1f)
+    val safeUnit = unit.coerceAtLeast(.01f)
+    val profile = padGrid(minOf(safeWidth, safeHeight) / safeUnit, maxOf(safeWidth, safeHeight) / safeUnit, safeWidth > safeHeight)
     val large = profile.widget >= 160f && grid.dockCapacity == 26
     val iconDp = if (largeIcons) (if (large) 83.5f else 76f) else 68f
     val pitch = profile.pitch
+    val rowSteps = (grid.rows - 1).coerceAtLeast(1)
+    val colSteps = (grid.columns - 1).coerceAtLeast(1)
     val stepY = when (profile.widget) {
         188f -> 224f
         160f -> 196f
-        else -> pitch - profile.verticalTrim / (grid.rows - 1)
+        else -> pitch - profile.verticalTrim / rowSteps
     }
     // Keep the list centered in its own split stage. Reduce all dimensions together
     // when a window cannot contain the smallest reference grid and its caption lanes.
-    val spanY = stepY * (grid.rows - 1) + profile.widget
-    val scale = minOf(unit, width / (pitch * (grid.columns - 1) + profile.widget + 32f),
-        (height - status) / (spanY + 40f + iconDp * 1.575f + 8f)).coerceAtLeast(.01f)
-    val dock = IosFloatingDock(width, center, dockBottom, scale, iconDp, first, trailing, divider, pinned)
+    val spanY = stepY * (grid.rows - 1).coerceAtLeast(0) + profile.widget
+    val scale = minOf(safeUnit, safeWidth / (pitch * colSteps + profile.widget + 32f),
+        (safeHeight - status) / (spanY + 40f + iconDp * 1.575f + 8f)).coerceAtLeast(.01f)
+    val dock = IosFloatingDock(safeWidth, center, dockBottom, scale, iconDp, first, trailing, divider, pinned)
     val cell = pitch * scale
     val row = stepY * scale
     val side = profile.widget * scale
     val icon = (iconDp * scale).roundToInt().coerceAtLeast(1).toFloat()
-    val desired = height / 2f - profile.lift * scale
+    val desired = safeHeight / 2f - profile.lift * scale
     val minimum = status + spanY * scale * .5f
-    val maximum = height - (iconDp * 1.575f + 48f + spanY * .5f) * scale
+    val maximum = safeHeight - (iconDp * 1.575f + 48f + spanY * .5f) * scale
     val centerY = desired.coerceIn(minimum, maxOf(minimum, maximum))
     val top = centerY - row * grid.rows * .5f
     val lastWidgetBottom = centerY + spanY * scale * .5f
@@ -162,7 +171,7 @@ internal fun iosPadMetrics(
         dockRect = dock.rect,
         dockCornerRadius = dock.radius,
         dockInnerPadding = dock.padding,
-        indicatorCenterY = (lastWidgetBottom + height - (dockBottom - dock.rect.top)) * .5f,
+        indicatorCenterY = (lastWidgetBottom + safeHeight - (dockBottom - dock.rect.top)) * .5f,
         labelSizePx = label,
         labelGapPx = label / 3f,
         firstIconTop = top + row * .5f + (34f - iconDp) * scale,

@@ -45,8 +45,6 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -158,7 +156,7 @@ internal fun IosFolderIcon(
                     AppIcon(catalog.resolve(child), side, Modifier.align(Alignment.Center).graphicsLayer {
                         translationX = slot.center.x - this.size.width / 2f
                         translationY = slot.center.y - this.size.height / 2f
-                        scaleX = slot.width / this.size.width
+                        scaleX = slot.width / this.size.width.coerceAtLeast(1f)
                         scaleY = scaleX
                     }, item = child)
                 }
@@ -218,17 +216,17 @@ internal fun IosFolderSurface(
     val reference = if (largePad) 617.dp else 487.dp
     val cardWidthDp = if (pad) {
         minOf(reference, screenWidth - 32.dp, screenHeight - (metrics.status / density + 116f).dp).coerceAtLeast(1.dp)
-    } else minOf(pitch * 4f - desktopIconDp, screenWidth - (32f * unit).dp)
-    val cardHeightDp = if (pad) cardWidthDp else minOf(cardWidthDp + (51f * unit).dp, screenHeight * .72f)
+    } else minOf(pitch * 4f - desktopIconDp, screenWidth - (32f * unit).dp).coerceAtLeast(1.dp)
+    val cardHeightDp = (if (pad) cardWidthDp else minOf(cardWidthDp + (51f * unit).dp, screenHeight * .72f)).coerceAtLeast(1.dp)
     val cardRadius = if (pad) cardWidthDp * (if (largePad) 79f else 55f) / reference.value else IOS_FOLDER_EXPANDED_RADIUS
     val titleInset = if (pad) 15f else 23f
     val pageControlStripDp = if (pad) 36.dp else (31f * unit).dp
     val horizontalPadDp = if (pad) 16.dp else ((cardWidthDp - pitch * 3f) / 2f).coerceAtLeast(0.dp)
     val topPadDp = if (pad) 16.dp else (9f * unit).dp
-    val gridWidthDp = cardWidthDp - horizontalPadDp * 2
-    val gridHeightDp = cardHeightDp - topPadDp - pageControlStripDp
-    val cellWidthDp = gridWidthDp / columns
-    val cellHeightDp = gridHeightDp / columns
+    val gridWidthDp = (cardWidthDp - horizontalPadDp * 2).coerceAtLeast(1.dp)
+    val gridHeightDp = (cardHeightDp - topPadDp - pageControlStripDp).coerceAtLeast(1.dp)
+    val cellWidthDp = (gridWidthDp / columns).coerceAtLeast(1.dp)
+    val cellHeightDp = (gridHeightDp / columns).coerceAtLeast(1.dp)
     val iconDp = minOf(desktopIconDp, cellWidthDp * .82f, (cellHeightDp - (22f * unit).dp).coerceAtLeast(1.dp))
     val iconTopOffsetDp = ((cellHeightDp - iconDp - (7f * unit).dp) * .5f).coerceAtLeast(0.dp)
     val iconPx = iconDp.value * density
@@ -287,8 +285,9 @@ internal fun IosFolderSurface(
             else ui.drag?.takeIf { it.item.isShortcut }?.let { zone.index(it.center, it.item) }
         }
     }
-    val pages = remember(children, moving, dropIndex, capacity) {
-        val item = ui.drag?.item
+    val draggedItem by remember(ui) { derivedStateOf { ui.drag?.item } }
+    val pages = remember(children, draggedItem, dropIndex, capacity) {
+        val item = draggedItem
         val target = dropIndex
         val order = if (item == null || target == null) children else {
             children.filterNot { it.id == item.id }.toMutableList().apply { add(target.coerceAtMost(size), item) }
@@ -403,9 +402,14 @@ internal fun IosFolderSurface(
     val visiblePageRange by remember(pageCount) {
         derivedStateOf {
             val pos = pagePosition
-            val start = floor(pos - 0.1f).toInt().coerceAtLeast(0)
-            val end = ceil(pos + 0.1f).toInt().coerceAtMost(pageCount - 1)
-            start..end
+            val rounded = pos.roundToInt().coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+            if (abs(pos - rounded) <= 0.001f) {
+                rounded..rounded
+            } else {
+                val start = floor(pos).toInt().coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+                val end = ceil(pos).toInt().coerceIn(start, (pageCount - 1).coerceAtLeast(0))
+                start..end
+            }
         }
     }
 
@@ -425,6 +429,7 @@ internal fun IosFolderSurface(
         IosFolderTitle(
             ui = ui,
             zone = zone,
+            metrics = metrics,
             title = title,
             closing = closing,
             modifier = Modifier
@@ -492,7 +497,10 @@ internal fun IosFolderSurface(
                                         Rect(requireNotNull(previewSlot).center.project(source, gridBounds), iconPx / 2)
                                     }
                                     val slot = previewSlot ?: Rect(destination.center.project(gridBounds, source),
-                                        iconPx * .5f * minOf(source.width / gridBounds.width, source.height / gridBounds.height))
+                                        iconPx * .5f * minOf(
+                                            source.width / gridBounds.width.coerceAtLeast(1f),
+                                            source.height / gridBounds.height.coerceAtLeast(1f),
+                                        ))
                                     val target = animateOffsetAsState(
                                         destination.topLeft, spring(.9f, 420f), label = "Folder placement",
                                     )
@@ -590,8 +598,8 @@ internal fun IosFolderSurface(
 }
 
 private fun Offset.project(from: Rect, to: Rect) = Offset(
-    to.left + (x - from.left) / from.width * to.width,
-    to.top + (y - from.top) / from.height * to.height,
+    to.left + (x - from.left) / from.width.coerceAtLeast(1f) * to.width,
+    to.top + (y - from.top) / from.height.coerceAtLeast(1f) * to.height,
 )
 
 @Composable
@@ -636,12 +644,16 @@ private fun IosFolderMorphShell(
     }
 
     IosDesktopGlass(
-        modifier = modifier.then(morphFrame),
+        modifier = modifier.then(morphFrame).pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+            }
+        },
         shape = morphShape,
         kind = IosGlass.Folder,
         expanded = plateBlock,
         clipForeground = false,
-        onClick = {},
     )
 
     // Clipped folder interior: ONLY this outer morphing glass shape clips icons.
@@ -697,16 +709,27 @@ private fun IosFolderPageDots(
 private fun IosFolderTitle(
     ui: Interactions,
     zone: FolderDropZone,
+    metrics: Geometry,
     title: String,
     closing: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val input = rememberTextFieldState(title)
     val focus = LocalFocusManager.current
-    val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    val latestTitle by androidx.compose.runtime.rememberUpdatedState(title)
+    fun commitRename() {
+        val next = input.text.toString().trim()
+        if (next.isBlank()) input.edit { replace(0, length, latestTitle) }
+        else if (next != latestTitle) ui.layout { it.rename(zone.folder, next) }
+    }
+    LaunchedEffect(title, ui.editing) {
+        if (!focused && input.text.toString() != title) {
+            input.edit { replace(0, length, title) }
+        }
+    }
     val textStyle = TextStyle(
-        fontSize = (34f * ui.geometry.unit / ui.geometry.density).sp,
+        fontSize = (34f * metrics.unit / metrics.density).sp,
         fontWeight = FontWeight.Bold,
         color = Color.White,
         textAlign = TextAlign.Start,
@@ -721,6 +744,14 @@ private fun IosFolderTitle(
         )
         return
     }
+    DisposableEffect(zone) {
+        onDispose {
+            if (zone.finishRename != null) {
+                zone.finishRename = null
+                commitRename()
+            }
+        }
+    }
     Row(
         modifier = modifier
             .background(Color.White.copy(alpha = if (focused) 0.18f else 0.12f), ContinuousRoundedRectangle(14.dp))
@@ -731,16 +762,13 @@ private fun IosFolderTitle(
             state = input,
             modifier = Modifier
                 .weight(1f)
-                .focusRequester(requester)
                 .onFocusChanged { status ->
                     focused = status.isFocused
                     if (status.isFocused) {
                         zone.finishRename = { focus.clearFocus() }
                     } else if (zone.finishRename != null) {
                         zone.finishRename = null
-                        val next = input.text.toString().trim()
-                        if (next.isBlank()) input.edit { replace(0, length, title) }
-                        else if (next != title) ui.layout { it.rename(zone.folder, next) }
+                        commitRename()
                     }
                 },
             textStyle = textStyle,

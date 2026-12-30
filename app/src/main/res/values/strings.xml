@@ -457,4 +457,5 @@
     <string name="ios_add_widget">Add Widget</string>
     <string name="ios_delete_app">Delete App</string>
     <string name="ios_remove_named_item">Remove “%1$s”?</string>
+    <string name="ios_badge_overflow" translatable="false">%1$s+</string>
 </resources>

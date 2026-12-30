@@ -86,8 +86,15 @@ private fun Interactions.uninstall(entry: AppEntry) {
 internal fun IosRemovalDialog(ui: Interactions, catalog: Catalog) {
     val request = ui.pendingRemoval
     val retained = remember(ui) { mutableStateOf<Item?>(null) }
+    LaunchedEffect(request) {
+        if (request != null) {
+            retained.value = request
+        } else if (retained.value != null) {
+            kotlinx.coroutines.delay(350L)
+            retained.value = null
+        }
+    }
     val item = request ?: retained.value ?: return
-    if (request != null) SideEffect { retained.value = request }
     val entry = remember(item, catalog) { catalog.resolve(item) }
     val title = itemTitle(item, entry)
     val remove = stringResource(when {
@@ -114,7 +121,7 @@ internal fun IosRemovalDialog(ui: Interactions, catalog: Catalog) {
             }
             add(GlasmioAlertButtonSpec(remove, {
                 dismiss()
-                if (ui.launcherState.workspace.items.any { it.id == item.id && it.type == item.type }) {
+                if (!ui.launcherState.locked && ui.launcherState.workspace.items.any { it.id == item.id && it.type == item.type }) {
                     ui.remove(setOf(item.id))
                 }
             }, GlasmioAlertButtonRole.Destructive))
@@ -138,7 +145,7 @@ internal fun IosShortcutMenu(
     catalog: Catalog,
 ) {
     val metrics = ui.geometry
-    val rect = remember(ui, item.id, metrics.size) { ui.currentBounds(item.id) } ?: return
+    val rect = remember(ui, item, metrics.size) { ui.currentBounds(item.id) } ?: return
     val entry = remember(catalog, item) { catalog.resolve(item) }
     val apps = ui.home.apps
     val state = ui.launcherState
@@ -180,101 +187,115 @@ internal fun IosShortcutMenu(
     val addToHomeLabel = stringResource(R.string.ios_add_to_home_screen)
     val deleteAppLabel = stringResource(R.string.ios_delete_app)
 
-    val actions = buildList {
-        when {
-            item.isStack -> {
-                if (editable) {
-                    add(IosMenuAction(editWidgetLabel, systemName = "slider.horizontal.3") { ui.editWidget(content) })
+    val actions = remember(
+        item, entry, isApp, external, canAddToHome, state.locked, widgets, shortcutData, editable, content,
+        editHomeLabel, removeAppLabel, appInfoLabel, showWidgetsLabel, openFolderLabel, editLabel,
+        editWidgetLabel, editStackLabel, removeStackLabel, removeLabel, addToHomeLabel, deleteAppLabel,
+    ) {
+        buildList {
+            when {
+                item.isStack -> {
+                    if (editable) {
+                        add(IosMenuAction(editWidgetLabel, systemName = "slider.horizontal.3") { ui.editWidget(content) })
+                    }
+                    if (!state.locked) {
+                        add(IosMenuAction(editStackLabel, systemName = "square.stack.3d.up") { ui.showStack(item, true) })
+                        add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
+                            ui.menu = null
+                            ui.edit()
+                        })
+                        add(IosMenuAction(removeStackLabel, systemName = "minus.circle", destructive = true) {
+                            ui.requestRemoval(item)
+                        })
+                    }
                 }
-                add(IosMenuAction(editStackLabel, systemName = "square.stack.3d.up") { ui.showStack(item, true) })
-                add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
-                    ui.menu = null
-                    ui.edit()
-                })
-                add(IosMenuAction(removeStackLabel, systemName = "minus.circle", destructive = true) {
-                    ui.requestRemoval(item)
-                })
-            }
-            item.isFolder -> {
-                add(IosMenuAction(openFolderLabel, systemName = "folder") {
-                    ui.menu = null
-                    ui.open(item)
-                })
-                add(IosMenuAction(editLabel, systemName = "pencil") {
-                    ui.menu = null
-                    ui.edit()
-                    ui.open(item)
-                })
-                add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
-                    ui.menu = null
-                    ui.edit()
-                })
-            }
-            item.isWidget -> {
-                if (editable) {
-                    add(IosMenuAction(editWidgetLabel, systemName = "slider.horizontal.3") { ui.editWidget(item) })
-                }
-                add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
-                    ui.menu = null
-                    ui.edit()
-                })
-                add(IosMenuAction(removeLabel, systemName = "minus.circle", destructive = true) {
-                    ui.requestRemoval(item)
-                })
-            }
-            else -> {
-                shortcutData.forEach { (shortcut, bitmap) ->
-                    add(
-                        IosMenuAction(
-                            title = shortcut.shortLabel.toString(),
-                            systemName = if (bitmap == null) "arrow.up.forward.app" else null,
-                            bitmap = bitmap,
-                            shortcut = shortcut,
-                            onClick = {
-                                ui.menu = null
-                                if (external && ui.showingDrawer) ui.homePressed()
-                                runCatching { apps.launchShortcut(shortcut, ui.bounds(item.id)) }
-                                    .onFailure { ui.home.toast(R.string.not_available) }
-                            },
-                        ),
-                    )
-                }
-                if (canAddToHome && !state.locked) {
-                    add(IosMenuAction(addToHomeLabel, systemName = "plus") { ui.addToDesktop(item) })
-                }
-                if (widgets && entry != null) {
-                    add(IosMenuAction(showWidgetsLabel, systemName = "square.stack.3d.up") {
+                item.isFolder -> {
+                    add(IosMenuAction(openFolderLabel, systemName = "folder") {
                         ui.menu = null
-                        val host = ui.desktop ?: ui
-                        if (ui.desktop != null) host.homePressed()
-                        if (!ui.activity.assistantWidgets.openPicker(entry.packageName, entry.title)) {
-                            host.folderId = null
-                            host.widgetFilter = entry
-                            host.panel = Panel.WIDGETS
-                        }
+                        ui.open(item)
                     })
+                    if (!state.locked) {
+                        add(IosMenuAction(editLabel, systemName = "pencil") {
+                            ui.menu = null
+                            ui.edit()
+                            ui.open(item)
+                        })
+                        add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
+                            ui.menu = null
+                            ui.edit()
+                        })
+                    }
                 }
-                if (!external && !state.locked) {
-                    add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
-                        ui.menu = null
-                        ui.edit(keepFolder = true)
-                    })
-                    add(IosMenuAction(if (isApp) removeAppLabel else removeLabel,
-                        systemName = "minus.circle", destructive = true) {
-                        ui.requestRemoval(item)
-                    })
+                item.isWidget -> {
+                    if (editable) {
+                        add(IosMenuAction(editWidgetLabel, systemName = "slider.horizontal.3") { ui.editWidget(item) })
+                    }
+                    if (!state.locked) {
+                        add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
+                            ui.menu = null
+                            ui.edit()
+                        })
+                        add(IosMenuAction(removeLabel, systemName = "minus.circle", destructive = true) {
+                            ui.requestRemoval(item)
+                        })
+                    }
                 }
-                if (external && !state.locked && entry?.canUninstall() == true) {
-                    add(IosMenuAction(deleteAppLabel, systemName = "trash", destructive = true) {
-                        ui.uninstall(entry)
-                    })
-                }
-                if (entry != null && isEmpty()) {
-                    add(IosMenuAction(appInfoLabel, systemName = "info.circle") {
-                        ui.menu = null
-                        runCatching { apps.details(entry, ui.bounds(item.id)) }
-                            .onFailure { ui.home.toast(R.string.not_available) }
-                    })
+                else -> {
+                    shortcutData.forEach { (shortcut, bitmap) ->
+                        val label = (shortcut.shortLabel ?: shortcut.longLabel)?.toString()?.takeIf { it.isNotBlank() }
+                            ?: return@forEach
+                        add(
+                            IosMenuAction(
+                                title = label,
+                                systemName = if (bitmap == null) "arrow.up.forward.app" else null,
+                                bitmap = bitmap,
+                                shortcut = shortcut,
+                                onClick = {
+                                    ui.menu = null
+                                    if (external && ui.showingDrawer) ui.homePressed()
+                                    runCatching { apps.launchShortcut(shortcut, ui.bounds(item.id)) }
+                                        .onFailure { ui.home.toast(R.string.not_available) }
+                                },
+                            ),
+                        )
+                    }
+                    if (canAddToHome && !state.locked) {
+                        add(IosMenuAction(addToHomeLabel, systemName = "plus") { ui.addToDesktop(item) })
+                    }
+                    if (widgets && entry != null) {
+                        add(IosMenuAction(showWidgetsLabel, systemName = "square.stack.3d.up") {
+                            ui.menu = null
+                            val host = ui.desktop ?: ui
+                            if (ui.desktop != null) host.homePressed()
+                            if (!ui.activity.assistantWidgets.openPicker(entry.packageName, entry.title)) {
+                                host.folderId = null
+                                host.widgetFilter = entry
+                                host.panel = Panel.WIDGETS
+                            }
+                        })
+                    }
+                    if (!external && !state.locked) {
+                        add(IosMenuAction(editHomeLabel, systemName = "apps.iphone") {
+                            ui.menu = null
+                            ui.edit(keepFolder = true)
+                        })
+                        add(IosMenuAction(if (isApp) removeAppLabel else removeLabel,
+                            systemName = "minus.circle", destructive = true) {
+                            ui.requestRemoval(item)
+                        })
+                    }
+                    if (external && !state.locked && entry?.canUninstall() == true) {
+                        add(IosMenuAction(deleteAppLabel, systemName = "trash", destructive = true) {
+                            ui.uninstall(entry)
+                        })
+                    }
+                    if (entry != null && isEmpty()) {
+                        add(IosMenuAction(appInfoLabel, systemName = "info.circle") {
+                            ui.menu = null
+                            runCatching { apps.details(entry, ui.bounds(item.id)) }
+                                .onFailure { ui.home.toast(R.string.not_available) }
+                        })
+                    }
                 }
             }
         }
@@ -328,7 +349,8 @@ internal fun IosShortcutMenu(
             else -> AppIcon(entry, (rect.width / metrics.density).dp, anchorModifier, item)
         }
 
-        if (!visible && alphaAnim.value <= 0.01f) return@Box
+        val showMenu by remember(visible) { androidx.compose.runtime.derivedStateOf { visible || alphaAnim.value > 0.01f } }
+        if (!showMenu) return@Box
 
         val density = metrics.density
         val menuWidthDp = 250.dp
@@ -338,9 +360,11 @@ internal fun IosShortcutMenu(
         val spaceBelow = metrics.size.height - metrics.navigation - rect.bottom
         val spaceAbove = rect.top - metrics.status
         val opensAbove = spaceBelow < estimatedHeightPx + 24f * density && spaceAbove > spaceBelow
-        val rows = if (opensAbove && isApp) {
-            actions.drop(shortcutData.size).asReversed() + actions.take(shortcutData.size)
-        } else actions
+        val rows = remember(actions, opensAbove, isApp, shortcutData.size) {
+            if (opensAbove && isApp) {
+                actions.drop(shortcutData.size).asReversed() + actions.take(shortcutData.size)
+            } else actions
+        }
         val origin = TransformOrigin(if (leftAligned) 0.12f else 0.88f, if (opensAbove) 1f else 0f)
         val backdrop = LocalGlassBackdrop.current
 
@@ -366,52 +390,81 @@ internal fun IosShortcutMenu(
                 layout(w, h) { placeable.place(x, y) }
             },
         ) {
-            GlasmioContextMenu(
-                visible = true,
+            IosShortcutMenuContent(
+                ui = ui,
+                entry = entry,
+                rows = rows,
                 backdrop = backdrop,
-                animationProgress = progress.value.coerceIn(0f, 1.08f),
-                transformOriginProgress = progress.value.coerceIn(0f, 1f),
-                menuAlpha = alphaAnim.value.coerceIn(0f, 1f),
-                contentAlpha = alphaAnim.value.coerceIn(0f, 1f),
-                shadowAlpha = alphaAnim.value.coerceIn(0f, 1f),
+                progress = progress,
+                alphaAnim = alphaAnim,
                 opensAbove = opensAbove,
-                itemCount = actions.size.coerceAtLeast(1),
-                compact = true,
-                heightOverride = menuHeight,
+                menuHeight = menuHeight,
                 menuWidth = menuWidthDp,
-                initialTransformOrigin = origin,
-            ) { menuBackdrop ->
-                rows.forEach { action ->
-                    val source = remember(entry, action.shortcut, action.bitmap) {
-                        if (entry != null && action.shortcut != null) DragSource(entry, action.shortcut, action.bitmap) else null
-                    }
-                    DisposableEffect(source) {
-                        if (source != null) ui.externalIcons.add(source)
-                        onDispose { if (source != null) ui.externalIcons.remove(source) }
-                    }
-                    val rowModifier = if (source != null) {
-                        Modifier.onGloballyPositioned { source.bounds = it.boundsInRoot() }
-                    } else Modifier
-                    GlasmioMenuItem(
-                        title = action.title,
-                        onClick = {
-                            action.onClick()
-                            ui.appDock?.close()
-                        },
-                        modifier = rowModifier,
-                        systemName = action.systemName,
-                        destructive = action.destructive,
-                        backdrop = menuBackdrop,
-                        rowHeight = 42.dp,
-                        icon = action.bitmap?.let { bmp ->
-                            {
-                                val img = remember(bmp) { bmp.asImageBitmap() }
-                                Image(img, null, Modifier.size(22.dp))
-                            }
-                        },
-                    )
-                }
+                origin = origin,
+            )
+        }
+    }
+}
+
+@Composable
+private fun IosShortcutMenuContent(
+    ui: Interactions,
+    entry: com.miui.home.model.AppEntry?,
+    rows: List<IosMenuAction>,
+    backdrop: io.github.neoruaa.glasmio.glass.render.Backdrop,
+    progress: Animatable<Float, *>,
+    alphaAnim: Animatable<Float, *>,
+    opensAbove: Boolean,
+    menuHeight: androidx.compose.ui.unit.Dp,
+    menuWidth: androidx.compose.ui.unit.Dp,
+    origin: TransformOrigin,
+) {
+    val p = progress.value
+    val a = alphaAnim.value.coerceIn(0f, 1f)
+    GlasmioContextMenu(
+        visible = true,
+        backdrop = backdrop,
+        animationProgress = p.coerceIn(0f, 1.08f),
+        transformOriginProgress = p.coerceIn(0f, 1f),
+        menuAlpha = a,
+        contentAlpha = a,
+        shadowAlpha = a,
+        opensAbove = opensAbove,
+        itemCount = rows.size.coerceAtLeast(1),
+        compact = true,
+        heightOverride = menuHeight,
+        menuWidth = menuWidth,
+        initialTransformOrigin = origin,
+    ) { menuBackdrop ->
+        rows.forEach { action ->
+            val source = remember(entry, action.shortcut, action.bitmap) {
+                if (entry != null && action.shortcut != null) DragSource(entry, action.shortcut, action.bitmap) else null
             }
+            DisposableEffect(source) {
+                if (source != null) ui.externalIcons.add(source)
+                onDispose { if (source != null) ui.externalIcons.remove(source) }
+            }
+            val rowModifier = if (source != null) {
+                Modifier.onGloballyPositioned { source.bounds = it.boundsInRoot() }
+            } else Modifier
+            GlasmioMenuItem(
+                title = action.title,
+                onClick = {
+                    action.onClick()
+                    ui.appDock?.close()
+                },
+                modifier = rowModifier,
+                systemName = action.systemName,
+                destructive = action.destructive,
+                backdrop = menuBackdrop,
+                rowHeight = 42.dp,
+                icon = action.bitmap?.let { bmp ->
+                    {
+                        val img = remember(bmp) { bmp.asImageBitmap() }
+                        Image(img, null, Modifier.size(22.dp))
+                    }
+                },
+            )
         }
     }
 }

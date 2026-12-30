@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -40,6 +41,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -111,7 +116,16 @@ internal fun IosHomeSettingsScreen(
     }
     val root = if (startAtAbout) SettingsPage.About else SettingsPage.Home
     val current by rememberUpdatedState(state)
-    var pages by rememberSaveable(root) { mutableStateOf(listOf(root)) }
+    val pageSaver = remember {
+        listSaver<List<SettingsPage>, String>(
+            save = { stack -> stack.map { it.name } },
+            restore = { names ->
+                names.mapNotNull { name -> SettingsPage.entries.firstOrNull { it.name == name } }
+                    .ifEmpty { listOf(root) }
+            },
+        )
+    }
+    var pages by rememberSaveable(root, stateSaver = pageSaver) { mutableStateOf(listOf(root)) }
     val motion = remember(root) { GlasmioNavHeaderMotion(pages.last()) }
     val backLabel = stringResource(R.string.back)
     val titles = SettingsPage.entries.associateWith { stringResource(it.title) }
@@ -259,6 +273,10 @@ private fun HomePreferences(
                 GlasmioGroupedList {
                     GlasmioListRow(
                         title = stringResource(R.string.ios_add_to_home_screen),
+                        modifier = Modifier.semantics {
+                            role = Role.RadioButton
+                            selected = addToHome
+                        },
                         showTopSeparator = false,
                         onClick = { onSet(Preference.IOS_ADD_TO_HOME, "true") },
                         trailing = {
@@ -269,6 +287,10 @@ private fun HomePreferences(
                     )
                     GlasmioListRow(
                         title = stringResource(R.string.ios_app_library_only),
+                        modifier = Modifier.semantics {
+                            role = Role.RadioButton
+                            selected = !addToHome
+                        },
                         showTopSeparator = true,
                         onClick = { onSet(Preference.IOS_ADD_TO_HOME, "false") },
                         trailing = {
@@ -380,7 +402,9 @@ private fun LicenseText() {
     val colors = GlasmioTheme.colors
     val paragraphs by produceState(emptyList<String>(), assets) {
         value = withContext(Dispatchers.IO) {
-            assets.open("LICENSE").bufferedReader().use { it.readText() }.trim().split(Regex("\\n\\s*\\n"))
+            runCatching {
+                assets.open("LICENSE").bufferedReader().use { it.readText() }.trim().split(Regex("\\n\\s*\\n"))
+            }.getOrDefault(emptyList())
         }
     }
     SettingsList(spacing = 10.dp) {

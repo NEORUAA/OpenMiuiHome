@@ -106,7 +106,7 @@ internal class LibraryPodFlight internal constructor(
     private fun depthRate(progress: Float): Float {
         val left = (progress - .001f).coerceAtLeast(0f)
         val right = (progress + .001f).coerceAtMost(1f)
-        return (depthCurve.transform(right) - depthCurve.transform(left)) / (right - left)
+        return ((depthCurve.transform(right) - depthCurve.transform(left)) / (right - left)).coerceAtLeast(1e-4f)
     }
 
     fun sample(seconds: Float) {
@@ -200,12 +200,13 @@ internal class IosLibraryMotion {
 
     suspend fun play(opening: Boolean, first: Int, count: Int, speed: Float) {
         if (wave == null && visible == opening) return
+        val safeSpeed = speed.coerceAtLeast(.01f)
         val transition = IosLibraryWave(opening, first, count, wave, translating = pan != 0f)
         visible = true
         wave = transition
         val start = withFrameNanos { it }
         do {
-            val elapsed = withFrameNanos { it - start } * 1e-9f / speed
+            val elapsed = withFrameNanos { it - start } * 1e-9f / safeSpeed
             transition.sample(elapsed)
         } while (elapsed < transition.duration)
         wave = null
@@ -216,15 +217,23 @@ internal class IosLibraryMotion {
         }
     }
 
+    fun reset() {
+        wave = null
+        visible = false
+        panSequence++
+        pan = 0f
+        dragging = 0f
+    }
+
     fun drag(delta: Float, unit: Float) {
         dragging += delta
-        pan = if (dragging < 0f) -iosRubberBand(-dragging, 200f * unit) else dragging
+        pan = if (dragging < 0f) -iosRubberBand(-dragging, (200f * unit).coerceAtLeast(1f)) else dragging
     }
 
     fun beginDrag(unit: Float) {
         panSequence++
         // Regrabbing a returning rubber band starts from the current displayed offset.
-        val limit = 200f * unit
+        val limit = (200f * unit).coerceAtLeast(1f)
         dragging = if (pan >= 0f) pan else pan / (.55f * (1f + pan / limit)).coerceAtLeast(.0001f)
     }
 

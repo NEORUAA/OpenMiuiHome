@@ -65,7 +65,7 @@ internal fun iosFolderPreviewIndices(preview: List<Long>, page: List<Long>): Lis
     }
 }
 
-// SBHIconDragAutoScrollAssistant uses a 50-point touch region on phones.
+// Phone edge-scroll trigger zone along the leading and trailing screen borders (30 pt).
 internal fun iosDragEdge(x: Float, width: Float, unit: Float): Int = when {
     x < 30f * unit -> -1
     x > width - 30f * unit -> 1
@@ -188,10 +188,13 @@ internal data class IosDesktopMetrics(
             rows: Int,
             displayCornerRadiusPx: Float = 44f * unit,
         ): IosDesktopMetrics {
-            val width = size.width.toFloat()
+            val safeUnit = unit.coerceAtLeast(.01f)
+            val cols = columns.coerceAtLeast(1)
+            val rowCount = rows.coerceAtLeast(1)
+            val width = size.width.coerceAtLeast(1).toFloat()
             val height = (size.height - navigationBar).coerceAtLeast(1).toFloat()
-            val widthDp = width / unit
-            val radiusDp = displayCornerRadiusPx / unit
+            val widthDp = width / safeUnit
+            val radiusDp = displayCornerRadiusPx / safeUnit
             val wideCorners = radiusDp >= 58f
             val modern = radiusDp >= 52f
             val iconDp = when {
@@ -209,27 +212,27 @@ internal data class IosDesktopMetrics(
             }
             val usable = (height - statusBar).coerceAtLeast(1f)
             // Short windows need a smaller vertical scale to reserve the label and search lanes.
-            val verticalUnit = min(unit, usable / ((iconDp + 22f) * rows + iconDp + 146f))
+            val verticalUnit = min(safeUnit, usable / ((iconDp + 22f) * rowCount + iconDp + 146f))
             val side = (sideDp * verticalUnit).roundToInt().toFloat()
-            val maxByWidth = (width - (columns + 1) * 12f * unit) / columns
+            val maxByWidth = (width - (cols + 1) * 12f * safeUnit) / cols
             val icon = min(iconDp * verticalUnit, maxByWidth)
                 .roundToInt().coerceAtLeast(1).toFloat()
 
             // SBHCalculateHorizontalInsetWithDynamicMargins and the pixel-rounded inter-column gap.
-            val listInset = ((width - columns * icon) * 1.04f / (columns + 1)).roundToInt().toFloat()
-            val gap = ((width - listInset * 2f - icon * columns) / (columns - 1).coerceAtLeast(1)).coerceAtLeast(0f)
+            val listInset = ((width - cols * icon) * 1.04f / (cols + 1)).roundToInt().toFloat()
+            val gap = ((width - listInset * 2f - icon * cols) / (cols - 1).coerceAtLeast(1)).coerceAtLeast(0f)
             val cell = icon + gap
             val extraInset = if (wideCorners || modern && widthDp < 414f) (icon * .1f).roundToInt().toFloat() else 0f
             val pad = (listInset + extraInset - side).coerceIn(0f, 24f * verticalUnit)
             val dockBottom = height - side
-            val dock = Rect(side, dockBottom - icon - 2f * pad, width - side, dockBottom)
+            val dock = Rect(side, dockBottom - icon - 2f * pad, maxOf(side + 1f, width - side), dockBottom)
             val adjustment = when {
                 wideCorners -> 6f
                 modern -> 2f
                 else -> 0f
             }
             val concentric = max(displayCornerRadiusPx - side, icon * IOS_ICON_CORNER_RATIO + listInset - side)
-            val radius = (concentric - adjustment * unit).coerceIn(0f, dock.height * .5f)
+            val radius = (concentric - adjustment * safeUnit).coerceIn(0f, dock.height * .5f)
             val label = min(12f * verticalUnit, icon * .22f)
             val caption = label * 1.66f
             val topPadding = when {
@@ -246,15 +249,15 @@ internal data class IosDesktopMetrics(
             val fullOvershoot = (icon * .06f).roundToInt() * 2f
             val pitch = icon + floor(gap)
             val available = (dock.top - top).coerceAtLeast(1f)
-            val occupancy = ((rows - 1) * (pitch + fullOvershoot) + icon) / available
+            val occupancy = ((rowCount - 1) * (pitch + fullOvershoot) + icon) / available
             val overshoot = when {
                 occupancy >= .95f -> 0f
                 occupancy >= .90f -> (fullOvershoot * .25f).roundToInt() * 2f
                 else -> fullOvershoot
             }
-            val rowLimit = (indicator - 22f * verticalUnit - top - icon - caption) / (rows - 1).coerceAtLeast(1)
+            val rowLimit = (indicator - 22f * verticalUnit - top - icon - caption) / (rowCount - 1).coerceAtLeast(1)
             // Distribute only the extra height of displays taller than the phone reference canvas.
-            val surplus = (height - width * (874f / 402f)).coerceAtLeast(0f) / (rows + 1)
+            val surplus = (height - width * (874f / 402f)).coerceAtLeast(0f) / (rowCount + 1)
             val row = min(pitch + overshoot + surplus, rowLimit).coerceAtLeast(1f)
             val firstTop = top + min(surplus, (rowLimit - row).coerceAtLeast(0f))
             return IosDesktopMetrics(

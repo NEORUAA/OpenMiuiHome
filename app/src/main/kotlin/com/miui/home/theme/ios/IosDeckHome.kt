@@ -21,11 +21,13 @@ internal class IosDeckHome(
     downX: Float,
     radius: Float,
 ) {
-    private val center = layout.width * .5f
+    private val width = layout.width.coerceAtLeast(1f)
+    private val center = width * .5f
     private val touchOffset = downX - center
-    private val switcherDistance = layout.height * (1f - layout.scale) * .5f + layout.height * .5f - layout.centerY
+    private val switcherDistance = (layout.height * (1f - layout.scale) * .5f + layout.height * .5f - layout.centerY)
+        .coerceAtLeast(1f)
     private val remaining = (.7f * layout.height - switcherDistance).coerceAtLeast(1f)
-    private val stride = layout.width + IOS_DECK_COPLANAR_GAP_DP * layout.unit
+    private val stride = width + IOS_DECK_COPLANAR_GAP_DP * layout.unit
     private val tracking = SpringMotion(1.2, .14)
     private val coplanar = SpringMotion(IOS_TRACKING_DAMPING, IOS_TRACKING_RESPONSE)
     private val flyOut = SpringMotion(.845, .30)
@@ -58,11 +60,11 @@ internal class IosDeckHome(
             val shift = layout.shift(index.toFloat(), page, depth, count)
             val scale = layout.magnification(depth)
             val opacity = layout.cardAlpha(index, depth)
-            val width = layout.cardWidth * scale
-            val height = layout.cardHeight * scale
-            val rounding = radius * scale / hypot(width, height)
-            add(Card(index, WindowPose(center + direction * shift, layout.centerY, width, height,
-                height / width, rounding, opacity)))
+            val cardW = (layout.cardWidth * scale).coerceAtLeast(1f)
+            val cardH = (layout.cardHeight * scale).coerceAtLeast(1f)
+            val rounding = radius * scale / hypot(cardW, cardH)
+            add(Card(index, WindowPose(center + direction * shift, layout.centerY, cardW, cardH,
+                cardH / cardW, rounding, opacity)))
         }
     }
     // SBDeckSwitcherPanGestureWorkspaceTransaction hit-tests the center, frontmost card first.
@@ -86,7 +88,7 @@ internal class IosDeckHome(
     private fun stackedProgress(): Float {
         if (spreadAt != null) return 0f
         val vertical = 1f - up / (.75f * switcherDistance)
-        val horizontal = 1f - abs(dx) / (.25f * layout.width)
+        val horizontal = 1f - abs(dx) / (.25f * width)
         return vertical.coerceAtLeast(0f) * horizontal.coerceAtLeast(0f)
     }
 
@@ -118,7 +120,7 @@ internal class IosDeckHome(
         val range = threshold - pivot
         if (range <= 0f || travel <= pivot) return up
         val extra = minOf(travel - pivot, range)
-        val amount = (1f - abs(dx) / (.25f * layout.width)).coerceIn(0f, 1f)
+        val amount = (1f - abs(dx) / (.25f * width)).coerceIn(0f, 1f)
         return up - amount * (travel - pivot - extra + extra * extra / range)
     }
 
@@ -127,15 +129,15 @@ internal class IosDeckHome(
         return if (proposed < .4f) .4f - iosRubberBand(.4f - proposed, .4f) else proposed
     }
 
-    private fun trackingPose(card: Card, stacked: Float, travel: Float): WindowPose {
-        val distance = if (card === selected) up else travel
+    private fun trackingPose(card: Card, active: Card, stacked: Float, travel: Float): WindowPose {
+        val distance = if (card === active) up else travel
         val progress = distance / remaining
         val size = cardScale(distance)
-        val width = layout.width * size
-        val x = center + direction * (requireNotNull(selected).index - card.index) * stride * cardScale(travel)
+        val cardW = width * size
+        val x = center + direction * (active.index - card.index) * stride * cardScale(travel)
         val offset = dx + touchOffset * (layout.scale - size)
         val origin = card.origin
-        val w = width + (origin.width - width) * stacked
+        val w = cardW + (origin.width - cardW) * stacked
         return origin.copy(
             x = x + (origin.x - x) * stacked + offset,
             y = layout.centerY - .2f * layout.height * progress,
@@ -144,6 +146,7 @@ internal class IosDeckHome(
     }
 
     fun advance(seconds: Float) {
+        val active = selected ?: return
         val restoring = destinationHome == false
         val target = if (restoring) 1f else 0f
         val next = title.position(seconds, headerAlpha, target, titleVelocity)
@@ -153,7 +156,7 @@ internal class IosDeckHome(
         val progress = if (restoring) 0f else (up / remaining).coerceIn(0f, 1f)
         val blur = tracking.position(seconds, blurProgress, progress, blurVelocity)
         blurVelocity = tracking.velocity(seconds, blurProgress, progress, blurVelocity)
-        blurProgress = blur
+        blurProgress = blur.coerceIn(0f, 1f)
         val travel = adjacentTravel()
         for (card in cards) {
             val spring = when {
@@ -161,16 +164,17 @@ internal class IosDeckHome(
                 stacked > 0f -> tracking
                 else -> coplanar
             }
-            val aim = if (restoring) card.origin else trackingPose(card, stacked, travel)
+            val aim = if (restoring) card.origin else trackingPose(card, active, stacked, travel)
             card.sample = spring.follow(seconds, card.sample, aim)
             card.pose = card.sample.pose
         }
     }
 
     fun flyOutNeighbors(seconds: Float) {
+        val active = selected ?: return
         stacked = 0f
         headerAlpha = (1f - title.progress(seconds)).coerceIn(0f, headerAlpha)
-        val index = requireNotNull(selected).index
+        val index = active.index
         for (card in cards) {
             if (card.index == index) continue
             val side = direction * (index - card.index)

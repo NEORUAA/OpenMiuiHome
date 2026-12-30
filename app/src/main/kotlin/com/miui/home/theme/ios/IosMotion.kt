@@ -11,12 +11,12 @@ import kotlin.math.abs
 internal const val IOS_TRANSITION_ICON_ROUNDING = 0.26f
 
 internal const val IOS_OPEN_DAMPING = 1.0
-internal const val IOS_OPEN_CENTER_RESPONSE = 0.24
-internal const val IOS_OPEN_EDGE_RESPONSE = 0.24
+private const val IOS_OPEN_CENTER_RESPONSE = 0.24
+private const val IOS_OPEN_EDGE_RESPONSE = 0.24
 
 internal const val IOS_GENIE_CORNER_TO_APP_DELAY = 0.06f
 internal const val IOS_GENIE_CORNER_TO_HOME_DELAY = 0.12f
-internal const val IOS_GENIE_MULTIPLIER = 0.5
+private const val IOS_GENIE_MULTIPLIER = 0.5
 
 internal const val IOS_CRITICALLY_DAMPED_DAMPING = 1.0
 internal const val IOS_CRITICALLY_DAMPED_RESPONSE = 0.336
@@ -69,8 +69,10 @@ internal const val IOS_DECK_TOUCH_STIFFNESS = 322.3f
 internal const val IOS_DECK_DECELERATION = .993f
 
 /** BSUIConstrainValueWithRubberBand uses the same interval interpolator in both directions. */
-internal fun iosRubberBand(distance: Float, range: Float): Float =
-    range * (1f - 1f / (1f + distance * .55f / range))
+internal fun iosRubberBand(distance: Float, range: Float): Float {
+    if (range <= 0f || distance <= 0f) return 0f
+    return range * (1f - 1f / (1f + distance * .55f / range))
+}
 
 internal fun iosHomeGestureScale(distance: Float): Float = 1f - iosRubberBand(2f * distance.coerceAtLeast(0f), .145f)
 
@@ -126,10 +128,8 @@ internal fun iosClosePositionResponse(relativeY: Double): Double {
     return 0.45 + 0.10 * y
 }
 
-internal fun iosCloseScaleResponse(relativeY: Double): Double {
-    val y = relativeY.coerceIn(0.0, 1.0)
-    return IOS_CLOSE_SCALE_RESPONSE + 0.0 * y
-}
+internal fun iosCloseScaleResponse(@Suppress("UNUSED_PARAMETER") relativeY: Double): Double =
+    IOS_CLOSE_SCALE_RESPONSE
 
 /**
  * Exact iOS 27.2 `SBSwitcherGenieAttributes.genieAmount` (`0xa36f7c`, iPhone branch):

@@ -234,10 +234,12 @@ internal fun IosSearchAndPageIndicator(
     }
     val showSearchPill = !metrics.tablet && state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing
     val search = ui.homeSearch
-    if (showSearchPill && search != null) {
-        DisposableEffect(search) {
-            onDispose { search.pillSize = IntSize.Zero }
+    var measuredPill by remember { mutableStateOf(IntSize.Zero) }
+    DisposableEffect(search, showSearchPill, measuredPill) {
+        if (search != null) {
+            search.pillSize = if (showSearchPill) measuredPill else IntSize.Zero
         }
+        onDispose { search?.pillSize = IntSize.Zero }
     }
     val showDots = ui.editing || !showSearchPill || paging || scrubbing
     if (homePageCount <= 1 && !showSearchPill && !ui.editing) return
@@ -271,6 +273,7 @@ internal fun IosSearchAndPageIndicator(
     val latestEditing by rememberUpdatedState(ui.editing)
 
     fun scrollToHomePage(target: Int, haptic: Boolean) {
+        if (pager.pageCount <= 0) return
         val clamped = target.coerceIn(0, lastHomePage)
         if (haptic) ui.home.haptics.play(HomeHaptics.Effect.SELECT)
         scrubJob?.cancel()
@@ -280,6 +283,8 @@ internal fun IosSearchAndPageIndicator(
         }
     }
 
+    val editPagesLabel = stringResource(R.string.default_page)
+    val searchPillLabel = stringResource(R.string.search)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -294,8 +299,13 @@ internal fun IosSearchAndPageIndicator(
             modifier = Modifier
                 .height(hitHeight)
                 .semantics {
-                    if (!showDots) onClick { ui.showSearch(); true }
-                    else if (ui.editing) onClick { ui.panel = Panel.PAGES; true }
+                    if (!showDots) {
+                        contentDescription = searchPillLabel
+                        onClick { ui.showSearch(); true }
+                    } else if (ui.editing) {
+                        contentDescription = editPagesLabel
+                        onClick { ui.panel = Panel.PAGES; true }
+                    }
                 }
                 .pointerInput(homePageCount, pageOffset, logicalSign, metrics.unit) {
                     val pitchPx = (14f * metrics.unit).coerceAtLeast(1f)
@@ -381,7 +391,7 @@ internal fun IosSearchAndPageIndicator(
                 IosDesktopGlass(
                     modifier = Modifier
                         .height((30f * unit).dp)
-                        .onSizeChanged { if (showSearchPill) search?.pillSize = it }
+                        .onSizeChanged { measuredPill = it }
                         .graphicsLayer {
                             scaleX = pillScale
                             scaleY = pillScale
@@ -429,7 +439,7 @@ internal fun IosSearchHint(unit: Float, ink: Color, modifier: Modifier = Modifie
     val tint = ink.copy(.7f)
     val label = stringResource(R.string.search)
     val style = IosTypography.caption1.copy(fontSize = (12f * unit).sp, fontWeight = FontWeight.Medium)
-    val face = LocalFontFamilyResolver.current.resolve(style.fontFamily, FontWeight.Medium).value as Typeface
+    val face = LocalFontFamilyResolver.current.resolve(style.fontFamily, FontWeight.Medium).value as? Typeface
     val pixels = with(LocalDensity.current) { style.fontSize.toPx() }
     // SBHSearchPillView aligns the symbol to the label baseline. The Android fallback
     // font can have different ascent and descent, especially for CJK glyphs.
@@ -470,8 +480,12 @@ private fun IosPageControlDots(
 ) {
     val lastHomePage = (homePageCount - 1).coerceAtLeast(0)
     val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, lastHomePage)
-    val offsetFraction = if (scrubbing || pager.currentPage - pageOffset !in 0 until homePageCount) 0f
-        else pager.currentPageOffsetFraction
+    val offsetFraction by remember(pager, pageOffset, homePageCount, scrubbing) {
+        derivedStateOf {
+            if (scrubbing || pager.currentPage - pageOffset !in 0 until homePageCount) 0f
+            else pager.currentPageOffsetFraction
+        }
+    }
     GlasmioPageControl(
         // Three 9.667dp slots at Glasmio's 17.667dp pitch. Keep the real page
         // count so the selection window can follow pages four and beyond.
@@ -666,6 +680,10 @@ internal fun BoxScope.IosNotificationBadge(
     val scale = (iconSize.value / 64f).coerceIn(0.65f, 1.15f)
     val diameter = (26f * scale).dp
     val offset = (11f * scale).dp
+    val locale = LocalConfiguration.current.locales.let { if (it.isEmpty) java.util.Locale.getDefault() else it[0] }
+    val numberFormat = remember(locale) { java.text.NumberFormat.getIntegerInstance(locale) }
+    val badgeText = if (count > 999) stringResource(R.string.ios_badge_overflow, numberFormat.format(999))
+        else numberFormat.format(count)
     Box(
         modifier = Modifier
             .align(Alignment.TopEnd)
@@ -677,7 +695,7 @@ internal fun BoxScope.IosNotificationBadge(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = if (count > 999) "999+" else count.toString(),
+            text = badgeText,
             color = Color.White,
             fontSize = (16f * scale).sp,
             fontWeight = FontWeight.Medium,

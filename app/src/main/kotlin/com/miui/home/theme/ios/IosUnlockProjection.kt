@@ -26,12 +26,12 @@ internal fun iosUnlockResponse(distance: Float): Double {
 
 /** The icon list has a sublayer perspective. The dock and its page control are siblings. */
 internal class IosUnlockProjection(metrics: Geometry, items: List<Item>, rtl: Boolean) {
-    private val unit = metrics.unit
+    private val unit = metrics.unit.coerceAtLeast(.01f)
     private val perspectiveCenter = Offset(metrics.size.width * .5f, metrics.size.height * .5f)
     private val spreadCenter = perspectiveCenter - Offset(0f, 16f * unit)
-    private val dockTravel = metrics.iosMetrics!!.let {
+    private val dockTravel = metrics.iosMetrics?.let {
         if (metrics.tablet) metrics.size.height - it.dockRect.top else it.dockRect.height + it.dockRect.left
-    }
+    } ?: 0f
     private val targets = HashMap<Long, Target>(items.size)
     val durationMillis: Long
 

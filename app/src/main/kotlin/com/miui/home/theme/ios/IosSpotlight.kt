@@ -81,7 +81,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -291,13 +290,17 @@ private fun Modifier.searchPortal(
     leading: Boolean,
     opacity: () -> Float,
 ) = layout { measurable, constraints ->
-    val child = measurable.measure(Constraints.fixed(reference.width, reference.height))
+    val refW = reference.width.coerceAtLeast(1)
+    val refH = reference.height.coerceAtLeast(1)
+    val child = measurable.measure(Constraints.fixed(refW, refH))
     val width = constraints.maxWidth
     val height = constraints.maxHeight
-    val scale = minOf(width.toFloat() / child.width, height.toFloat() / child.height)
-    val x = if (leading) child.width * (scale - 1f) * .5f else (width - child.width) * .5f
+    val childW = child.width.coerceAtLeast(1)
+    val childH = child.height.coerceAtLeast(1)
+    val scale = minOf(width.toFloat() / childW, height.toFloat() / childH)
+    val x = if (leading) childW * (scale - 1f) * .5f else (width - childW) * .5f
     layout(width, height) {
-        child.placeRelativeWithLayer(x.roundToInt(), (height - child.height) / 2) {
+        child.placeRelativeWithLayer(x.roundToInt(), (height - childH) / 2) {
             scaleX = scale
             scaleY = scale
             alpha = opacity().coerceIn(0f, 1f)
@@ -308,7 +311,7 @@ private fun Modifier.searchPortal(
 @Composable
 internal fun rememberIosSearchMotion(ui: Interactions): IosSearchMotion {
     IosSearchWindow(ui)
-    val motion = remember(ui, ui.geometry.size) { IosSearchMotion() }
+    val motion = remember(ui) { IosSearchMotion() }
     DisposableEffect(ui, motion) {
         ui.homeSearch = motion
         onDispose { ui.homeSearch = null }
@@ -325,6 +328,7 @@ internal suspend fun AwaitPointerEventScope.trackIosSearch(
     unit: Float,
     present: () -> Unit,
 ) {
+    val safeUnit = unit.coerceAtLeast(.01f)
     val tracker = VelocityTracker()
     tracker.addPosition(down.uptimeMillis, down.position)
     var committed = false
@@ -333,12 +337,12 @@ internal suspend fun AwaitPointerEventScope.trackIosSearch(
         var event = currentEvent
         while (event.changes.size == 1 && event.motionEvent?.actionMasked != MotionEvent.ACTION_CANCEL) {
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            val travel = iosSearchOffset((change.position.y - down.position.y) / unit, size.height / unit)
+            val travel = iosSearchOffset((change.position.y - down.position.y) / safeUnit, size.height / safeUnit)
             tracker.addPosition(change.uptimeMillis, change.position)
             change.consume()
             if (travel > 0f || motion.tracking) motion.track(travel)
             if (!change.pressed) {
-                speed = tracker.calculateVelocity().y / unit
+                speed = tracker.calculateVelocity().y / safeUnit
                 committed = iosSearchCommits(travel, speed)
                 break
             }
@@ -449,11 +453,13 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
     val keyboardController = LocalSoftwareKeyboardController.current
     val focused = LocalWindowInfo.current.isWindowFocused
     var keyboardShown by remember { mutableStateOf(false) }
+    var launchingVoice by remember { mutableStateOf(false) }
     val ink = iosPillInk()
     val hasPill = !ui.tablet && state.enabled(Preference.IOS_SHOW_SEARCH) && !ui.editing &&
         motion.pillSize.width > 0 && motion.pillSize.height > 0
     val iconSize = (metrics.icon / metrics.density).dp.coerceAtMost(64.dp)
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        launchingVoice = false
         result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             ?.let { field.setTextAndPlaceCursorAtEnd(it) }
     }
@@ -464,25 +470,32 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
                 .takeIf { it.resolveActivity(ui.activity.packageManager) != null }
         }
     }
+    LaunchedEffect(motion.visible) {
+        if (!motion.visible) {
+            field.clearText()
+            expanded = false
+        }
+    }
     LaunchedEffect(active) {
         if (active) {
             ui.activity.window.setImeAdjustment(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
             focus.requestFocus()
             keyboardController?.show()
         } else {
+            launchingVoice = false
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
     }
     // Only the endpoint participates in the spring. Multiplying the moving IME inset by
     // the search fraction would apply a second timing curve to the vertical position.
-    LaunchedEffect(keyboardTarget, active, focused) {
+    LaunchedEffect(keyboardTarget, active, focused, launchingVoice) {
         if (keyboardTarget > 0 && active) {
             motion.keyboardHeight = keyboardTarget
             keyboardShown = true
         } else if (!active) {
             keyboardShown = false
-        } else if (keyboardShown && focused) {
+        } else if (keyboardShown && focused && !launchingVoice) {
             keyboardShown = false
             ui.panel = Panel.NONE
         }
@@ -578,13 +591,25 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
             }
             val speech = speechIntent
             if (field.text.isNotEmpty()) {
-                SfIcon("xmark.circle.fill", stringResource(R.string.clear),
-                    modifier = Modifier.clickable(enabled = active) { field.clearText() }, size = 20.dp, tint = ink.copy(.85f))
+                Box(
+                    Modifier.size(36.dp).clickable(enabled = active, interactionSource = null, indication = null) { field.clearText() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SfIcon("xmark.circle.fill", stringResource(R.string.clear), size = 20.dp, tint = ink.copy(.85f))
+                }
             } else if (speech != null) {
-                SfIcon("mic", stringResource(R.string.gadget_voice_search), size = 19.dp, tint = ink,
-                    modifier = Modifier.clickable(enabled = active) {
-                        runCatching { voice.launch(speech) }.onFailure { ui.home.toast(R.string.not_available) }
-                    })
+                Box(
+                    Modifier.size(36.dp).clickable(enabled = active, interactionSource = null, indication = null) {
+                        launchingVoice = true
+                        runCatching { voice.launch(speech) }.onFailure {
+                            launchingVoice = false
+                            ui.home.toast(R.string.not_available)
+                        }
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SfIcon("mic", stringResource(R.string.gadget_voice_search), size = 19.dp, tint = ink)
+                }
             }
         }
     }
@@ -597,6 +622,7 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
                 motion = motion,
                 hardwareKeyboard = hardwareKeyboard,
                 statusBar = metrics.status,
+                unit = metrics.unit,
                 editor = editor,
                 results = resultsView,
             )
@@ -647,6 +673,7 @@ private fun IosSearchPlatter(
     motion: IosSearchMotion,
     hardwareKeyboard: Boolean,
     statusBar: Int,
+    unit: Float,
     editor: @Composable (Modifier) -> Unit,
     results: @Composable (Modifier) -> Unit,
 ) {
@@ -663,7 +690,7 @@ private fun IosSearchPlatter(
                 // The alpha layer must include the full three-sigma shadow and its 10 pt offset.
                 outsets = platterShadowOutsets
                 alpha = motion.content
-                translationY = motion.contentOffset * density
+                translationY = motion.contentOffset * unit
             }.dropShadow(shape) {
                 color = Color.Black
                 radius = 20.dp.toPx()
