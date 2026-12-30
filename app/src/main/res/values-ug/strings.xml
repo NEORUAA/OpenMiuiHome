@@ -322,4 +322,7 @@
     <string name="ios_app_library_suggestions">تەكلىپلەر</string>
     <string name="ios_app_library_recently_added">يېقىندا قوشۇلغانلار</string>
     <string name="ios_app_library_other">باشقا</string>
+    <string name="home_switch_personal_assistant">تېز ئېكران تاللاش</string>
+    <string name="personal_assistant_google">گۇگولدا ئىزدەش</string>
+    <string name="personal_assistant_none">تېز ئېكراننى تاقاش</string>
 </resources>

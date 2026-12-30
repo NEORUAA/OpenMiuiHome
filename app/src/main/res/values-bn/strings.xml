@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">পরামর্শ</string>
     <string name="ios_app_library_recently_added">সম্প্রতি যোগ করা হয়েছে</string>
     <string name="ios_app_library_other">অন্যান্য</string>
+    <string name="home_switch_personal_assistant">-1 স্ক্রিন</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">কিছুই না</string>
 </resources>

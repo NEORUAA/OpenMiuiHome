@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">تجاویز</string>
     <string name="ios_app_library_recently_added">حالیہ شامل کردہ</string>
     <string name="ios_app_library_other">دیگر</string>
+    <string name="home_switch_personal_assistant">-1 اسکرین</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">کوئی بھی نہیں</string>
 </resources>

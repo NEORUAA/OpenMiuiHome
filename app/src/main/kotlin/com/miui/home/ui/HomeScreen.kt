@@ -265,6 +265,11 @@ private fun WorkspaceSurface(
     LaunchedEffect(space.items) {
         ui.stackContent.keys.retainAll(space.items.filter { it.cell.container > 0 && it.isWidget }.map { it.id }.toSet())
     }
+    LaunchedEffect(activity.focusLostEvents) {
+        if (activity.focusLostEvents > 0 && ui.menu != null) {
+            ui.menu = null
+        }
+    }
     LaunchedEffect(ui.menu) {
         if (ui.menu == null && ui.menuAnchor != null) {
             if (ui.customize == null && ui.stackPanel == null && ui.drag == null) {

@@ -316,4 +316,7 @@
     <string name="ios_app_library_suggestions">Suggestions</string>
     <string name="ios_app_library_recently_added">Ajouts récents</string>
     <string name="ios_app_library_other">Autre</string>
+    <string name="home_switch_personal_assistant">-1 écran</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Aucun</string>
 </resources>

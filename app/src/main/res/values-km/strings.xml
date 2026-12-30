@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">ការណែនាំ</string>
     <string name="ios_app_library_recently_added">បានបន្ថែមថ្មីៗ</string>
     <string name="ios_app_library_other">ផ្សេងទៀត</string>
+    <string name="home_switch_personal_assistant">​អេក្រង់​ -1</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">ទទេ</string>
 </resources>

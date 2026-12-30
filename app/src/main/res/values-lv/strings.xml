@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">Ieteikumi</string>
     <string name="ios_app_library_recently_added">Nesen pievienotās</string>
     <string name="ios_app_library_other">Citas</string>
+    <string name="home_switch_personal_assistant">-1 ekrāns</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Nav</string>
 </resources>

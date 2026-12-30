@@ -299,4 +299,7 @@
     <string name="ios_app_library_suggestions">Sugestões</string>
     <string name="ios_app_library_recently_added">Adições recentes</string>
     <string name="ios_app_library_other">Outro</string>
+    <string name="home_switch_personal_assistant">Ecrã -1</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Nenhum</string>
 </resources>

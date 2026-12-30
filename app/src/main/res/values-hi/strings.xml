@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">सुझाव</string>
     <string name="ios_app_library_recently_added">हाल ही में जोड़े गए</string>
     <string name="ios_app_library_other">अन्य</string>
+    <string name="home_switch_personal_assistant">-1 स्क्रीन</string>
+    <string name="personal_assistant_google">Google डिस्कवर</string>
+    <string name="personal_assistant_none">कुछ भी नहीं</string>
 </resources>

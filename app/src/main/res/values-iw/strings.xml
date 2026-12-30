@@ -307,4 +307,7 @@
     <string name="ios_app_library_suggestions">הצעות</string>
     <string name="ios_app_library_recently_added">נוספו לאחרונה</string>
     <string name="ios_app_library_other">אחרים</string>
+    <string name="home_switch_personal_assistant">-1 מסך</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">ללא</string>
 </resources>

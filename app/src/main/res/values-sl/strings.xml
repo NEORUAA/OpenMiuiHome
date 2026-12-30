@@ -313,4 +313,7 @@
     <string name="ios_app_library_suggestions">Predlogi</string>
     <string name="ios_app_library_recently_added">Nedavno dodano</string>
     <string name="ios_app_library_other">Drugo</string>
+    <string name="home_switch_personal_assistant">-1 zaslon</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Nič</string>
 </resources>

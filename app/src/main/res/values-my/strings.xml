@@ -316,4 +316,7 @@
     <string name="ios_app_library_suggestions">အကြံပြုချက်များ</string>
     <string name="ios_app_library_recently_added">မကြာသေးမီက ထည့်ထားသည်များ</string>
     <string name="ios_app_library_other">အခြား</string>
+    <string name="home_switch_personal_assistant">-၁ မျက်နှာပြင်</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">တစ်ခုမျှမဟုတ်</string>
 </resources>

@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">നിർദേശങ്ങൾ</string>
     <string name="ios_app_library_recently_added">അടുത്തിടെ ചേർത്തത്</string>
     <string name="ios_app_library_other">മറ്റുള്ളവ</string>
+    <string name="home_switch_personal_assistant">-1 സ്ക്രീൻ</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">ഒന്നുമില്ല</string>
 </resources>

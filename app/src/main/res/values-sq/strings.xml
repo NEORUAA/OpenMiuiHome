@@ -313,4 +313,7 @@
     <string name="ios_app_library_suggestions">Sugjerime</string>
     <string name="ios_app_library_recently_added">Të shtuara së fundmi</string>
     <string name="ios_app_library_other">Të tjera</string>
+    <string name="home_switch_personal_assistant">Ekran -1</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Asnjë</string>
 </resources>

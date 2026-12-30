@@ -1522,4 +1522,140 @@ class WorkspaceTest {
         assertTrue(motion.overviewSettle(0.1f, initialVelocity = 3f) > motion.overviewSettle(0.1f, initialVelocity = 0f))
         assertTrue(motion.overviewSettle(0.4f, initialVelocity = 0f) > 1f)
     }
+
+    @Test
+    fun bigFolderBadgesShowPerAppAndFoldZoneAggregate() {
+        fun children(count: Int) = (1..count).map { index ->
+            Item(
+                id = 99L + index,
+                title = "App $index",
+                intent = "com.example.app$index",
+                type = ItemType.APP,
+                cell = Cell(-1, index - 1, 0, 1L),
+            )
+        }
+        val resolve: (Item) -> Pair<String, Long>? = { item -> item.intent?.let { it to item.profile } }
+        val badges = mapOf(
+            com.miui.home.launcher.badgeKey("com.example.app1", 0L) to 2,
+            com.miui.home.launcher.badgeKey("com.example.app3", 0L) to 5,
+            com.miui.home.launcher.badgeKey("com.example.app4", 0L) to 1,
+            com.miui.home.launcher.badgeKey("com.example.app7", 0L) to 3,
+            com.miui.home.launcher.badgeKey("com.example.app9", 0L) to 4,
+            com.miui.home.launcher.badgeKey("com.example.app11", 0L) to 6,
+        )
+
+        // 1x1 small folder keeps whole-folder aggregate badge.
+        val smallItems = children(6)
+        val smallSlots = FolderSlots(ItemType.FOLDER, 180f, 180f, smallItems.size, 3f)
+        assertEquals(0, smallSlots.exposedCount())
+        assertNull(smallSlots.foldZoneBounds())
+        val smallBadges = com.miui.home.ui.folderBadges(smallSlots, smallItems, smallItems, badges, resolve = resolve)
+        assertEquals(8, smallBadges.whole)
+        assertTrue(smallBadges.exposed.isEmpty())
+        assertEquals(0, smallBadges.foldZone)
+
+        // 2x2 large folder with 4 items exposes all 4 apps directly without a fold zone.
+        val large4 = children(4)
+        val large4Slots = FolderSlots(ItemType.LARGE_FOLDER, 500f, 500f, large4.size, 3f)
+        assertEquals(4, large4Slots.exposedCount())
+        assertNull(large4Slots.foldZoneBounds())
+        val large4Badges = com.miui.home.ui.folderBadges(large4Slots, large4, large4, badges, resolve = resolve)
+        assertEquals(0, large4Badges.whole)
+        assertEquals(mapOf(100L to 2, 102L to 5, 103L to 1), large4Badges.exposed)
+        assertEquals(0, large4Badges.foldZone)
+
+        // 2x2 large folder with 7 items exposes 3 icons and aggregates items 4..7 in the fold zone.
+        val large7 = children(7)
+        val large7Slots = FolderSlots(ItemType.LARGE_FOLDER, 500f, 500f, large7.size, 3f)
+        assertEquals(3, large7Slots.exposedCount())
+        val large7Fold = large7Slots.foldZoneBounds()
+        assertNotNull(large7Fold)
+        assertEquals(large7Slots.groupSize, large7Fold!!.width, 0.01f)
+        assertEquals(large7Slots.groupSize, large7Fold.height, 0.01f)
+        val large7Badges = com.miui.home.ui.folderBadges(large7Slots, large7, large7, badges, resolve = resolve)
+        assertEquals(0, large7Badges.whole)
+        assertEquals(mapOf(100L to 2, 102L to 5), large7Badges.exposed)
+        assertEquals(4, large7Badges.foldZone) // app4(1) + app7(3)
+
+        // 3x3 dense folder with 9 items exposes all 9 apps directly (Douyin-style badge on slot 7).
+        val dense9 = children(9)
+        val dense9Slots = FolderSlots(ItemType.DENSE_FOLDER, 500f, 500f, dense9.size, 3f)
+        assertEquals(9, dense9Slots.exposedCount())
+        val dense9Badges = com.miui.home.ui.folderBadges(dense9Slots, dense9, dense9, badges, resolve = resolve)
+        assertEquals(0, dense9Badges.whole)
+        assertEquals(mapOf(100L to 2, 102L to 5, 103L to 1, 106L to 3, 108L to 4), dense9Badges.exposed)
+        assertEquals(0, dense9Badges.foldZone)
+
+        // 3x3 dense folder with 12 items exposes 8 icons and aggregates apps 9..12 in the fold zone.
+        val dense12 = children(12)
+        val dense12Slots = FolderSlots(ItemType.DENSE_FOLDER, 500f, 500f, dense12.size, 3f)
+        assertEquals(8, dense12Slots.exposedCount())
+        assertNotNull(dense12Slots.foldZoneBounds())
+        val dense12Badges = com.miui.home.ui.folderBadges(dense12Slots, dense12, dense12, badges, resolve = resolve)
+        assertEquals(0, dense12Badges.whole)
+        assertEquals(mapOf(100L to 2, 102L to 5, 103L to 1, 106L to 3), dense12Badges.exposed)
+        assertEquals(10, dense12Badges.foldZone) // app9(4) + app11(6)
+
+        // 2x1 wide folder (3 slots) with 4 items exposes 2 icons and aggregates items 3..4 in the fold zone.
+        val wide4 = children(4)
+        val wide4Slots = FolderSlots(FolderStyle.Wide.type, 500f, 240f, wide4.size, 3f)
+        assertEquals(2, wide4Slots.exposedCount())
+        val wide4Badges = com.miui.home.ui.folderBadges(wide4Slots, wide4, wide4, badges, resolve = resolve)
+        assertEquals(0, wide4Badges.whole)
+        assertEquals(mapOf(100L to 2), wide4Badges.exposed)
+        assertEquals(6, wide4Badges.foldZone) // app3(5) + app4(1)
+
+        // iOS mode keeps whole-folder badge on big folders.
+        val iosBadges = com.miui.home.ui.folderBadges(dense12Slots, dense12, dense12, badges, perApp = false, resolve = resolve)
+        assertEquals(21, iosBadges.whole)
+        assertTrue(iosBadges.exposed.isEmpty())
+        assertEquals(0, iosBadges.foldZone)
+    }
+
+    @Test
+    fun folderBadgeBubbleScaleMatchesOneEighthOfReferenceFolder() {
+        val state = HomeState(Workspace(Grid(4, 6), listOf(1L), emptyList(), 1L))
+        val metrics = Geometry(androidx.compose.ui.unit.IntSize(1224, 2912), 3.25f, 110, 64, state, unit = 3.25f)
+        val sample = metrics.desktopBounds(Item(0L, "", type = ItemType.LARGE_FOLDER, spanX = 2, spanY = 2), label = false)
+        val expected = (minOf(sample.width, sample.height) / 8f) / (20f * metrics.unit)
+        assertEquals(expected, metrics.folderBadgeBubbleScale, 0.0001f)
+        assertTrue(metrics.folderBadgeBubbleScale in 0.5f..1.2f)
+
+        val tabletMetrics = Geometry(
+            androidx.compose.ui.unit.IntSize(2880, 1800), 2.5f, 80, 48, state, unit = 2.5f, padIcon = 128f,
+        )
+        assertTrue(tabletMetrics.tablet)
+        val tabletSample = tabletMetrics.desktopBounds(
+            Item(0L, "", type = ItemType.WIDGET, spanX = 1, spanY = 1), label = false,
+        )
+        val tabletExpected = (minOf(tabletSample.width, tabletSample.height) / 8f) / (20f * tabletMetrics.unit)
+        assertEquals(tabletExpected, tabletMetrics.folderBadgeBubbleScale, 0.0001f)
+        assertTrue(tabletMetrics.folderBadgeBubbleScale > 0f)
+    }
+
+    @Test
+    fun repairMissingIdsAssignsSequentialPositiveIds() {
+        val items = listOf(
+            Item(0L, "Zero", cell = Cell(1, 0, 0)),
+            Item(5L, "Valid", cell = Cell(1, 1, 0)),
+            Item(-2L, "Negative", cell = Cell(1, 2, 0)),
+        )
+        val repaired = HomeDatabase.repairMissingIds(items)
+        assertEquals(listOf(6L, 5L, 7L), repaired.map { it.id })
+        assertSame(repaired, HomeDatabase.repairMissingIds(repaired))
+
+        val allNegative = listOf(
+            Item(-5L, "NegA", cell = Cell(1, 0, 0)),
+            Item(-1L, "NegB", cell = Cell(1, 1, 0)),
+        )
+        assertEquals(listOf(1L, 2L), HomeDatabase.repairMissingIds(allNegative).map { it.id })
+    }
+
+    @Test
+    fun navLongPressDurationMatchesOfficialThresholds() {
+        assertEquals(800L, com.miui.home.recents.navLongPressDurationMs("VoiceAssistantScreenRecognizer"))
+        assertEquals(300L, com.miui.home.recents.navLongPressDurationMs("VoiceAssistant"))
+        assertEquals(300L, com.miui.home.recents.navLongPressDurationMs("VoiceAssistantVoiceInput"))
+        assertEquals(300L, com.miui.home.recents.navLongPressDurationMs(null))
+    }
 }

@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">Προτάσεις</string>
     <string name="ios_app_library_recently_added">Πρόσφατες προσθήκες</string>
     <string name="ios_app_library_other">Άλλο</string>
+    <string name="home_switch_personal_assistant">-1 οθόνη</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Καμία</string>
 </resources>

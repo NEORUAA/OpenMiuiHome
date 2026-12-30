@@ -54,6 +54,10 @@ internal fun systemShadeVisible(flags: Long): Boolean {
     return flags and (notifications or controls) != 0L
 }
 
+// LongPressManager uses 800 ms for screen recognition and 300 ms for other gesture-bar holds.
+internal fun navLongPressDurationMs(actionId: String?): Long =
+    if (actionId == "VoiceAssistantScreenRecognizer") 800L else 300L
+
 // The native input dispatcher retains this region after the previous Home
 // process has exited. An empty region returns the entire bar to SystemUI.
 private object GestureDelayRegion {
@@ -459,8 +463,9 @@ class NavigationGestures(
         if (options.hidden || flags and 6L != 0L || accessibility.isTouchExplorationEnabled) return
         val halfWidth = options.lineWidth / 2f + 6 * density
         linePressed = abs(downX - displayWidth / 2f) <= halfWidth
-        if (linePressed && options.selected(NavTrigger.LONG_PRESS) != null) {
-            main.postAtTime(triggerShortcut, time + ViewConfiguration.getLongPressTimeout())
+        val longPressAction = options.selected(NavTrigger.LONG_PRESS)
+        if (linePressed && longPressAction != null) {
+            main.postAtTime(triggerShortcut, time + navLongPressDurationMs(longPressAction.id))
         }
     }
 

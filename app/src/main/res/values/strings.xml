@@ -458,4 +458,7 @@
     <string name="ios_delete_app">Delete App</string>
     <string name="ios_remove_named_item">Remove “%1$s”?</string>
     <string name="ios_badge_overflow" translatable="false">%1$s+</string>
+    <string name="home_switch_personal_assistant">-1 screen</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">None</string>
 </resources>

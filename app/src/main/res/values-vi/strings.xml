@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">Gợi ý</string>
     <string name="ios_app_library_recently_added">Đã thêm gần đây</string>
     <string name="ios_app_library_other">Khác</string>
+    <string name="home_switch_personal_assistant">Màn hình -1</string>
+    <string name="personal_assistant_google">Google Khám phá</string>
+    <string name="personal_assistant_none">Không</string>
 </resources>

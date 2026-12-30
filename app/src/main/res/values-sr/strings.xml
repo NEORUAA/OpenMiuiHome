@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">Предлози</string>
     <string name="ios_app_library_recently_added">Недавно додато</string>
     <string name="ios_app_library_other">Остало</string>
+    <string name="home_switch_personal_assistant">-1 екран</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Ништа</string>
 </resources>

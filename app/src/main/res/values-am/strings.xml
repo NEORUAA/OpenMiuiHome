@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">ጥቆማዎች</string>
     <string name="ios_app_library_recently_added">በቅርብ የታከሉ</string>
     <string name="ios_app_library_other">ሌላ</string>
+    <string name="home_switch_personal_assistant">ማያ ገፅ</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">ምንም የለም</string>
 </resources>

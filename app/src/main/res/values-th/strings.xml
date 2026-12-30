@@ -318,4 +318,7 @@
     <string name="ios_app_library_suggestions">แนะนำ</string>
     <string name="ios_app_library_recently_added">เพิ่มล่าสุด</string>
     <string name="ios_app_library_other">อื่นๆ</string>
+    <string name="home_switch_personal_assistant">หน้าจอ -1</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">ไม่มี</string>
 </resources>

@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">Pasiūlymai</string>
     <string name="ios_app_library_recently_added">Neseniai įtraukta</string>
     <string name="ios_app_library_other">Kita</string>
+    <string name="home_switch_personal_assistant">-1 ekranas</string>
+    <string name="personal_assistant_google">„Google Discover“</string>
+    <string name="personal_assistant_none">Nenustatyta</string>
 </resources>

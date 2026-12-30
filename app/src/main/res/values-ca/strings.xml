@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">Suggeriments</string>
     <string name="ios_app_library_recently_added">Afegides fa poc</string>
     <string name="ios_app_library_other">Altres</string>
+    <string name="home_switch_personal_assistant">-1 pantalla</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Cap</string>
 </resources>

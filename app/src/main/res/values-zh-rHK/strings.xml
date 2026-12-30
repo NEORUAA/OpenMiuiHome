@@ -453,4 +453,7 @@
     <string name="ios_add_widget">加入小工具</string>
     <string name="ios_delete_app">刪除 App</string>
     <string name="ios_remove_named_item">移除「%1$s」？</string>
+    <string name="home_switch_personal_assistant">選擇資訊助手</string>
+    <string name="personal_assistant_google">谷歌探索</string>
+    <string name="personal_assistant_none">關閉資訊助手</string>
 </resources>

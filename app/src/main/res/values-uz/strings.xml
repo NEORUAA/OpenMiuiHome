@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">Tavsiyalar</string>
     <string name="ios_app_library_recently_added">Yaqinda qoʻshilganlar</string>
     <string name="ios_app_library_other">Boshqa</string>
+    <string name="home_switch_personal_assistant">-1 ekran</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Yo‘q</string>
 </resources>

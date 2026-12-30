@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">ପରାମର୍ଶ</string>
     <string name="ios_app_library_recently_added">ସମ୍ପ୍ରତି ଯୋଡ଼ାଯାଇଛି</string>
     <string name="ios_app_library_other">ଅନ୍ୟ</string>
+    <string name="home_switch_personal_assistant">-1 ସ୍କ୍ରିନ</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">କିଛି ନାହିଁ</string>
 </resources>

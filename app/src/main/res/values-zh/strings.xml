@@ -453,4 +453,7 @@
     <string name="ios_add_widget">添加小组件</string>
     <string name="ios_delete_app">删除App</string>
     <string name="ios_remove_named_item">移除“%1$s”？</string>
+    <string name="home_switch_personal_assistant">选择负一屏</string>
+    <string name="personal_assistant_google">谷歌探索</string>
+    <string name="personal_assistant_none">关闭负一屏</string>
 </resources>

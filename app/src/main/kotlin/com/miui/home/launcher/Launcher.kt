@@ -71,6 +71,8 @@ open class Launcher : ComponentActivity() {
     var classicPickerEvents by mutableIntStateOf(0)
     var editEvents by mutableIntStateOf(0)
         private set
+    var focusLostEvents by mutableIntStateOf(0)
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -152,6 +154,8 @@ open class Launcher : ComponentActivity() {
         if (hasFocus) {
             if (primary && home.state.value?.iosHome != true) restoreIosGestureBarIfNeeded(window)
             userPresent?.show()
+        } else {
+            focusLostEvents++
         }
     }
 

@@ -313,4 +313,7 @@
     <string name="ios_app_library_suggestions">යෝජනා</string>
     <string name="ios_app_library_recently_added">මෑතකදී එක් කරන ලද</string>
     <string name="ios_app_library_other">වෙනත්</string>
+    <string name="home_switch_personal_assistant">-1 තිරය</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">කිසිවක් නොමැත</string>
 </resources>

@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">பரிந்துரைகள்</string>
     <string name="ios_app_library_recently_added">சமீபத்தில் சேர்க்கப்பட்டவை</string>
     <string name="ios_app_library_other">மற்றது</string>
+    <string name="home_switch_personal_assistant">-1 திரை</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">ஒன்றுமில்லை</string>
 </resources>

@@ -316,4 +316,7 @@
     <string name="ios_app_library_suggestions">સૂચનો</string>
     <string name="ios_app_library_recently_added">તાજેતરમાં ઉમેરાયા</string>
     <string name="ios_app_library_other">બીજાં</string>
+    <string name="home_switch_personal_assistant">-1 સ્ક્રીન</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">કોઇ નહીં</string>
 </resources>

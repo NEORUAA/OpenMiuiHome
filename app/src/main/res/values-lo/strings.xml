@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">ຄຳແນະນຳ</string>
     <string name="ios_app_library_recently_added">ເພີ່ມຫຼ້າສຸດ</string>
     <string name="ios_app_library_other">ອື່ນໆ</string>
+    <string name="home_switch_personal_assistant">ໜ້າຈໍ -1</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">​ບໍ່​ມີ​</string>
 </resources>

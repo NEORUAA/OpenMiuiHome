@@ -453,4 +453,7 @@
     <string name="ios_add_widget">ウィジェットを追加</string>
     <string name="ios_delete_app">Appを削除</string>
     <string name="ios_remove_named_item">「%1$s」を取り除きますか？</string>
+    <string name="home_switch_personal_assistant">-1 画面</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">なし</string>
 </resources>

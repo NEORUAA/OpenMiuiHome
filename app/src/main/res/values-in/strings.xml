@@ -304,4 +304,7 @@
     <string name="ios_app_library_suggestions">Saran</string>
     <string name="ios_app_library_recently_added">Baru Ditambahkan</string>
     <string name="ios_app_library_other">Lainnya</string>
+    <string name="home_switch_personal_assistant">Layar -1</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Tidak ada</string>
 </resources>

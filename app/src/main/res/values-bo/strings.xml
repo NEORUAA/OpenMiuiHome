@@ -321,4 +321,7 @@
     <string name="ios_app_library_suggestions">འོས་སྦྱོར།</string>
     <string name="ios_app_library_recently_added">ཉེ་ཆར་བསྣན་པ།</string>
     <string name="ios_app_library_other">གཞན།</string>
+    <string name="home_switch_personal_assistant">ངོས་འཕར་མ་འདེམ་པ།</string>
+    <string name="personal_assistant_google">googleའཚོལ་སྙེག</string>
+    <string name="personal_assistant_none">ངོས་འཕར་མ་ཁ་རྒྱག་པ།</string>
 </resources>

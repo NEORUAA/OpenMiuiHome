@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">Sugestie</string>
     <string name="ios_app_library_recently_added">Ostatnio dodane</string>
     <string name="ios_app_library_other">Inne</string>
+    <string name="home_switch_personal_assistant">Ekran -1</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Brak</string>
 </resources>

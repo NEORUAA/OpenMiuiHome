@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">Təkliflər</string>
     <string name="ios_app_library_recently_added">Son əlavə olunanlar</string>
     <string name="ios_app_library_other">Digər</string>
+    <string name="home_switch_personal_assistant">-1 ekran</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Yoxdur</string>
 </resources>

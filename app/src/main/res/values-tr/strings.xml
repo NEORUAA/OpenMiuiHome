@@ -314,4 +314,7 @@
     <string name="ios_app_library_suggestions">Öneriler</string>
     <string name="ios_app_library_recently_added">Son Eklenenler</string>
     <string name="ios_app_library_other">Diğer</string>
+    <string name="home_switch_personal_assistant">-1 ekran</string>
+    <string name="personal_assistant_google">Google Keşfet</string>
+    <string name="personal_assistant_none">Hiçbiri</string>
 </resources>

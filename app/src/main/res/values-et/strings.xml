@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">Soovitused</string>
     <string name="ios_app_library_recently_added">Hiljuti lisatud</string>
     <string name="ios_app_library_other">Muu</string>
+    <string name="home_switch_personal_assistant">-1 ekraan</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Puudub</string>
 </resources>

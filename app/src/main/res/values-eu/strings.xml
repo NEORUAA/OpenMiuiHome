@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">Iradokizunak</string>
     <string name="ios_app_library_recently_added">Gehitu berriak</string>
     <string name="ios_app_library_other">Bestelakoak</string>
+    <string name="home_switch_personal_assistant">-1 pantaila</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Bat ere ez</string>
 </resources>

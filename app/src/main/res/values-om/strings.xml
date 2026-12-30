@@ -312,4 +312,7 @@
     <string name="ios_app_library_suggestions">Yaadota</string>
     <string name="ios_app_library_recently_added">Dhiheenya kan dabalaman</string>
     <string name="ios_app_library_other">Kan biraa</string>
+    <string name="home_switch_personal_assistant">Iskiriinii -1</string>
+    <string name="personal_assistant_google">Argannoo Google</string>
+    <string name="personal_assistant_none">Homaa</string>
 </resources>

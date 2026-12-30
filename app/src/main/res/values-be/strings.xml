@@ -315,4 +315,7 @@
     <string name="ios_app_library_suggestions">Прапановы</string>
     <string name="ios_app_library_recently_added">Нядаўна дададзеныя</string>
     <string name="ios_app_library_other">Іншае</string>
+    <string name="home_switch_personal_assistant">-1 экран</string>
+    <string name="personal_assistant_google">Google Discover</string>
+    <string name="personal_assistant_none">Няма</string>
 </resources>
