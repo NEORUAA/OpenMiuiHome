@@ -3,7 +3,6 @@ package com.miui.home.theme.ios
 import android.annotation.SuppressLint
 import android.graphics.PixelFormat
 import android.os.Build
-import android.util.LruCache
 import android.view.WindowManager.LayoutParams
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -42,7 +41,6 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -69,7 +67,7 @@ import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
-import io.github.neoruaa.glasmio.glass.nativeControlGlass
+import io.github.neoruaa.glasmio.glass.nativeFusedControlGlass
 import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.BackdropLuminance
@@ -78,14 +76,14 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberConditionalBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberStaticLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.drawBackdrop
-import io.github.neoruaa.glasmio.glass.render.effects.blur
-import io.github.neoruaa.glasmio.glass.render.effects.colorFilter
-import io.github.neoruaa.glasmio.glass.render.effects.lens
+import io.github.neoruaa.glasmio.glass.render.highlight.GlassHighlightCache
 import io.github.neoruaa.glasmio.glass.render.highlight.Highlight
 import io.github.neoruaa.glasmio.glass.render.highlight.HighlightStyle
+import io.github.neoruaa.glasmio.glass.render.highlight.drawGlassHighlight
 import io.github.neoruaa.glasmio.glass.render.rememberBackdropLuminance
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import kotlin.math.min
@@ -110,8 +108,8 @@ internal fun IosGlass.optics(extent: Float, dark: Boolean): IosGlassOptics = whe
 }
 
 /** Convert the Glasmio Clear face to the measured glassBackground luminance and chroma endpoints. */
-private fun IosGlass.face(dark: Boolean, expanded: Float, appWindow: Boolean): ColorFilter {
-    fun matrix(black: Float, white: Float, saturation: Float, fill: Float = 0f): ColorFilter {
+private fun IosGlass.writeFaceMatrix(out: ColorMatrix, dark: Boolean, expanded: Float, appWindow: Boolean): ColorMatrix {
+    fun fillMatrix(black: Float, white: Float, saturation: Float, fill: Float = 0f): ColorMatrix {
         val gain = 1f - fill
         val luma = (white - black) / (1.08f - .125f)
         val chroma = saturation / 1.06f * gain
@@ -122,24 +120,24 @@ private fun IosGlass.face(dark: Boolean, expanded: Float, appWindow: Boolean): C
         val bias = 255f * (black - .125f * luma) * gain
         // The foreground window only owns the optical overlay. Its live image is below it.
         val coverage = if (appWindow) black else 1f
-        return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
-            r + chroma, g, b, 0f, bias,
-            r, g + chroma, b, 0f, bias,
-            r, g, b + chroma, 0f, bias,
-            0f, 0f, 0f, coverage, 0f,
-        )))
+        val v = out.values
+        v[0] = r + chroma; v[1] = g; v[2] = b; v[3] = 0f; v[4] = bias
+        v[5] = r; v[6] = g + chroma; v[7] = b; v[8] = 0f; v[9] = bias
+        v[10] = r; v[11] = g; v[12] = b + chroma; v[13] = 0f; v[14] = bias
+        v[15] = 0f; v[16] = 0f; v[17] = 0f; v[18] = coverage; v[19] = 0f
+        return out
     }
     return when (this) {
         IosGlass.Dock, IosGlass.Search ->
-            if (dark) matrix(.075f, 1f, 1.06f, .1f) else matrix(.125f, 1.03f, 1.05f)
-        IosGlass.Folder -> matrix(.12f + .005f * expanded, .97f + .11f * expanded, 1.06f)
-        IosGlass.Library -> matrix(.12f, .97f, 1.06f)
-        IosGlass.Widget -> if (dark) matrix(.05f, .3f, .8f) else matrix(.12f, .8f, 1.2f)
-        IosGlass.CloseBox -> matrix(.15f, .96f, 1.06f)
+            if (dark) fillMatrix(.075f, 1f, 1.06f, .1f) else fillMatrix(.125f, 1.03f, 1.05f)
+        IosGlass.Folder -> fillMatrix(.12f + .005f * expanded, .97f + .11f * expanded, 1.06f)
+        IosGlass.Library -> fillMatrix(.12f, .97f, 1.06f)
+        IosGlass.Widget -> if (dark) fillMatrix(.05f, .3f, .8f) else fillMatrix(.12f, .8f, 1.2f)
+        IosGlass.CloseBox -> fillMatrix(.15f, .96f, 1.06f)
     }
 }
 
-private val clearEdge = Highlight.Default.copy(style = HighlightStyle.Default(
+internal val iosClearEdge = Highlight.Default.copy(style = HighlightStyle.Default(
     clear = true, blendMode = if (Build.VERSION.SDK_INT >= 36) BlendMode.SrcOver else BlendMode.Plus,
 ))
 
@@ -152,29 +150,69 @@ internal fun IosDesktopGlass(
     expanded: Float = 0f,
     luminance: BackdropLuminance? = null,
     contentAlignment: Alignment = Alignment.Center,
+    clipForeground: Boolean = true,
+    preblurred: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit = {},
+) {
+    val shapeBlock = remember(shape) { { shape } }
+    val expandedBlock = remember(expanded) { { expanded } }
+    IosDesktopGlass(
+        modifier = modifier,
+        shape = shapeBlock,
+        kind = kind,
+        expanded = expandedBlock,
+        luminance = luminance,
+        contentAlignment = contentAlignment,
+        clipForeground = clipForeground,
+        preblurred = preblurred,
+        onClick = onClick,
+        content = content,
+    )
+}
+
+/** Dynamic-geometry overload avoiding per-frame Modifier.drawBackdrop recreation during morphs. */
+@Composable
+internal fun IosDesktopGlass(
+    modifier: Modifier,
+    shape: () -> Shape,
+    kind: IosGlass,
+    expanded: () -> Float,
+    luminance: BackdropLuminance? = null,
+    contentAlignment: Alignment = Alignment.Center,
+    clipForeground: Boolean = true,
+    preblurred: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val backdrop = LocalGlassBackdrop.current
     val dark = GlasmioTheme.colors.isDark
     val appWindow = LocalAppWindow.current
-    val layer = remember(backdrop, shape, kind, dark, expanded, luminance, appWindow) {
-        val face = kind.face(dark, expanded, appWindow)
+    val faceBuffer = remember { ColorMatrix() }
+    val layer = remember(backdrop, shape, kind, dark, expanded, luminance, appWindow, clipForeground, preblurred) {
         Modifier.drawBackdrop(
             backdrop = backdrop,
             luminanceState = luminance,
-            shape = { shape },
+            shape = shape,
             samplingScale = { _, _ -> if (kind == IosGlass.Widget) .25f else .5f },
             effects = {
                 val profile = kind.optics(size.minDimension / density, dark)
-                nativeControlGlass(dark, 1f, material = NavigationGlassMaterial.Clear) {
-                    blur(profile.radius * density)
-                    lens(profile.height * density, profile.amount * density, refractionOpacity = profile.opacity)
-                }
-                colorFilter(face)
+                val matrix = kind.writeFaceMatrix(faceBuffer, dark, expanded(), appWindow)
+                nativeFusedControlGlass(
+                    isDark = dark,
+                    materialAlpha = 1f,
+                    // A backdrop already blurred by >= 15 dp (~48+ px) changes by < 0.1% (< 0.01/255)
+                    // under an additional 0.75 dp blur, so skip the 16-tap micro-blur when preblurred.
+                    blurRadius = if (preblurred) 0f else profile.radius * density,
+                    lensHeight = profile.height * density,
+                    lensAmount = profile.amount * density,
+                    material = NavigationGlassMaterial.Clear,
+                    postColorMatrix = matrix,
+                )
             },
             shadow = null,
-            highlight = { clearEdge },
+            highlight = { iosClearEdge },
+            clipForeground = clipForeground,
         )
     }
     val action = if (onClick == null) Modifier else Modifier.clickable(
@@ -183,34 +221,13 @@ internal fun IosDesktopGlass(
     Box(modifier.then(layer).then(action), contentAlignment = contentAlignment, content = content)
 }
 
-private data class HighlightGeometry(
-    val shape: Shape,
-    val size: androidx.compose.ui.geometry.Size,
-    val density: Float,
-    val fontScale: Float,
-    val direction: LayoutDirection,
-)
-
-// Invoke only Glasmio's draw routine. Its shader and vibrant blender can be reused
-// for equal outlines while each invocation still blends into the current artwork.
-private class ArtworkHighlights : LruCache<HighlightGeometry, DrawModifierNode>(16) {
-    @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-    override fun create(key: HighlightGeometry): DrawModifierNode {
-        val provider = io.github.neoruaa.glasmio.glass.render.internal.ShapeProvider { key.shape }
-        return io.github.neoruaa.glasmio.glass.render.highlight.HighlightElement(provider) { clearEdge }.create()
-    }
-}
-
-private val LocalArtworkHighlights = staticCompositionLocalOf<ArtworkHighlights?> { null }
+private val LocalArtworkHighlights = staticCompositionLocalOf<GlassHighlightCache?> { null }
 
 @Composable
 internal fun Modifier.iosGlassHighlight(shape: Shape, clipContent: Boolean = true): Modifier {
-    val highlights = LocalArtworkHighlights.current ?: remember { ArtworkHighlights() }
+    val highlights = LocalArtworkHighlights.current ?: remember { GlassHighlightCache(16) }
     return then(remember(shape, clipContent, highlights) {
-        val surface = Modifier.drawWithCache {
-            val painter = highlights.get(HighlightGeometry(shape, size, density, fontScale, layoutDirection))
-            onDrawWithContent { with(painter) { draw() } }
-        }
+        val surface = Modifier.drawGlassHighlight(shape, iosClearEdge, highlights)
         if (clipContent) surface.clip(shape) else surface
     })
 }
@@ -220,7 +237,10 @@ internal fun Modifier.iosGlassHighlight(shape: Shape, clipContent: Boolean = tru
  * `WallpaperSample` (Folder / App Library / Overview blur) reuses the exact same backing layer
  * without allocating or redrawing a second wallpaper backdrop.
  */
-internal class IosWallpaperSource(val layer: GraphicsLayer) {
+internal class IosWallpaperSource(
+    val layer: GraphicsLayer,
+    val backdrop: io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop,
+) {
     var covered by mutableStateOf<State<Boolean>?>(null)
 }
 
@@ -247,7 +267,7 @@ internal fun IosAppDockHost(
     GlasmioTheme(isDark = dark, appearance = appearance) {
         CompositionLocalProvider(
             LocalIosAppearance provides true,
-            LocalArtworkHighlights provides remember { ArtworkHighlights() },
+            LocalArtworkHighlights provides remember { GlassHighlightCache(16) },
             LocalAppWindow provides true,
         ) {
             if (library != null) {
@@ -316,7 +336,7 @@ internal fun IosWallpaperBackdropHost(
         ),
     ) {
         val backdrop = rememberStaticLayerBackdrop()
-        val wallpaper = remember(backdrop) { IosWallpaperSource(backdrop.graphicsLayer) }
+        val wallpaper = remember(backdrop) { IosWallpaperSource(backdrop.graphicsLayer, backdrop) }
         // The resting pill covers a fixed wallpaper region. Invalidate its sample only when
         // the wallpaper or display configuration changes, even if the pager disposes the Dock.
         val pillLuminance = if (wallpaperImage != null) {
@@ -350,7 +370,7 @@ internal fun IosWallpaperBackdropHost(
                 }
                 CompositionLocalProvider(
                     LocalIosAppearance provides true,
-                    LocalArtworkHighlights provides remember { ArtworkHighlights() },
+                    LocalArtworkHighlights provides remember { GlassHighlightCache(16) },
                     LocalIosWallpaper provides wallpaper.takeIf { wallpaperImage != null },
                     LocalIosPillLuminance provides pillLuminance,
                 ) {
@@ -361,7 +381,11 @@ internal fun IosWallpaperBackdropHost(
     }
 }
 
-internal class IosScene(val capture: Modifier, val backdrop: Backdrop)
+internal class IosScene(
+    val capture: Modifier,
+    val backdrop: Backdrop,
+    val directBackdrop: Backdrop = backdrop,
+)
 
 /**
  * Personal Assistant can apply its blur across the entire display, including the exposed
@@ -416,27 +440,55 @@ internal fun Modifier.iosAssistantHomeSlice(launcher: Launcher, assistant: Assis
 }
 
 /** Apply the group opacity and color transform to the same layer that owns the blur.
- * A separate alpha or color-filter layer would rasterize the entire scene twice. */
+ * Keep distinct fixed-size layers per downsample bucket so ramping blur never reallocates
+ * VkImages across 1x/0.5x/0.25x, and optionally apply [outputScale] on playback without
+ * mutating descendant LayoutCoordinates (preserving static glass caches underneath). */
 internal fun Modifier.iosSceneBlur(
     radius: () -> Float,
     opacity: () -> Float = { 1f },
     filter: (() -> ColorFilter?)? = null,
+    outputScale: (() -> Float)? = null,
 ) = drawWithCache {
-    val reduced = obtainGraphicsLayer()
+    var full: GraphicsLayer? = null
+    var half: GraphicsLayer? = null
+    var quarter: GraphicsLayer? = null
     val width = size.width
     val height = size.height
     onDrawWithContent {
         val px = radius() * density
         val alpha = opacity().coerceIn(0f, 1f)
         val color = filter?.invoke()
-        if (width < 1f || height < 1f || (px < 1f && alpha == 1f && color == null)) {
+        val outScale = outputScale?.invoke() ?: 1f
+        if (width < 1f || height < 1f || (px < 1f && alpha >= 0.996f && color == null && outScale == 1f)) {
             drawContent()
             return@onDrawWithContent
         }
-        val divisor = when {
-            px < 4f -> 1f
-            px < 12f -> 2f
-            else -> 4f
+        val divisor: Float
+        val reduced: GraphicsLayer
+        when {
+            px < 4f -> {
+                divisor = 1f
+                reduced = full ?: obtainGraphicsLayer().also {
+                    it.clip = true
+                    full = it
+                }
+            }
+            px < 12f -> {
+                divisor = 2f
+                reduced = half ?: obtainGraphicsLayer().also {
+                    it.clip = true
+                    it.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                    half = it
+                }
+            }
+            else -> {
+                divisor = 4f
+                reduced = quarter ?: obtainGraphicsLayer().also {
+                    it.clip = true
+                    it.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                    quarter = it
+                }
+            }
         }
         val sample = IntSize((width / divisor).roundToInt().coerceAtLeast(1), (height / divisor).roundToInt().coerceAtLeast(1))
         val sx = sample.width / width
@@ -447,7 +499,13 @@ internal fun Modifier.iosSceneBlur(
         reduced.renderEffect = if (px >= 1f) blurEffect(px / divisor) else null
         reduced.alpha = alpha
         reduced.colorFilter = color
-        scale(1f / sx, 1f / sy, Offset.Zero) { drawLayer(reduced) }
+        if (outScale != 1f) {
+            scale(outScale, outScale, center) {
+                scale(1f / sx, 1f / sy, Offset.Zero) { drawLayer(reduced) }
+            }
+        } else {
+            scale(1f / sx, 1f / sy, Offset.Zero) { drawLayer(reduced) }
+        }
     }
 }
 
@@ -458,18 +516,134 @@ internal fun rememberIosScene(
     underlay: IosScene? = null,
     captureHeight: Dp = Dp.Unspecified,
     opaque: State<Boolean>? = null,
+    static: Boolean = false,
+    sharedRaster: Boolean = true,
+    useDirectUnderlay: Boolean = false,
 ): IosScene {
-    val icons = rememberLayerBackdrop()
-    val base = underlay?.backdrop ?: LocalGlassBackdrop.current
-    val visibleBase = if (opaque == null) base else rememberBackdrop(base) { drawBase ->
-        if (!opaque.value) drawBase()
+    val icons = if (static) rememberStaticLayerBackdrop() else rememberLayerBackdrop()
+    val base = (if (useDirectUnderlay) underlay?.directBackdrop else underlay?.backdrop)
+        ?: LocalGlassBackdrop.current
+    val visibleBase = if (opaque == null) base else rememberConditionalBackdrop(base, remember(opaque) { { !opaque.value } })
+    val direct = rememberCombinedBackdrop(visibleBase, icons)
+    val backdrop = if (sharedRaster) {
+        rememberSharedGlassBackdrop(visibleBase, icons)
+    } else {
+        direct
     }
-    val backdrop = rememberSharedGlassBackdrop(visibleBase, icons)
-    return remember(icons, backdrop, captureHeight) {
+    return remember(icons, backdrop, direct, captureHeight) {
         val capture = Modifier.conditionalLayerBackdrop(
             icons, captureEnabled = true, maxCaptureHeight = captureHeight, reuseContent = true,
         ).trackBackdropPosition(icons)
-        IosScene(capture, backdrop)
+        IosScene(capture, backdrop, direct)
+    }
+}
+
+/** Downsamples a static wallpaper layer once per (revision, zoom, bucket) so blur sweeps
+ * only re-run the small quarter/half-resolution blur filter without re-blitting full-res wallpaper. */
+internal fun Modifier.iosWallpaperBlur(
+    source: IosWallpaperSource,
+    covered: State<Boolean>?,
+    radius: () -> Float,
+    zoom: () -> Float,
+) = drawWithCache {
+    val width = size.width
+    val height = size.height
+    val fullCenter = Offset(width * 0.5f, height * 0.5f)
+    var full: GraphicsLayer? = null
+    var halfBase: GraphicsLayer? = null
+    var halfBlur: GraphicsLayer? = null
+    var quarterBase: GraphicsLayer? = null
+    var quarterBlur: GraphicsLayer? = null
+    var halfRev = -1L
+    var halfZoom = Float.NaN
+    var quarterRev = -1L
+    var quarterZoom = Float.NaN
+    onDrawBehind {
+        if (covered?.value != true) return@onDrawBehind
+        val layer = source.layer
+        if (layer.isReleased || layer.size.width <= 0 || width < 1f || height < 1f) return@onDrawBehind
+        val px = radius() * density
+        val z = zoom()
+        val rev = source.backdrop.recordingRevision
+        if (px < 1f) {
+            if (z != 1f) scale(z, z, fullCenter) { drawLayer(layer) } else drawLayer(layer)
+            return@onDrawBehind
+        }
+        when {
+            px < 4f -> {
+                val target = full ?: obtainGraphicsLayer().also { it.clip = true; full = it }
+                val sample = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1))
+                target.record(size = sample) {
+                    if (z != 1f) scale(z, z, fullCenter) { drawLayer(layer) } else drawLayer(layer)
+                }
+                target.renderEffect = blurEffect(px)
+                drawLayer(target)
+            }
+            px < 12f -> {
+                val sample = IntSize((width * 0.5f).roundToInt().coerceAtLeast(1), (height * 0.5f).roundToInt().coerceAtLeast(1))
+                val sx = sample.width / width
+                val sy = sample.height / height
+                val blur = halfBlur ?: obtainGraphicsLayer().also {
+                    it.clip = true
+                    it.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                    halfBlur = it
+                }
+                if (z == 1f) {
+                    val base = halfBase ?: obtainGraphicsLayer().also {
+                        it.clip = true
+                        it.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                        halfBase = it
+                    }
+                    if (halfRev != rev || halfZoom != 1f || base.size != sample) {
+                        base.record(size = sample) {
+                            scale(sx, sy, Offset.Zero) { drawLayer(layer) }
+                        }
+                        blur.record(size = sample) { drawLayer(base) }
+                        halfRev = rev
+                        halfZoom = 1f
+                    }
+                } else {
+                    blur.record(size = sample) {
+                        scale(sx, sy, Offset.Zero) { scale(z, z, fullCenter) { drawLayer(layer) } }
+                    }
+                    halfZoom = z
+                }
+                blur.renderEffect = blurEffect(px * 0.5f)
+                scale(1f / sx, 1f / sy, Offset.Zero) { drawLayer(blur) }
+            }
+            else -> {
+                val sample = IntSize((width * 0.25f).roundToInt().coerceAtLeast(1), (height * 0.25f).roundToInt().coerceAtLeast(1))
+                val sx = sample.width / width
+                val sy = sample.height / height
+                val blur = quarterBlur ?: obtainGraphicsLayer().also {
+                    it.clip = true
+                    it.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                    quarterBlur = it
+                }
+                if (z == 1f) {
+                    val base = quarterBase ?: obtainGraphicsLayer().also {
+                        it.clip = true
+                        it.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                        quarterBase = it
+                    }
+                    if (quarterRev != rev || quarterZoom != 1f || base.size != sample) {
+                        base.record(size = sample) {
+                            scale(sx, sy, Offset.Zero) { drawLayer(layer) }
+                        }
+                        blur.record(size = sample) { drawLayer(base) }
+                        quarterRev = rev
+                        quarterZoom = 1f
+                    }
+                } else {
+                    blur.record(size = sample) {
+                        scale(sx, sy, Offset.Zero) { scale(z, z, fullCenter) { drawLayer(layer) } }
+                    }
+                    quarterZoom = z
+                }
+                blur.renderEffect = blurEffect(px * 0.25f)
+                scale(1f / sx, 1f / sy, Offset.Zero) { drawLayer(blur) }
+            }
+        }
     }
 }
 

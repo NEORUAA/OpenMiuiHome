@@ -68,6 +68,7 @@ import com.miui.home.theme.ios.IosSpotlight
 import com.miui.home.theme.ios.rememberIosSearchMotion
 import com.miui.home.theme.ios.rememberIosScene
 import com.miui.home.theme.ios.iosSceneBlur
+import com.miui.home.theme.ios.iosWallpaperBlur
 import com.miui.home.theme.ios.iosAssistantHomeSlice
 import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_DAMPING
 import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_RESPONSE
@@ -657,18 +658,15 @@ private fun WorkspaceSurface(
         }
         opaque
     } else null
-    val filteredWallpaper = if (metrics.ios) rememberIosScene(opaque = covered) else null
+    // Keep SharedGlassBackdrop for App Library's 8 moving Pods while exposing directBackdrop
+    // for single-consumer animated modal scenes (folder / spotlight).
+    val filteredWallpaper = if (metrics.ios) rememberIosScene(opaque = covered, static = true, sharedRaster = true) else null
     val wallpaperEffect: @Composable () -> Unit = {
-        if (metrics.ios && wallpaperLayer != null) {
+        if (metrics.ios && iosWallpaper != null) {
             // Sample one opaque, already zoomed wallpaper. Mixing two different crop rectangles
             // during the first few blur frames gives high-contrast edges a second outline.
-            Spacer(Modifier.fillMaxSize().drawWithContent {
-                if (covered?.value == true) drawContent()
-            }.iosSceneBlur(wallpaperRadius).drawBehind {
-                val zoom = 1f + .05f * maxOf(libraryProgress, spotlight?.blur ?: 0f)
-                if (!wallpaperLayer.isReleased && wallpaperLayer.size.width > 0) {
-                    scale(zoom, zoom, center) { drawLayer(wallpaperLayer) }
-                }
+            Spacer(Modifier.fillMaxSize().iosWallpaperBlur(iosWallpaper, covered, wallpaperRadius) {
+                1f + .05f * maxOf(libraryProgress, spotlight?.blur ?: 0f)
             })
         } else if (wallpaperLayer != null && !ui.home.wallpaperMotion.scrolling) {
             WallpaperSample(wallpaperLayer, wallpaperRadius, { folderFilter && folderMotion.backdrop > 0f }) {
@@ -679,7 +677,7 @@ private fun WorkspaceSurface(
         }
     }
     if (filteredWallpaper == null) wallpaperEffect() else {
-        Box(Modifier.fillMaxSize().then(filteredWallpaper.capture)) {
+        Box(Modifier.fillMaxSize().graphicsLayer {}.then(filteredWallpaper.capture)) {
             wallpaperEffect()
             Spacer(Modifier.fillMaxSize().drawBehind {
                 val shade = .25f * libraryProgress * (1f - overviewProgress.coerceIn(0f, 1f))
@@ -699,7 +697,14 @@ private fun WorkspaceSurface(
     val editCapture = editBar && (ui.draggingId != null || ui.resizing != null || iosEditSamplesWorkspace(metrics))
     val scene = if (editCapture || fullScene) {
         // Avoid replaying every animated icon and widget into the two small toolbar lenses.
-        rememberIosScene(filteredWallpaper, if (fullScene) Dp.Unspecified else iosEditCaptureHeight(metrics))
+        // Skip the intermediate 0.5x SharedGlassBackdrop raster when only 1-2 modal surfaces
+        // sample an already-downsampled blurred scene (folder / spotlight).
+        rememberIosScene(
+            underlay = filteredWallpaper,
+            captureHeight = if (fullScene) Dp.Unspecified else iosEditCaptureHeight(metrics),
+            sharedRaster = ui.menuAnchor != null || !fullScene,
+            useDirectUnderlay = ui.menuAnchor == null && fullScene,
+        )
     } else null
     val menuSample = if (scene != null) scene.capture else if (ui.menuAnchor != null && wallpaper != null && workspaceBackdrop != null) {
         Modifier.layerBackdrop(workspaceBackdrop)
@@ -743,7 +748,9 @@ private fun WorkspaceSurface(
     // A folder samples the desktop behind it. Keep its filter in window
     // coordinates and transform the two content layers independently.
     val fixedBackdrop = showingFolder != null || showEditPanel
-    val switcherFilter = if (deckOpacity != null) Modifier.iosSceneBlur(iosBackdropRadius, opacity = {
+    // Isolate the blurred scene inside its own RenderNode so sibling animations (Recents
+    // card panning, Folder interior, Spotlight results) do not re-record the stationary 0.25x blur.
+    val switcherFilter = if (deckOpacity != null) Modifier.graphicsLayer {}.iosSceneBlur(iosBackdropRadius, opacity = {
         val weight = switcherWeight(deckOpacity.value)
         val opacity = 1f - .4f * weight - .05f * layer.blur * (1f - weight)
         opacity * (activity.userPresent?.opacity ?: 1f)
@@ -762,7 +769,7 @@ private fun WorkspaceSurface(
     }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
         Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.13f * zoom.shade)) })
         val folderOpacity = { 1f - .10f * folderMotion.backdrop }
-        val modalFilter = if (metrics.ios) Modifier.iosSceneBlur(
+        val modalFilter = if (metrics.ios) Modifier.graphicsLayer {}.iosSceneBlur(
             radius = { maxOf(9f * folderFallback(), stackRadius * stackBlur(), 30f * (spotlight?.blur ?: 0f)) },
             opacity = folderOpacity,
         ) else Modifier

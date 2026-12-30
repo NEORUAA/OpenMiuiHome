@@ -51,12 +51,15 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -147,7 +150,7 @@ internal fun IosFolderIcon(
     }
     val iconShape = remember(radius) { ContinuousRoundedRectangle(radius) }
     Box(modifier.size(width, height)) {
-        IosDesktopGlass(Modifier.fillMaxSize(), iconShape, IosGlass.Folder, onClick = onOpen) {
+        IosDesktopGlass(Modifier.fillMaxSize(), iconShape, IosGlass.Folder, clipForeground = false, onClick = onOpen) {
             preview.forEachIndexed { index, child ->
                 val slot = slots[index]
                 key(child.id) {
@@ -548,8 +551,14 @@ internal fun IosFolderSurface(
                                             Spacer(Modifier.height(5.dp))
                                             IconLabel(itemTitle(item, entry), metrics.text,
                                                 Modifier.graphicsLayer {
+                                                    val a = motion.plate.coerceIn(0f, 1f)
                                                     outsets = iosLabelOutsets
-                                                    alpha = motion.plate
+                                                    alpha = a
+                                                    compositingStrategy = if (a > 0.001f && a < 0.999f) {
+                                                        CompositingStrategy.Offscreen
+                                                    } else {
+                                                        CompositingStrategy.Auto
+                                                    }
                                                 },
                                                 color = Color.White, newInstall = item.isNewInstall)
                                         }
@@ -603,37 +612,59 @@ private fun IosFolderMorphShell(
     modifier: Modifier = Modifier,
     interior: @Composable () -> Unit,
 ) {
-    val plate = motion.plate.coerceIn(0f, 1f)
-    val currentW = (sourceWidthDp.value + (cardWidthDp.value - sourceWidthDp.value) * plate).dp
-    val currentH = (sourceHeightDp.value + (cardHeightDp.value - sourceHeightDp.value) * plate).dp
-    val currentRadius = (sourceRadiusDp.value + (expandedRadius.value - sourceRadiusDp.value) * plate).dp
-    val currentCenterX = source.center.x + (cardCenterX - source.center.x) * plate
-    val currentCenterY = source.center.y + (cardCenterY - source.center.y) * plate
-    val currentLeftPx = currentCenterX - currentW.value * density * 0.5f
-    val currentTopPx = currentCenterY - currentH.value * density * 0.5f
-    val morphShape = ContinuousRoundedRectangle(currentRadius)
+    val plateBlock = remember(motion) { { motion.plate.coerceIn(0f, 1f) } }
+    val morphShape = remember(motion, sourceRadiusDp, expandedRadius) {
+        {
+            val plate = motion.plate.coerceIn(0f, 1f)
+            ContinuousRoundedRectangle((sourceRadiusDp.value + (expandedRadius.value - sourceRadiusDp.value) * plate).dp)
+        }
+    }
+    val morphFrame = remember(motion, source, sourceWidthDp, sourceHeightDp, cardWidthDp, cardHeightDp, cardCenterX, cardCenterY, density) {
+        Modifier.layout { measurable, _ ->
+            val plate = motion.plate.coerceIn(0f, 1f)
+            val wFloat = (sourceWidthDp.value + (cardWidthDp.value - sourceWidthDp.value) * plate) * density
+            val hFloat = (sourceHeightDp.value + (cardHeightDp.value - sourceHeightDp.value) * plate) * density
+            val wPx = wFloat.roundToInt().coerceAtLeast(1)
+            val hPx = hFloat.roundToInt().coerceAtLeast(1)
+            val cx = source.center.x + (cardCenterX - source.center.x) * plate
+            val cy = source.center.y + (cardCenterY - source.center.y) * plate
+            val leftPx = (cx - wFloat * 0.5f).roundToInt()
+            val topPx = (cy - hFloat * 0.5f).roundToInt()
+            val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
+            layout(wPx, hPx) { placeable.place(leftPx, topPx) }
+        }
+    }
 
     IosDesktopGlass(
-        modifier = modifier
-            .absoluteOffset { IntOffset(currentLeftPx.roundToInt(), currentTopPx.roundToInt()) }
-            .size(currentW, currentH),
-        shape = morphShape, kind = IosGlass.Folder, expanded = plate, onClick = {},
+        modifier = modifier.then(morphFrame),
+        shape = morphShape,
+        kind = IosGlass.Folder,
+        expanded = plateBlock,
+        clipForeground = false,
+        onClick = {},
     )
 
     // Clipped folder interior: ONLY this outer morphing glass shape clips icons.
     Box(
         modifier = modifier
-            .absoluteOffset { IntOffset(currentLeftPx.roundToInt(), currentTopPx.roundToInt()) }
-            .size(currentW, currentH)
-            .clip(morphShape),
+            .then(morphFrame)
+            .graphicsLayer {
+                clip = true
+                shape = morphShape()
+            },
     ) {
         Box(
             modifier = Modifier
                 .wrapContentSize(AbsoluteAlignment.TopLeft, unbounded = true)
                 .absoluteOffset {
+                    val plate = motion.plate.coerceIn(0f, 1f)
+                    val wPx = (sourceWidthDp.value + (cardWidthDp.value - sourceWidthDp.value) * plate) * density
+                    val hPx = (sourceHeightDp.value + (cardHeightDp.value - sourceHeightDp.value) * plate) * density
+                    val leftPx = source.center.x + (cardCenterX - source.center.x) * plate - wPx * 0.5f
+                    val topPx = source.center.y + (cardCenterY - source.center.y) * plate - hPx * 0.5f
                     IntOffset(
-                        expandedLeftPx.roundToInt() - currentLeftPx.roundToInt(),
-                        expandedTopPx.roundToInt() - currentTopPx.roundToInt(),
+                        expandedLeftPx.roundToInt() - leftPx.roundToInt(),
+                        expandedTopPx.roundToInt() - topPx.roundToInt(),
                     )
                 }
                 .requiredSize(cardWidthDp, cardHeightDp),
