@@ -127,11 +127,11 @@ data class HomeState(
     }
 
     internal fun restoreOrganization(saved: HomeState): HomeState {
-        if (layoutOverride != null) return primaryLayout().restoreOrganization(saved)
-        require(mode == saved.mode && workspace.grid == saved.workspace.grid)
-        val restored = saved.workspace.items.filter(Item::isStack).map { stackKey(it.id) }.toSet()
+        val target = if (layoutOverride != null) saved.savedLayouts[layoutOverride] ?: return this else saved.workspace
+        require(mode == saved.mode && workspace.grid == target.grid)
+        val restored = target.items.filter(Item::isStack).map { stackKey(it.id) }.toSet()
         val selections = saved.preferences.filterKeys { it in restored }
-        return copy(workspace = saved.workspace, preferences = preferences - restored + selections)
+        return copy(workspace = target, preferences = preferences - restored + selections)
     }
 
     val simple get() = mode == "elderlyMan"

@@ -874,21 +874,21 @@ class IosThemeTest {
         assertTrue(laptop.iosAppearance)
         assertFalse(laptop.iosHome)
 
-        // restoreOrganization operates on the primary layout when an iOS layoutOverride is active.
+        // restoreOrganization restores the matching iOS layout from savedLayouts when layoutOverride is active,
+        // without mutating the primary HyperOS workspace or throwing on grid mismatch.
         val iosProjected = HomeState(primary, preferences = mapOf(Preference.APPEARANCE to "ios")).withIosLayout()
         assertEquals("ios:desktop", iosProjected.layoutOverride)
-        val reorderedPrimary = primary.copy(
-            items = listOf(
-                Item(2L, "Camera", cell = Cell(1L, 0, 0)),
-                Item(1L, "Browser", cell = Cell(1L, 1, 0)),
-                Item(3L, "Clock", type = ItemType.STACK, cell = Cell(2L, 0, 0), spanX = 2, spanY = 2),
-                Item(4L, "Phone", cell = Cell(0L, 0, 0, container = HOTSEAT)),
-            ),
+        val snapshot = iosProjected.primaryLayout()
+        val modifiedIos = iosProjected.copy(
+            workspace = iosProjected.workspace.copy(items = iosProjected.workspace.items.reversed()),
         )
-        val restored = iosProjected.restoreOrganization(HomeState(reorderedPrimary))
-        assertEquals(null, restored.layoutOverride)
-        assertEquals(reorderedPrimary, restored.workspace)
-        assertTrue("ios:desktop" in restored.savedLayouts)
+        val restored = modifiedIos.restoreOrganization(snapshot)
+        assertEquals("ios:desktop", restored.layoutOverride)
+        assertEquals(iosProjected.workspace, restored.workspace)
+        assertEquals(primary, restored.primaryLayout().workspace)
+        // A snapshot taken before any iOS layout existed leaves the active iOS layout untouched.
+        val preIosSnapshot = HomeState(primary)
+        assertEquals(modifiedIos, modifiedIos.restoreOrganization(preIosSnapshot))
 
         // primaryLayout() degrades safely even if savedLayouts is missing the active mode.
         val orphaned = HomeState(primary, layoutOverride = "ios:desktop", savedLayouts = emptyMap())
