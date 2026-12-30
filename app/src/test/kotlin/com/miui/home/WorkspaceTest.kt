@@ -1694,4 +1694,147 @@ class WorkspaceTest {
         assertNull(com.miui.home.recents.gestureDelayBounds(0, 2670, android.view.Surface.ROTATION_0, 87f))
         assertNull(com.miui.home.recents.gestureDelayBounds(1200, 2670, android.view.Surface.ROTATION_0, 0f))
     }
+
+    @Test
+    fun edgeStubLayoutAndVisibilityMatchHyperOs4Rules() {
+        assertTrue(com.miui.home.recents.shouldAttachEdgeStubs(gestureNavigation = true, hasEdgeHold = false))
+        assertTrue(com.miui.home.recents.shouldAttachEdgeStubs(gestureNavigation = false, hasEdgeHold = true))
+        assertFalse(com.miui.home.recents.shouldAttachEdgeStubs(gestureNavigation = false, hasEdgeHold = false))
+
+        assertFalse(com.miui.home.recents.edgeStubHidden(false, 0L, emptySet()))
+        assertTrue(com.miui.home.recents.edgeStubHidden(true, 0L, emptySet()))
+        assertTrue(com.miui.home.recents.edgeStubHidden(false, 64L, emptySet()))
+        assertTrue(com.miui.home.recents.edgeStubHidden(false, 0L, setOf("ime")))
+
+        // Standard portrait phone (1224x2912, density=3.25, statusBar=110): 21 dp wide, 2*sb .. h-29dp.
+        val phonePortrait = com.miui.home.recents.edgeStubLayout(1224, 2912, 3.25f, 110)!!
+        assertEquals(68, phonePortrait.width)
+        assertEquals(220, phonePortrait.top)
+        assertEquals(2912 - 94 - 220, phonePortrait.height)
+
+        // Landscape phone (2912x1224): centered 60% of height (20%..80%).
+        val phoneLandscape = com.miui.home.recents.edgeStubLayout(2912, 1224, 3.25f, 110)!!
+        assertEquals(68, phoneLandscape.width)
+        assertEquals(245, phoneLandscape.top)
+        assertEquals(979 - 245, phoneLandscape.height)
+
+        // Foldable width is 24 dp; unfolded large display in landscape uses 2*sb .. h-93dp.
+        val foldPortrait = com.miui.home.recents.edgeStubLayout(1080, 2520, 3f, 96, foldable = true)!!
+        assertEquals(72, foldPortrait.width)
+        val foldLandscape = com.miui.home.recents.edgeStubLayout(2200, 1920, 3f, 96, foldable = true)!!
+        assertEquals(72, foldLandscape.width)
+        assertEquals(192, foldLandscape.top)
+        assertEquals(1920 - 279 - 192, foldLandscape.height)
+
+        // Tablet portrait (h-25dp) and landscape (h-93dp).
+        val tabletPortrait = com.miui.home.recents.edgeStubLayout(1800, 2880, 2.5f, 80, tablet = true)!!
+        assertEquals(53, tabletPortrait.width)
+        assertEquals(160, tabletPortrait.top)
+        assertEquals(2880 - 63 - 160, tabletPortrait.height)
+        val tabletLandscape = com.miui.home.recents.edgeStubLayout(2880, 1800, 2.5f, 80, tablet = true)!!
+        assertEquals(160, tabletLandscape.top)
+        assertEquals(1800 - 233 - 160, tabletLandscape.height)
+
+        assertNull(com.miui.home.recents.edgeStubLayout(0, 2000, 3f, 80))
+    }
+
+    @Test
+    fun sidebarSplitAnimatorAndGeometryMatchStockSpecs() {
+        // Rubber-band follow: anti-symmetric and asymptotically bounded by 20 dp.
+        assertEquals(0f, com.miui.home.recents.sidebarRubberBand(0f, 3f), 0.0001f)
+        val small = com.miui.home.recents.sidebarRubberBand(80f * 3f, 3f)
+        assertEquals(20f * 3f * (1f - kotlin.math.exp(-1.0).toFloat()), small, 0.01f)
+        assertEquals(-small, com.miui.home.recents.sidebarRubberBand(-80f * 3f, 3f), 0.01f)
+        assertTrue(com.miui.home.recents.sidebarRubberBand(10000f, 3f) <= 20f * 3f)
+
+        // Sidebar 3-tile metrics: 9 dp squares + 6 dp gap = 39 dp fits inside 85% of 53 dp (45.05 dp),
+        // and clamps proportionally while morphing through a 30 dp circle (85% = 25.5 dp).
+        val fullTiles = com.miui.home.recents.sidebarTileMetrics(53f * 3f, 1f, 3f)
+        assertEquals(27f, fullTiles.sizePx, 0.01f)
+        assertEquals(18f, fullTiles.gapPx, 0.01f)
+        assertEquals(9f, fullTiles.radiusPx, 0.01f)
+        val tightTiles = com.miui.home.recents.sidebarTileMetrics(30f * 3f, 1f, 3f)
+        assertEquals(30f * 3f * 0.85f, 3f * tightTiles.sizePx + 2f * tightTiles.gapPx, 0.05f)
+
+        // Spring animation: split settles at 24x53 dp (r=8 dp) and reversal returns to 30x30 dp (r=30 dp).
+        val animator = com.miui.home.recents.SidebarSplitAnimator()
+        assertTrue(animator.settled)
+        assertEquals(30f, animator.capsuleWidthDp, 0.01f)
+        assertEquals(30f, animator.capsuleHeightDp, 0.01f)
+        assertEquals(1f, animator.teardropFactor, 0.01f)
+
+        animator.setSplit(true)
+        assertFalse(animator.settled)
+        repeat(10) { animator.advance(1f / 60f) }
+        assertTrue(animator.splitProgress in 0.1f..0.95f)
+        assertTrue(animator.sidebarIconAlpha in 0.2f..0.9f)
+        assertTrue(animator.arrowIconAlpha in 0.1f..0.8f)
+
+        repeat(240) { animator.advance(1f / 60f) }
+        assertTrue(animator.settled)
+        assertEquals(24f, animator.capsuleWidthDp, 0.1f)
+        assertEquals(53f, animator.capsuleHeightDp, 0.1f)
+        assertEquals(8f, animator.capsuleRadiusDp, 0.1f)
+        assertEquals(1f, animator.splitProgress, 0.01f)
+        assertEquals(0f, animator.teardropFactor, 0.01f)
+        assertEquals(0f, animator.bridgeFactor, 0.01f)
+        assertEquals(1f, animator.sidebarIconScale, 0.01f)
+        assertEquals(1f, animator.sidebarIconAlpha, 0.01f)
+        assertEquals(0.2f, animator.arrowIconScale, 0.01f)
+        assertEquals(0f, animator.arrowIconAlpha, 0.01f)
+
+        // Reversal smoothly merges back.
+        animator.setSplit(false)
+        repeat(240) { animator.advance(1f / 60f) }
+        assertTrue(animator.settled)
+        assertEquals(30f, animator.capsuleWidthDp, 0.1f)
+        assertEquals(30f, animator.capsuleHeightDp, 0.1f)
+        assertEquals(30f, animator.capsuleRadiusDp, 0.1f)
+        assertEquals(0f, animator.splitProgress, 0.01f)
+        assertEquals(1f, animator.teardropFactor, 0.01f)
+        assertEquals(1f, animator.bridgeFactor, 0.01f)
+        assertEquals(0.3f, animator.sidebarIconScale, 0.01f)
+        assertEquals(0f, animator.sidebarIconAlpha, 0.01f)
+        assertEquals(1f, animator.arrowIconScale, 0.01f)
+        assertEquals(1f, animator.arrowIconAlpha, 0.01f)
+    }
+
+    @Test
+    fun intentBallStateCoordinatesHandshakeAndHandoffLifecycle() {
+        val state = com.miui.home.recents.IntentBallState()
+        assertFalse(state.hasSession)
+        assertNull(state.confirmReady("stale"))
+        assertNull(state.end(isUp = true))
+
+        // Start session, update finger position before ball_ready, reject mismatched session.
+        val s1 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-1")
+        assertTrue(state.hasSession)
+        assertFalse(state.isReady)
+        state.update(0f, 1520f, 340f, 1520f)
+        assertNull(state.confirmReady("wrong-session"))
+        assertFalse(state.isReady)
+
+        // Matching xiaoai_ball_ready returns latest coords and marks ready.
+        val coords = state.confirmReady(s1)
+        assertEquals(com.miui.home.recents.IntentBallCoords(0f, 1520f, 340f, 1520f), coords)
+        assertTrue(state.isReady)
+        // Coordinates freeze once handed off.
+        state.update(0f, 1600f, 400f, 1600f)
+
+        // ACTION_CANCEL after ballReady is the FLAG_SLIPPERY handoff: must NOT send cancel.
+        assertNull(state.end(isUp = false))
+        assertFalse(state.hasSession)
+        assertFalse(state.isReady)
+
+        // ACTION_UP after ballReady sends home_intentional_ball_up.
+        val s2 = state.begin(1224f, 1400f, 900f, 1400f, sessionId = "sess-2")
+        assertNotNull(state.confirmReady(s2))
+        assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_UP to s2, state.end(isUp = true))
+
+        // Ending (UP or CANCEL) before ballReady sends home_intentional_ball_cancel.
+        val s3 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-3")
+        assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_CANCEL to s3, state.end(isUp = true))
+        val s4 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-4")
+        assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_CANCEL to s4, state.end(isUp = false))
+    }
 }

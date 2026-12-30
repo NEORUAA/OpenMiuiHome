@@ -37,12 +37,17 @@ import com.miui.home.BuildConfig
 import com.miui.home.R
 import com.miui.home.home
 import com.miui.home.launcher.Launcher
+import com.miui.home.model.foldableDevice
 import com.miui.home.model.isLauncherTablet
 import com.miui.home.theme.ios.IosDeckHome
 import com.miui.home.ui.AppDock
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -102,6 +107,121 @@ internal fun gestureDelayBounds(
             0f, (naturalHeight - height).coerceAtLeast(0f), naturalWidth.toFloat(), naturalHeight.toFloat(),
         )
     }
+}
+
+internal data class EdgeStubLayout(val width: Int, val top: Int, val height: Int)
+
+internal data class IntentBallCoords(
+    val edgeX: Float,
+    val edgeY: Float,
+    val fingerX: Float,
+    val fingerY: Float,
+)
+
+// Thread-safe session coordinator shared between NavigationGestures (main thread) and
+// WindowVisibilityProvider.call("xiaoai_ball_ready") (binder thread), matching HyperOS 4
+// (8.01.03.1675) IntentBallHelper.
+internal class IntentBallState {
+    private val lock = Any()
+    private var session: String? = null
+    private var gestureActive = false
+    private var ballReady = false
+    private var coords = IntentBallCoords(0f, 0f, 0f, 0f)
+
+    val hasSession: Boolean get() = synchronized(lock) { session != null }
+    val isReady: Boolean get() = synchronized(lock) { ballReady }
+
+    fun begin(
+        edgeX: Float,
+        edgeY: Float,
+        fingerX: Float,
+        fingerY: Float,
+        sessionId: String = UUID.randomUUID().toString(),
+    ): String = synchronized(lock) {
+        session = sessionId
+        gestureActive = true
+        ballReady = false
+        coords = IntentBallCoords(edgeX, edgeY, fingerX, fingerY)
+        sessionId
+    }
+
+    fun update(edgeX: Float, edgeY: Float, fingerX: Float, fingerY: Float) = synchronized(lock) {
+        if (gestureActive && !ballReady) {
+            coords = IntentBallCoords(edgeX, edgeY, fingerX, fingerY)
+        }
+    }
+
+    fun confirmReady(incomingSession: String): IntentBallCoords? = synchronized(lock) {
+        if (!gestureActive || session == null || session != incomingSession) return null
+        ballReady = true
+        coords
+    }
+
+    fun end(isUp: Boolean): Pair<String, String>? = synchronized(lock) {
+        val activeSession = session
+        val wasReady = ballReady
+        session = null
+        gestureActive = false
+        ballReady = false
+        if (activeSession == null) return null
+        when {
+            isUp && wasReady -> NavigationActions.INTENT_BALL_UP to activeSession
+            !wasReady -> NavigationActions.INTENT_BALL_CANCEL to activeSession
+            // ACTION_CANCEL after ballReady is the FLAG_SLIPPERY handoff to XiaoAi's window.
+            else -> null
+        }
+    }
+
+    fun clear() = synchronized(lock) {
+        session = null
+        gestureActive = false
+        ballReady = false
+    }
+}
+
+// Matches stock HyperOS 4 (8.01.03.1675) BaseRecentsImpl::should_add_gesture_stub.
+internal fun shouldAttachEdgeStubs(gestureNavigation: Boolean, hasEdgeHold: Boolean): Boolean =
+    gestureNavigation || hasEdgeHold
+
+internal fun edgeStubHidden(shadeVisible: Boolean, flags: Long, coveringWindows: Set<String>): Boolean =
+    shadeVisible || flags and 73L != 0L || coveringWindows.isNotEmpty()
+
+// Matches stock HyperOS 4 (8.01.03.1675) GestureTouchableRegion::update_region_inner:
+// - Width: 24 dp on foldables, 21 dp on standard phones and tablets.
+// - Portrait: from 2 * statusBarHeight down to displayHeight - (25 dp tablet / 29 dp phone).
+// - Landscape phone: centered 60% of display height.
+// - Landscape tablet / unfolded large foldable: 2 * statusBarHeight down to displayHeight - 93 dp.
+internal fun edgeStubLayout(
+    displayWidth: Int,
+    displayHeight: Int,
+    density: Float,
+    statusBarHeight: Int,
+    foldable: Boolean = false,
+    tablet: Boolean = false,
+): EdgeStubLayout? {
+    if (displayWidth <= 0 || displayHeight <= 0 || density <= 0f) return null
+    val width = ((if (foldable) 24f else 21f) * density).roundToInt().coerceIn(1, (displayWidth / 2).coerceAtLeast(1))
+    val landscape = displayWidth > displayHeight
+    val largeDisplay = tablet || (foldable && minOf(displayWidth, displayHeight) / density >= 600f)
+    val top: Int
+    val bottom: Int
+    if (!landscape) {
+        top = if (statusBarHeight > 0) (2 * statusBarHeight).coerceAtMost(displayHeight / 3) else 0
+        val bottomInset = ((if (tablet) 25f else 29f) * density).roundToInt()
+        bottom = (displayHeight - bottomInset).coerceAtLeast(top + 1)
+    } else if (largeDisplay) {
+        top = if (statusBarHeight > 0) {
+            (2 * statusBarHeight).coerceAtMost(displayHeight / 3)
+        } else {
+            (displayHeight * 0.2f).roundToInt()
+        }
+        val bottomInset = (93f * density).roundToInt()
+        bottom = (displayHeight - bottomInset).coerceAtLeast(top + 1)
+    } else {
+        top = (displayHeight * 0.2f).roundToInt()
+        bottom = (displayHeight * 0.8f).roundToInt().coerceAtLeast(top + 1)
+    }
+    return EdgeStubLayout(width = width, top = top, height = (bottom - top).coerceAtMost(displayHeight - top))
 }
 
 // The native input dispatcher retains this region after the previous Home process has exited.
@@ -172,7 +292,8 @@ class NavigationGestures(
     }
     private val swipe = SwipeUpTransition(service, showOverview)
     private val recentsInput = RecentsInput(service) {
-        swipe.acceptsLauncherInput() && !keys.isKeyguardLocked && !shadeVisible && edge == Edge.NONE
+        swipe.acceptsLauncherInput() && !keys.isKeyguardLocked && !shadeVisible &&
+            edge == Edge.NONE && sideEdge == SideEdge.NONE
     }
     private var trackingSwipe = false
     private var gestureOwner: ComponentName? = null
@@ -183,7 +304,12 @@ class NavigationGestures(
     private var monitor: Any? = null
     private var observed = false
     private var gestureNavigation = false
-    private val regions = mutableListOf<View>()
+    private var leftStub: View? = null
+    private var rightStub: View? = null
+    private var bottomFallback: View? = null
+    private var lastStubLayout: EdgeStubLayout? = null
+    private val edgeStubsAttached get() = leftStub != null || rightStub != null
+    private val hasEdgeHold get() = shortcuts.options.value.selected(NavTrigger.EDGE_HOLD) != null
     private var edge = Edge.NONE
     private var downX = 0f
     private var downY = 0f
@@ -207,6 +333,30 @@ class NavigationGestures(
     private var delayDownId: Int? = null
     private var redirectedDownId: Int? = null
     private var pilfered = false
+    private var sideEdge = SideEdge.NONE
+    private var sideFromStub = false
+    private var sideDownX = 0f
+    private var sideDownY = 0f
+    private var sideLastX = 0f
+    private var sideLastY = 0f
+    private var sideLastTime = 0L
+    private var sideCommitted = false
+    private var sideDownId: Int? = null
+    private var sideRedirectedId: Int? = null
+    private var sideShortcutActive = false
+    private var sidebarEligible = false
+    private var sidebarSplit = false
+    private var splitAnchorX = 0f
+    private var splitAnchorY = 0f
+    private var holdZoneEnteredAt = 0L
+    private var stationarySince = 0L
+    private var feedbackSession = 0
+    private val intentBall = IntentBallState()
+    private var intentBallAction: NavAction? = null
+    private var slipperyStub: View? = null
+    private val extraFlagsField by lazy {
+        runCatching { WindowManager.LayoutParams::class.java.getField("extraFlags") }.getOrNull()
+    }
     private val switcher = QuickSwitch(service, swipe)
     private val sidebar = SidebarOverlay(service)
     private var gestureSettings: Job? = null
@@ -216,9 +366,6 @@ class NavigationGestures(
     private var linePressed = false
     private var previousTap = 0L
     private var previousX = 0f
-    private var holdX = 0f
-    private var holdY = 0f
-    private var edgeWaiting = false
     private var shortcut: NavAction? = null
     private var insideRecordArea = false
     private var confirmationUntil = 0L
@@ -238,31 +385,24 @@ class NavigationGestures(
         }
     }
 
-    private enum class Edge { NONE, LEFT, RIGHT, BOTTOM, ASSISTANT }
+    private enum class Edge { NONE, BOTTOM, ASSISTANT }
+    private enum class SideEdge { NONE, LEFT, RIGHT }
 
     private val triggerShortcut = Runnable {
-        val trigger = when {
-            edgeWaiting -> NavTrigger.EDGE_HOLD
-            linePressed -> NavTrigger.LONG_PRESS
-            else -> return@Runnable
-        }
-        val action = shortcuts.options.value.selected(trigger) ?: return@Runnable
+        if (!linePressed) return@Runnable
+        val action = shortcuts.options.value.selected(NavTrigger.LONG_PRESS) ?: return@Runnable
         if (keys.isKeyguardLocked || shadeVisible || accessibility.isTouchExplorationEnabled) return@Runnable
-        val invoked = if (action.id == SidebarOverlay.ID) {
-            sidebar.show(edge == Edge.RIGHT, holdY, displayWidth, displayHeight)
-        } else shortcuts.invoke(action)
-        if (!invoked) return@Runnable
+        if (!shortcuts.invoke(action)) return@Runnable
         shortcut = action
         insideRecordArea = true
         previousTap = 0
-        if (edgeWaiting && gestureNavigation) {
-            backNavigation?.finish(false)
-            if (feedback.parent != null) feedback.dismiss(::removeFeedback)
-        } else {
-            takePointers()
-        }
+        takePointers()
         committed = false
     }
+
+    private val sidePauseCheck = Runnable { evaluateSideHoldPause(SystemClock.uptimeMillis()) }
+    private val sideFallbackTrigger = Runnable { triggerSideHold() }
+    private val feedbackHandoffTimeout = Runnable { removeFeedback() }
 
     private fun signalOverview() {
         if (holdFeedbackSent) return
@@ -318,12 +458,13 @@ class NavigationGestures(
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY || !observed) return
             val rotation = displays?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: return
-            if (rotation == displayRotation) return
-            if (edge != Edge.NONE || padSwipe?.active == true) {
+            val bounds = window.maximumWindowMetrics.bounds
+            if (rotation == displayRotation && bounds.width() == displayWidth && bounds.height() == displayHeight) return
+            if (edge != Edge.NONE || sideEdge != SideEdge.NONE || padSwipe?.active == true) {
                 pendingDisplayUpdate = true
                 return
             }
-            if (monitor != null) updateDisplay()
+            if (monitor != null || edgeStubsAttached || bottomFallback != null) updateDisplay()
         }
     }
     private val redirectTimeout = Runnable { redirectPendingDown() }
@@ -351,6 +492,19 @@ class NavigationGestures(
         pilfered = false
     }
 
+    private fun redirectSideEvent(eventId: Int?) {
+        if (eventId == null || eventId == sideRedirectedId) return
+        if (GestureDelayRegion.requestRedirect(eventId)) {
+            sideRedirectedId = eventId
+            if (sideDownId == eventId) sideDownId = null
+        }
+    }
+
+    private fun redirectSideDown() {
+        val id = sideDownId ?: return
+        redirectSideEvent(id)
+    }
+
     fun connect(params: Bundle?) {
         swipe.connect(params)
         start()
@@ -364,6 +518,7 @@ class NavigationGestures(
             service.contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false, assistantSettings)
         }
         displays?.registerDisplayListener(displayListener, main)
+        service.home.intentBallReady = ::handleIntentBallReady
         assistantSettings.onChange(false)
         refresh()
     }
@@ -374,6 +529,7 @@ class NavigationGestures(
             service.contentResolver.unregisterContentObserver(assistantSettings)
             displays?.unregisterDisplayListener(displayListener)
         }
+        service.home.intentBallReady = null
         if (observed) GestureDelayRegion.set(Display.DEFAULT_DISPLAY, null, force = true)
         observed = false
         exclusions.update(false)
@@ -391,36 +547,46 @@ class NavigationGestures(
     fun refresh() {
         if (!observed) return
         val enabled = Settings.Global.getInt(service.contentResolver, "force_fsg_nav_bar", 0) != 0
-        if (gestureNavigation == enabled && (monitor != null || regions.isNotEmpty())) {
+        if (gestureNavigation == enabled && (monitor != null || edgeStubsAttached || bottomFallback != null)) {
             // Starting transient Home from a landscape task sends a portrait
             // configuration before UP. Releasing the monitor here would return
             // the gesture to the app. Keep its original coordinate space.
-            if (edge != Edge.NONE || padSwipe?.active == true) {
+            if (edge != Edge.NONE || sideEdge != SideEdge.NONE || padSwipe?.active == true) {
                 pendingDisplayUpdate = true
                 return
             }
-            if (monitor != null) {
-                updateDisplay()
-                return
-            }
+            updateDisplay()
+            return
         }
         release()
         gestureNavigation = enabled
         updateDisplay()
         gestureSettings?.cancel()
-        if (gestureNavigation && !attachMonitor()) attachEdges()
+        if (gestureNavigation && !attachMonitor()) attachBottomFallback()
+        syncEdgeStubs()
         gestureSettings = service.home.scope.launch(Dispatchers.Main.immediate) {
             launch {
                 service.home.systemUiFlags.map(::systemShadeVisible).distinctUntilChanged().collect { expanded ->
                     // While a system panel is open, its window needs the entire
                     // bottom stream, including DOWN, to track dismissal.
                     syncDelayRegion(expanded)
-                    for (view in regions) view.visibility = if (expanded) View.GONE else View.VISIBLE
+                    syncEdgeStubVisibility()
                     if (expanded) {
                         service.home.appDock?.close()
                         switcher.cancel()
                         reset()
+                        resetSideEdge()
                     }
+                }
+            }
+            launch {
+                service.home.systemUiFlags.map { it and 73L != 0L }.distinctUntilChanged().collect {
+                    syncEdgeStubVisibility()
+                }
+            }
+            launch {
+                service.home.coveringWindows.map { it.isNotEmpty() }.distinctUntilChanged().collect {
+                    syncEdgeStubVisibility()
                 }
             }
             launch {
@@ -437,8 +603,9 @@ class NavigationGestures(
                 .distinctUntilChanged().collect { shortcut ->
                     exclusions.update(gestureNavigation || shortcut != null)
                     sidebar.connect(shortcut == SidebarOverlay.ID)
+                    syncEdgeStubs()
                     if (!gestureNavigation) {
-                        if (shortcut == null) releaseMonitor()
+                        if (shortcut == null || edgeStubsAttached) releaseMonitor()
                         else if (monitor == null) attachMonitor()
                     }
                 }
@@ -453,6 +620,7 @@ class NavigationGestures(
         displayHeight = bounds.height()
         displayRotation = displays?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
         if (monitor != null) syncDelayRegion(shadeVisible)
+        if (edgeStubsAttached) syncEdgeStubs()
     }
 
     private fun syncDelayRegion(expanded: Boolean) {
@@ -469,17 +637,83 @@ class NavigationGestures(
         monitor = null
     }
 
+    private fun releaseEdgeStubs() {
+        slipperyStub = null
+        leftStub?.let { if (it.parent != null) window.removeViewImmediate(it) }
+        rightStub?.let { if (it.parent != null) window.removeViewImmediate(it) }
+        leftStub = null
+        rightStub = null
+        lastStubLayout = null
+    }
+
+    // Matches HyperOS 4 (8.01.03.1675) GestureStubViewWindow::set_slippery (FLAG_SLIPPERY = 0x20000000).
+    private fun setStubSlippery(stub: View?, enabled: Boolean) {
+        val view = stub ?: return
+        if (view.parent == null) return
+        val attrs = view.layoutParams as? WindowManager.LayoutParams ?: return
+        val nextFlags = if (enabled) attrs.flags or FLAG_SLIPPERY else attrs.flags and FLAG_SLIPPERY.inv()
+        if (attrs.flags == nextFlags) return
+        attrs.flags = nextFlags
+        runCatching { window.updateViewLayout(view, attrs) }
+            .onSuccess { slipperyStub = if (enabled) view else slipperyStub?.takeUnless { it === view } }
+            .onFailure { Log.w(TAG, "Cannot update slippery flag ($enabled)", it) }
+    }
+
+    private fun clearStubSlippery() {
+        val stub = slipperyStub ?: return
+        slipperyStub = null
+        setStubSlippery(stub, enabled = false)
+    }
+
+    // Invoked on Binder thread from WindowVisibilityProvider.call("xiaoai_ball_ready").
+    private fun handleIntentBallReady(session: String): Bundle? {
+        val coords = intentBall.confirmReady(session) ?: return null
+        val applyHandoff = {
+            if (sideEdge != SideEdge.NONE) {
+                val activeStub = if (sideEdge == SideEdge.RIGHT) rightStub else leftStub
+                if (sideFromStub) setStubSlippery(activeStub, enabled = true)
+                service.home.haptics.play(HomeHaptics.Effect.HOLD)
+                backNavigation?.finish(false)
+                if (feedback.parent != null) feedback.dismiss(::removeFeedback)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyHandoff()
+        } else {
+            val latch = CountDownLatch(1)
+            main.post {
+                try {
+                    applyHandoff()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            try {
+                latch.await(INTENT_BALL_READY_WAIT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+            }
+        }
+        return Bundle(4).apply {
+            putFloat("edge_x", coords.edgeX)
+            putFloat("edge_y", coords.edgeY)
+            putFloat("finger_x", coords.fingerX)
+            putFloat("finger_y", coords.fingerY)
+        }
+    }
+
     private fun release() {
         pendingDisplayUpdate = false
         service.home.appDock?.close()
         switcher.cancel()
         reset()
+        resetSideEdge(immediateFeedback = true)
         feedback.stop()
         removeFeedback()
         recentsInput.release()
         releaseMonitor()
-        regions.forEach { view -> if (view.isAttachedToWindow) window.removeViewImmediate(view) }
-        regions.clear()
+        releaseEdgeStubs()
+        bottomFallback?.let { if (it.parent != null) window.removeViewImmediate(it) }
+        bottomFallback = null
     }
 
     private fun dispose(target: Any) {
@@ -488,7 +722,7 @@ class NavigationGestures(
     }
 
     // HyperOS exposes the platform gesture channel to its selected system home.
-    // The foreground task keeps input until an edge or a pad swipe is recognized.
+    // The foreground task keeps input until a bottom or pad swipe is recognized.
     private fun attachMonitor(): Boolean {
         if (service.checkSelfPermission("android.permission.MONITOR_INPUT") != PackageManager.PERMISSION_GRANTED) return false
         return runCatching {
@@ -507,35 +741,114 @@ class NavigationGestures(
         }
     }
 
-    private fun params(width: Int, height: Int, type: Int, gravity: Int, title: String) =
-        WindowManager.LayoutParams(width, height, type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply {
-            this.gravity = gravity
-            this.title = title
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            fitInsetsTypes = 0
+    private fun params(
+        width: Int,
+        height: Int,
+        type: Int,
+        gravity: Int,
+        title: String,
+        disableRotationFade: Boolean = false,
+    ) = WindowManager.LayoutParams(
+        width, height, type,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        this.gravity = gravity
+        this.title = title
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        fitInsetsTypes = 0
+        if (disableRotationFade) {
+            extraFlagsField?.let { field ->
+                try {
+                    field.setInt(this, field.getInt(this) or WINDOW_EXTRA_FLAG_DISABLE_FADE_ROTATION_ANIMATION)
+                } catch (_: ReflectiveOperationException) {
+                }
+            }
+        }
+    }
+
+    private fun statusBarHeightPx(): Int {
+        val id = service.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) service.resources.getDimensionPixelSize(id) else 0
+    }
+
+    // Matches HyperOS 4 (8.01.03.1675) BaseRecentsImpl::add_gesture_stub_view_window:
+    // GestureStubLeft/Right sit at TYPE_MAGNIFICATION_OVERLAY (2027, Z-layer 28), strictly
+    // below SecurityCenter's Smart Sidebar handle (TYPE_DISPLAY_OVERLAY 2026, Z-layer 29).
+    private fun syncEdgeStubs() {
+        if (!shouldAttachEdgeStubs(gestureNavigation, hasEdgeHold)) {
+            releaseEdgeStubs()
+            return
+        }
+        if (service.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") != PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        val layout = edgeStubLayout(
+            displayWidth = displayWidth,
+            displayHeight = displayHeight,
+            density = density,
+            statusBarHeight = statusBarHeightPx(),
+            foldable = foldableDevice,
+            tablet = tablet,
+        ) ?: return
+        val hidden = edgeStubHidden(shadeVisible, flags, service.home.coveringWindows.value)
+        val visibility = if (hidden) View.GONE else View.VISIBLE
+
+        fun ensureStub(existing: View?, right: Boolean): View? {
+            val gravity = Gravity.TOP or if (right) Gravity.RIGHT else Gravity.LEFT
+            val title = if (right) "GestureStubRight" else "GestureStubLeft"
+            val attrs = params(layout.width, layout.height, EDGE_PANEL, gravity, title, disableRotationFade = true)
+            attrs.y = layout.top
+            if (existing != null && existing.parent != null) {
+                if (existing.visibility != visibility) existing.visibility = visibility
+                if (lastStubLayout != layout) {
+                    runCatching { window.updateViewLayout(existing, attrs) }
+                        .onFailure { Log.w(TAG, "Cannot update $title", it) }
+                }
+                return existing
+            }
+            val view = View(service).apply {
+                this.visibility = visibility
+                setOnTouchListener { _, event -> stubMotion(event, right) }
+            }
+            return runCatching {
+                window.addView(view, attrs)
+                view
+            }.onFailure {
+                Log.w(TAG, "Cannot attach $title", it)
+            }.getOrNull()
         }
 
-    private fun attachEdges() {
+        leftStub = ensureStub(leftStub, right = false)
+        rightStub = ensureStub(rightStub, right = true)
+        lastStubLayout = layout
+    }
+
+    private fun syncEdgeStubVisibility() {
+        val hidden = edgeStubHidden(shadeVisible, flags, service.home.coveringWindows.value)
+        val visibility = if (hidden) View.GONE else View.VISIBLE
+        leftStub?.takeIf { it.visibility != visibility }?.visibility = visibility
+        rightStub?.takeIf { it.visibility != visibility }?.visibility = visibility
+        val bottomVisibility = if (shadeVisible) View.GONE else View.VISIBLE
+        bottomFallback?.takeIf { it.visibility != bottomVisibility }?.visibility = bottomVisibility
+        if (hidden && sideEdge != SideEdge.NONE) resetSideEdge()
+    }
+
+    private fun attachBottomFallback() {
         if (service.checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") != PackageManager.PERMISSION_GRANTED) return
-        val width = (21 * density).toInt()
         val bottom = (22 * density).toInt()
-        val sides = listOf(
-            params(-1, bottom, NAV_PANEL, Gravity.BOTTOM, "GestureStubHome"),
-            params(width, displayHeight - bottom, EDGE_PANEL, Gravity.LEFT or Gravity.TOP, "GestureStubLeft"),
-            params(width, displayHeight - bottom, EDGE_PANEL, Gravity.RIGHT or Gravity.TOP, "GestureStubRight")
-        )
-        for (attributes in sides) {
-            val view = View(service)
-            view.setOnTouchListener { _, event ->
+        val attributes = params(-1, bottom, NAV_PANEL, Gravity.BOTTOM, "GestureStubHome")
+        val view = View(service).apply {
+            visibility = if (shadeVisible) View.GONE else View.VISIBLE
+            setOnTouchListener { _, event ->
                 motion(event)
                 true
             }
-            runCatching { window.addView(view, attributes) }
-                .onSuccess { regions += view }
-                .onFailure { Log.w(TAG, "Cannot attach ${attributes.title}", it) }
         }
+        runCatching { window.addView(view, attributes) }
+            .onSuccess { bottomFallback = view }
+            .onFailure { Log.w(TAG, "Cannot attach GestureStubHome", it) }
     }
 
     @Suppress("DEPRECATION")
@@ -562,26 +875,36 @@ class NavigationGestures(
         splitScreen = splitActive,
     )
 
-    private fun begin(x: Float, y: Float): Edge {
-        val side = 21 * density
+    private fun beginBottom(x: Float, y: Float): Edge {
+        if (!gestureNavigation || shadeVisible || keys.isKeyguardLocked || flags and 73L != 0L) return Edge.NONE
         val bottom = bottomGestureHeight
+        val inside = y >= displayHeight - bottom ||
+            y >= displayHeight - bottom * 2 && navRegion?.contains(x.toInt(), y.toInt()) == true
+        if (!inside || flags and 256L != 0L) return Edge.NONE
+        val corner = min(x, displayWidth - x) < 48f * density
+        return if (corner && assistantSupported && !assistantVisible && flags and 1024L == 0L) {
+            Edge.ASSISTANT
+        } else {
+            Edge.BOTTOM
+        }
+    }
+
+    private fun beginFallbackSide(x: Float, y: Float): SideEdge {
+        if (!shouldAttachEdgeStubs(gestureNavigation, hasEdgeHold)) return SideEdge.NONE
+        val layout = edgeStubLayout(displayWidth, displayHeight, density, statusBarHeightPx(), foldableDevice, tablet)
+            ?: return SideEdge.NONE
+        if (y < layout.top || y >= layout.top + layout.height) return SideEdge.NONE
         val candidate = when {
-            y >= displayHeight - bottom -> Edge.BOTTOM
-            y >= displayHeight - bottom * 2 && navRegion?.contains(x.toInt(), y.toInt()) == true -> Edge.BOTTOM
-            y < 32 * density -> Edge.NONE
-            x < side -> Edge.LEFT
-            x > displayWidth - side -> Edge.RIGHT
-            else -> Edge.NONE
+            x < layout.width -> SideEdge.LEFT
+            x > displayWidth - layout.width -> SideEdge.RIGHT
+            else -> SideEdge.NONE
         }
-        if (!gestureNavigation && candidate == Edge.BOTTOM) return Edge.NONE
-        if (candidate == Edge.NONE || shadeVisible || keys.isKeyguardLocked || flags and 73L != 0L) return Edge.NONE
-        if (candidate == Edge.BOTTOM) {
-            if (flags and 256L != 0L) return Edge.NONE
-            val corner = min(x, displayWidth - x) < 48f * density
-            if (corner && assistantSupported && !assistantVisible && flags and 1024L == 0L) return Edge.ASSISTANT
+        if (candidate == SideEdge.NONE || shadeVisible || keys.isKeyguardLocked || flags and 73L != 0L) {
+            return SideEdge.NONE
         }
-        if (candidate != Edge.BOTTOM && (exclusions.contains(x, y) || appOwnsGesture() ||
-                service.home.coveringWindows.value.isNotEmpty())) return Edge.NONE
+        if (exclusions.contains(x, y) || appOwnsGesture() || service.home.coveringWindows.value.isNotEmpty()) {
+            return SideEdge.NONE
+        }
         return candidate
     }
 
@@ -611,15 +934,305 @@ class NavigationGestures(
         }
     }
 
-    private fun trackEdgeHold(x: Float, y: Float, inward: Float) {
+    private fun stubMotion(event: MotionEvent, fromRight: Boolean): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return false
+        return sideEdgeMotion(event, fromRight = fromRight, fromStub = true)
+    }
+
+    private fun sideEdgeMotion(event: MotionEvent, fromRight: Boolean, fromStub: Boolean): Boolean {
+        val x = event.rawX
+        val y = event.rawY
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            resetSideEdge(immediateFeedback = true)
+            val downId = if (fromStub) GestureDelayRegion.eventId(event) else null
+            if (downId != null && downId == sideRedirectedId) return false
+            val disabled = service.home.gestureLesson != null || shadeVisible || keys.isKeyguardLocked ||
+                flags and 73L != 0L || service.home.coveringWindows.value.isNotEmpty() ||
+                !shouldAttachEdgeStubs(gestureNavigation, hasEdgeHold)
+            if (disabled || exclusions.contains(x, y) || appOwnsGesture()) {
+                if (fromStub) redirectSideEvent(downId)
+                return false
+            }
+            service.home.appDock?.hide()
+            switcher.resetHistory()
+            if (switcher.tracking) switcher.cancel()
+            sideEdge = if (fromRight) SideEdge.RIGHT else SideEdge.LEFT
+            sideFromStub = fromStub
+            sideDownX = x
+            sideDownY = y
+            sideLastX = x
+            sideLastY = y
+            sideLastTime = event.eventTime
+            sideDownId = downId
+            return fromStub
+        }
+        if (sideEdge == SideEdge.NONE) return false
+        if (shadeVisible || event.pointerCount != 1 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            // MiInputDispatcher already penetrates GESTURE_LEFT/RIGHT natively on ACTION_CANCEL
+            // (vertical drag, 150 ms stationary timeout) and multi-finger/UP release; only redirect
+            // explicitly if the stub itself aborts before MiInputDispatcher has penetrated.
+            if (sideFromStub && !sideCommitted && !sideShortcutActive &&
+                event.actionMasked != MotionEvent.ACTION_CANCEL && event.pointerCount == 1
+            ) {
+                redirectSideDown()
+            }
+            resetSideEdge()
+            return false
+        }
+        if (sideShortcutActive) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) resetSideEdge()
+            return true
+        }
+        val dx = x - sideDownX
+        val up = sideDownY - y
+        val inward = if (sideEdge == SideEdge.RIGHT) -dx else dx
+
+        // Fallback InputMonitor path in three-button navigation: observe passively until hold fires.
+        if (!gestureNavigation && !sideFromStub) {
+            if (event.actionMasked == MotionEvent.ACTION_MOVE && inward > abs(up)) {
+                val dt = (event.eventTime - sideLastTime).coerceAtLeast(1L)
+                val moveSpeed = abs(x - sideLastX) / dt
+                sideLastX = x
+                sideLastY = y
+                sideLastTime = event.eventTime
+                trackSideHold(x, y, inward, backPull(inward / density), moveSpeed, event.eventTime)
+            } else {
+                resetSideEdge()
+            }
+            return false
+        }
+
+        if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+            if (!sideCommitted) {
+                if (abs(up) > 2 * slop && abs(up) > 2 * inward) {
+                    redirectSideDown()
+                    resetSideEdge()
+                    return false
+                }
+                val enough = inward >= 8f * density && inward >= abs(up) / 2f
+                if (!enough) {
+                    sideLastX = x
+                    sideLastY = y
+                    sideLastTime = event.eventTime
+                    return sideFromStub
+                }
+                if (!sideFromStub && !takePointers()) {
+                    resetSideEdge()
+                    return false
+                }
+                sideCommitted = true
+                sideDownId = null
+                val holdAction = shortcuts.options.value.selected(NavTrigger.EDGE_HOLD)
+                sidebarEligible = holdAction?.id == SidebarOverlay.ID &&
+                    !keys.isKeyguardLocked && !shadeVisible && !accessibility.isTouchExplorationEnabled &&
+                    sidebar.canShow()
+                if (gestureNavigation || sidebarEligible) attachFeedback()
+                if (gestureNavigation) {
+                    backNavigation?.begin(sideDownX, sideDownY, sideEdge == SideEdge.RIGHT, displayWidth)
+                }
+            }
+            val dt = (event.eventTime - sideLastTime).coerceAtLeast(1L)
+            val moveSpeed = abs(x - sideLastX) / dt
+            sideLastX = x
+            sideLastY = y
+            sideLastTime = event.eventTime
+            if (intentBall.isReady) return true
+            if (intentBall.hasSession) {
+                val edgeX = if (sideEdge == SideEdge.RIGHT) displayWidth.toFloat() else 0f
+                intentBall.update(edgeX, y, x, y)
+            }
+            val pull = backPull(inward / density)
+            val ready = inward > 55f * density
+            if (feedback.parent != null) feedback.show(inward, ready && gestureNavigation)
+            if (gestureNavigation && !sidebarSplit && !intentBall.hasSession) backNavigation?.move(x, y, ready)
+            trackSideHold(x, y, inward, pull, moveSpeed, event.eventTime)
+            return true
+        }
+
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            if (!sideCommitted) {
+                // MiInputDispatcher auto-penetrates GESTURE_LEFT/RIGHT on UP before gesture trigger.
+                resetSideEdge()
+                return false
+            }
+            if (intentBall.hasSession) {
+                val ballEvent = intentBall.end(isUp = true)
+                val action = intentBallAction
+                intentBallAction = null
+                if (ballEvent != null) {
+                    shortcuts.invokeIntentBall(action, ballEvent.first, ballEvent.second)
+                }
+                resetSideEdge()
+                return true
+            }
+            if (sidebarSplit) {
+                backNavigation?.finish(false)
+                val (anchor, radius) = feedback.projectedSidebarBounds(displayWidth, displayHeight)
+                val session = feedbackSession
+                val shown = sidebar.show(
+                    right = sideEdge == SideEdge.RIGHT,
+                    centerY = sideLastY,
+                    displayWidth = displayWidth,
+                    displayHeight = displayHeight,
+                    anchor = anchor,
+                    radiusPx = radius,
+                ) {
+                    if (feedbackSession == session) removeFeedback()
+                }
+                if (shown) {
+                    resetSideEdge(keepFeedback = true)
+                    main.postDelayed(feedbackHandoffTimeout, SIDEBAR_HANDOFF_TIMEOUT_MS)
+                } else {
+                    resetSideEdge()
+                }
+                return true
+            }
+            if (gestureNavigation) {
+                val elapsed = event.eventTime - event.downTime
+                val invoke = shouldCommitBack(inward, density, elapsed)
+                backNavigation?.move(x, y, invoke)
+                if (invoke) back()
+            }
+            resetSideEdge()
+            return true
+        }
+        return sideCommitted || sideFromStub
+    }
+
+    private fun trackSideHold(
+        x: Float,
+        y: Float,
+        inward: Float,
+        pull: Float,
+        speedPxPerMs: Float,
+        eventTime: Long,
+    ) {
         val action = shortcuts.options.value.selected(NavTrigger.EDGE_HOLD) ?: return
+        if (keys.isKeyguardLocked || shadeVisible || accessibility.isTouchExplorationEnabled) return
+
+        val isSidebar = action.id == SidebarOverlay.ID
+        val isIntentBall = action.id == NavigationActions.INTENT_BALL_ID
+        if (isSidebar || isIntentBall) {
+            if (isSidebar) {
+                if (!sidebarEligible && !sideCommitted) {
+                    sidebarEligible = sidebar.canShow()
+                }
+                if (!sidebarEligible) return
+                if (sidebarSplit) {
+                    if (pull < SIDEBAR_SPLIT_EXIT_PULL) {
+                        sidebarSplit = false
+                        holdZoneEnteredAt = 0L
+                        stationarySince = 0L
+                        main.removeCallbacks(sidePauseCheck)
+                        main.removeCallbacks(sideFallbackTrigger)
+                        feedback.setSidebarSplit(false)
+                    } else {
+                        feedback.updateSidebarFollow(x - splitAnchorX, y - splitAnchorY)
+                    }
+                    return
+                }
+            } else if (intentBall.hasSession) {
+                return
+            }
+            if (pull < SIDEBAR_SPLIT_ENTER_PULL) {
+                holdZoneEnteredAt = 0L
+                stationarySince = 0L
+                main.removeCallbacks(sidePauseCheck)
+                main.removeCallbacks(sideFallbackTrigger)
+                return
+            }
+            if (holdZoneEnteredAt == 0L) {
+                holdZoneEnteredAt = eventTime
+                val fallbackMs = if (isSidebar) SIDEBAR_HOLD_FALLBACK_MS else ACTION_HOLD_FALLBACK_MS
+                main.postDelayed(sideFallbackTrigger, fallbackMs)
+            }
+            if (speedPxPerMs < SIDEBAR_PAUSE_SPEED_PX_MS) {
+                if (stationarySince == 0L) stationarySince = eventTime
+                val pausedFor = eventTime - stationarySince
+                if (pausedFor >= SIDEBAR_PAUSE_DURATION_MS) {
+                    triggerSideHold()
+                    return
+                }
+                main.removeCallbacks(sidePauseCheck)
+                main.postDelayed(sidePauseCheck, (SIDEBAR_PAUSE_DURATION_MS - pausedFor).coerceAtLeast(1L))
+            } else {
+                stationarySince = 0L
+                main.removeCallbacks(sidePauseCheck)
+                main.postDelayed(sidePauseCheck, SIDEBAR_PAUSE_DURATION_MS + 10L)
+            }
+            return
+        }
+
         val active = inward > 78f * density
-        if (!active || !edgeWaiting || hypot(x - holdX, y - holdY) > slop) {
-            main.removeCallbacks(triggerShortcut)
-            edgeWaiting = active
-            holdX = x
-            holdY = y
-            if (active) main.postDelayed(triggerShortcut, if (action.id == SidebarOverlay.ID) 600L else 450L)
+        if (!active || holdZoneEnteredAt == 0L || hypot(x - splitAnchorX, y - splitAnchorY) > slop) {
+            main.removeCallbacks(sideFallbackTrigger)
+            holdZoneEnteredAt = if (active) eventTime else 0L
+            splitAnchorX = x
+            splitAnchorY = y
+            if (active) main.postDelayed(sideFallbackTrigger, ACTION_HOLD_FALLBACK_MS)
+        }
+    }
+
+    private fun evaluateSideHoldPause(now: Long) {
+        if (sideEdge == SideEdge.NONE || sidebarSplit || intentBall.hasSession || holdZoneEnteredAt == 0L) return
+        val actionId = shortcuts.options.value.selected(NavTrigger.EDGE_HOLD)?.id ?: return
+        if (actionId == SidebarOverlay.ID && !sidebarEligible) return
+        if (actionId != SidebarOverlay.ID && actionId != NavigationActions.INTENT_BALL_ID) return
+        val inward = if (sideEdge == SideEdge.RIGHT) sideDownX - sideLastX else sideLastX - sideDownX
+        if (backPull(inward / density) < SIDEBAR_SPLIT_ENTER_PULL) return
+        if (stationarySince > 0L && now - stationarySince >= SIDEBAR_PAUSE_DURATION_MS ||
+            now - sideLastTime >= SIDEBAR_PAUSE_DURATION_MS
+        ) {
+            triggerSideHold()
+        }
+    }
+
+    private fun triggerSideHold() {
+        main.removeCallbacks(sidePauseCheck)
+        main.removeCallbacks(sideFallbackTrigger)
+        if (sideEdge == SideEdge.NONE || sidebarSplit || sideShortcutActive || intentBall.hasSession) return
+        val action = shortcuts.options.value.selected(NavTrigger.EDGE_HOLD) ?: return
+        if (keys.isKeyguardLocked || shadeVisible || accessibility.isTouchExplorationEnabled) return
+
+        if (action.id == SidebarOverlay.ID) {
+            if (!sidebarEligible) return
+            if (!sideCommitted) {
+                if (!sideFromStub && !takePointers()) return
+                sideCommitted = true
+            }
+            sidebarSplit = true
+            splitAnchorX = sideLastX
+            splitAnchorY = sideLastY
+            if (gestureNavigation) backNavigation?.move(sideDownX, sideDownY, false)
+            if (feedback.parent == null) attachFeedback()
+            feedback.setSidebarSplit(true)
+            return
+        }
+
+        if (action.id == NavigationActions.INTENT_BALL_ID) {
+            if (!sideCommitted) {
+                if (!sideFromStub && !takePointers()) return
+                sideCommitted = true
+            }
+            if (gestureNavigation) backNavigation?.move(sideDownX, sideDownY, false)
+            val edgeX = if (sideEdge == SideEdge.RIGHT) displayWidth.toFloat() else 0f
+            val session = intentBall.begin(edgeX, sideLastY, sideLastX, sideLastY)
+            intentBallAction = action
+            if (!shortcuts.invokeIntentBall(action, NavigationActions.INTENT_BALL_START, session)) {
+                intentBall.clear()
+                intentBallAction = null
+            }
+            return
+        }
+
+        if (!shortcuts.invoke(action)) return
+        service.home.haptics.play(HomeHaptics.Effect.HOLD)
+        sideShortcutActive = true
+        if (gestureNavigation) {
+            backNavigation?.finish(false)
+            if (feedback.parent != null) feedback.dismiss(::removeFeedback)
+        } else if (!sideFromStub) {
+            takePointers()
         }
     }
 
@@ -738,6 +1351,17 @@ class NavigationGestures(
     private fun navigationMotion(event: MotionEvent): Boolean {
         val x = event.rawX
         val y = event.rawY
+        if (!edgeStubsAttached) {
+            if (sideEdge != SideEdge.NONE && !sideFromStub) {
+                return sideEdgeMotion(event, sideEdge == SideEdge.RIGHT, fromStub = false)
+            }
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                val fallbackSide = beginFallbackSide(x, y)
+                if (fallbackSide != SideEdge.NONE) {
+                    return sideEdgeMotion(event, fallbackSide == SideEdge.RIGHT, fromStub = false)
+                }
+            }
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             if (switcher.tracking) switcher.cancel()
             reset()
@@ -748,7 +1372,7 @@ class NavigationGestures(
                 redirectEventId(downId)
                 return false
             }
-            edge = begin(x, y)
+            edge = beginBottom(x, y)
             if (edge != Edge.BOTTOM) dock?.hide()
             if (edge != Edge.BOTTOM) switcher.resetHistory()
             if (edge == Edge.ASSISTANT) assistantReset?.cancel()
@@ -791,9 +1415,7 @@ class NavigationGestures(
         velocity?.addMovement(event)
         val dx = x - downX
         val up = downY - y
-        val inward = if (edge == Edge.RIGHT) -dx else dx
         val corner = edge == Edge.ASSISTANT
-        val bottom = edge == Edge.BOTTOM || corner
         if (event.pointerCount != 1 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
             if (!committed && shortcut == null) redirectPendingDown()
             if (switcher.tracking) switcher.cancel()
@@ -824,13 +1446,6 @@ class NavigationGestures(
             updateShortcut(event)
             return true
         }
-        // With three-button navigation only the optional side hold is active.
-        // Leave ordinary touches and Back entirely with the foreground window.
-        if (!gestureNavigation) {
-            if (event.actionMasked == MotionEvent.ACTION_MOVE && inward > abs(up)) trackEdgeHold(x, y, inward)
-            else reset()
-            return false
-        }
         if (pendingConfirmation) {
             if (event.actionMasked == MotionEvent.ACTION_UP) {
                 if (up > slop * 2 && up > abs(dx)) {
@@ -853,21 +1468,13 @@ class NavigationGestures(
                 }
             }
             if (!committed) {
-                if (!bottom && abs(up) > 2 * slop && abs(up) > 2 * inward) {
-                    reset()
-                    return false
-                }
-                val enough = if (bottom) up > slop || abs(dx) > 2 * slop else inward >= 8f * density && inward >= abs(up) / 2f
+                val enough = up > slop || abs(dx) > 2 * slop
                 if (!enough) return false
                 if (!takePointers()) {
                     reset()
                     return false
                 }
                 committed = true
-                if (!bottom) {
-                    attachFeedback()
-                    backNavigation?.begin(downX, downY, edge == Edge.RIGHT, displayWidth)
-                }
             }
             if (corner) {
                 if (assistantProgress < 1f) {
@@ -877,8 +1484,8 @@ class NavigationGestures(
                 }
                 return true
             }
-            if (bottom) systemUi.setGestureProgress(up / displayHeight)
-            if (bottom && !trackingSwipe && !service.home.overview.value && flags and (4L or 128L) == 0L) {
+            systemUi.setGestureProgress(up / displayHeight)
+            if (!trackingSwipe && !service.home.overview.value && flags and (4L or 128L) == 0L) {
                 if (!switcher.tracking && abs(dx) > 14f * density && abs(dx) > abs(up) * 1.2f) {
                     switcher.begin(downX, dx, displayWidth)
                 }
@@ -899,7 +1506,7 @@ class NavigationGestures(
                 lastMotion = event.eventTime
                 return true
             }
-            if (bottom && !trackingSwipe && (vertical || dockGesture != null) && flags and 4L == 0L) {
+            if (!trackingSwipe && (vertical || dockGesture != null) && flags and 4L == 0L) {
                 if (dockGesture == null && !switcher.tracking) {
                     val split = service.home.splitScreen.beginSwipe(downX, displayWidth, padSwipe?.active == true)
                     if (split?.single == true) safeArea = 125f
@@ -951,12 +1558,6 @@ class NavigationGestures(
                 }
                 if (!holding && up >= safeArea && !main.hasCallbacks(hold)) main.postAtTime(hold, tail.nextSample)
             }
-            if (!bottom) {
-                trackEdgeHold(x, y, inward)
-                val ready = inward > 55f * density
-                if (feedback.parent != null) feedback.show(inward, ready)
-                backNavigation?.move(x, y, ready)
-            }
         }
         val handled = committed
         if (event.actionMasked == MotionEvent.ACTION_UP) {
@@ -983,13 +1584,6 @@ class NavigationGestures(
                 switcher.release(abs(dx) > 65 * density && abs(dx) > up * 1.2f, velocity?.xVelocity ?: 0f)
             } else if (committed && !corner) {
                 val elapsed = event.eventTime - event.downTime
-                if (!bottom) {
-                    val invoke = shouldCommitBack(inward, density, elapsed)
-                    backNavigation?.move(x, y, invoke)
-                    if (invoke) back()
-                    reset()
-                    return handled
-                }
                 val idle = event.eventTime - lastMotion
                 if (trackingSwipe && !(draggingHome && holding)) tail.advance(event.eventTime)
                 val paused = up >= safeArea && (holding || abs(lastY - y) <= slop && tail.settled())
@@ -1038,11 +1632,20 @@ class NavigationGestures(
     }
 
     private fun attachFeedback() {
-        val right = edge == Edge.RIGHT
+        main.removeCallbacks(feedbackHandoffTimeout)
+        feedbackSession++
+        val right = sideEdge == SideEdge.RIGHT
         val gravity = Gravity.TOP or if (right) Gravity.RIGHT else Gravity.LEFT
-        val attributes = params(feedback.panelWidth, feedback.panelHeight, EDGE_PANEL, gravity, "HomeBackPreview")
+        val attributes = params(
+            feedback.panelWidth,
+            feedback.panelHeight,
+            EDGE_PANEL,
+            gravity,
+            "HomeBackPreview",
+            disableRotationFade = true,
+        )
         attributes.flags = attributes.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        attributes.y = feedback.prepare(right, downY, displayHeight)
+        attributes.y = feedback.prepare(right, sideDownY, displayWidth, displayHeight)
         runCatching {
             if (feedback.parent != null) window.updateViewLayout(feedback, attributes)
             else window.addView(feedback, attributes)
@@ -1050,7 +1653,41 @@ class NavigationGestures(
     }
 
     private fun removeFeedback() {
+        main.removeCallbacks(feedbackHandoffTimeout)
+        feedback.stop()
         if (feedback.parent != null) window.removeViewImmediate(feedback)
+    }
+
+    private fun resetSideEdge(keepFeedback: Boolean = false, immediateFeedback: Boolean = false) {
+        main.removeCallbacks(sidePauseCheck)
+        main.removeCallbacks(sideFallbackTrigger)
+        clearStubSlippery()
+        val cancelBall = intentBall.end(isUp = false)
+        val pendingBallAction = intentBallAction
+        intentBallAction = null
+        if (cancelBall != null) {
+            shortcuts.invokeIntentBall(pendingBallAction, cancelBall.first, cancelBall.second)
+        }
+        sideDownId = null
+        holdZoneEnteredAt = 0L
+        stationarySince = 0L
+        val wasActive = sideEdge != SideEdge.NONE
+        val wasCommitted = sideCommitted
+        sidebarEligible = false
+        sidebarSplit = false
+        sideShortcutActive = false
+        sideCommitted = false
+        sideEdge = SideEdge.NONE
+        sideFromStub = false
+        if (wasActive) {
+            backNavigation?.finish(false)
+            if (!keepFeedback && feedback.parent != null) {
+                if (immediateFeedback) removeFeedback()
+                else if (wasCommitted) feedback.dismiss(::removeFeedback)
+                else removeFeedback()
+            }
+        }
+        applyPendingDisplayUpdate()
     }
 
     private fun reset() {
@@ -1070,7 +1707,6 @@ class NavigationGestures(
         shortcut = null
         pendingConfirmation = false
         linePressed = false
-        edgeWaiting = false
         if (edge == Edge.BOTTOM && committed) systemUi.setGestureProgress(0f)
         if (edge == Edge.ASSISTANT && assistantProgress > 0f && assistantProgress < 1f) {
             assistantReset = ValueAnimator.ofFloat(assistantProgress, 0f).apply {
@@ -1088,20 +1724,19 @@ class NavigationGestures(
         else if (trackingSwipe) swipe.release(SwipeUpTransition.Destination.APP)
         trackingSwipe = false
         draggingHome = false
-        if (gestureNavigation && (edge == Edge.LEFT || edge == Edge.RIGHT)) {
-            backNavigation?.finish(false)
-            if (committed && feedback.parent != null) feedback.dismiss(::removeFeedback)
-        }
         holding = false
         committed = false
         edge = Edge.NONE
-        if (pendingDisplayUpdate) {
-            if (monitor != null) updateDisplay()
-            else {
-                // Replace fallback edge views after their touch dispatch returns.
-                pendingDisplayUpdate = false
-                main.post { refresh() }
-            }
+        applyPendingDisplayUpdate()
+    }
+
+    private fun applyPendingDisplayUpdate() {
+        if (!pendingDisplayUpdate || edge != Edge.NONE || sideEdge != SideEdge.NONE || padSwipe?.active == true) return
+        if (monitor != null || edgeStubsAttached) {
+            updateDisplay()
+        } else {
+            pendingDisplayUpdate = false
+            main.post { refresh() }
         }
     }
 
@@ -1137,7 +1772,18 @@ class NavigationGestures(
         private const val TAG = "HomeGestures"
         private const val NAV_PANEL = 2024
         private const val EDGE_PANEL = 2027
+        private const val WINDOW_EXTRA_FLAG_DISABLE_FADE_ROTATION_ANIMATION = 0x10000000
+        private const val FLAG_SLIPPERY = 0x20000000
+        private const val INTENT_BALL_READY_WAIT_MS = 150L
         // Matches stock RedirectTimeoutHandler (150 ms) in 8.01.03.1675.
         private const val REDIRECT_TIMEOUT_MS = 150L
+        // Matches stock HyperOS 4 (8.01.03.1675) back-gesture sidebar hold thresholds.
+        private const val SIDEBAR_SPLIT_ENTER_PULL = 0.8f
+        private const val SIDEBAR_SPLIT_EXIT_PULL = 0.72f
+        private const val SIDEBAR_PAUSE_SPEED_PX_MS = 0.1f
+        private const val SIDEBAR_PAUSE_DURATION_MS = 50L
+        private const val SIDEBAR_HOLD_FALLBACK_MS = 600L
+        private const val ACTION_HOLD_FALLBACK_MS = 450L
+        private const val SIDEBAR_HANDOFF_TIMEOUT_MS = 200L
     }
 }
