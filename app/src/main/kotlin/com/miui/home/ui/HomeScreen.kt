@@ -859,7 +859,7 @@ private fun WorkspaceSurface(
             }
         }
 
-        if (presentingLibrary && modalLibrary != null) {
+        if (presentingLibrary) {
             WithIosScene(filteredWallpaper) {
                 IosAppLibraryPage(ui, state, catalog, metrics, presentation = modalLibrary)
             }

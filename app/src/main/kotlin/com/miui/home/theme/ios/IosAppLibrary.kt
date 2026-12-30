@@ -1,6 +1,8 @@
 package com.miui.home.theme.ios
 
 import android.annotation.SuppressLint
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -56,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -89,6 +92,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -377,17 +381,33 @@ internal fun IosAppLibraryPage(
             if (searching) dismissSearch()
         }
     }
-    BackHandler(enabled = ui.menu == null && (expandedPod != null || searching)) {
-        if (expandedPod != null) {
-            expandedPod = null
-        } else {
-            dismissSearch()
+    fun dismissLibraryContent() {
+        when {
+            expandedPod != null -> expandedPod = null
+            searching -> dismissSearch()
+            else -> ui.libraryOverlay = false
+        }
+    }
+    if (ui.appDock == null) {
+        BackHandler(enabled = ui.menu == null && (expandedPod != null || searching)) {
+            dismissLibraryContent()
+        }
+    } else {
+        // The launcher activity is stopped while the modal window owns keyboard focus.
+        val view = LocalView.current
+        val onBack by rememberUpdatedState { dismissLibraryContent() }
+        DisposableEffect(view) {
+            val dispatcher = view.findOnBackInvokedDispatcher()
+            val callback = OnBackInvokedCallback { onBack() }
+            dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
         }
     }
 
-    val onLaunchEntry = remember(ui) {
+    val onLaunchEntry: (AppEntry, android.graphics.Rect?) -> Unit = remember(ui) {
         { entry: AppEntry, bounds: android.graphics.Rect? ->
             ui.activity.launch(entry.item(), bounds)
+            ui.appDock?.close()
         }
     }
     val onExpandPod = remember { { pod: AppLibraryPod -> expandedPod = pod } }
@@ -444,7 +464,7 @@ internal fun IosAppLibraryPage(
             presentation.play(opening, displayed.firstOrNull()?.index ?: 0, displayed.size, state.durationScale)
         }
         Modifier.clickable(interactionSource = null, indication = null) {
-            if (searching) dismissSearch() else ui.libraryOverlay = false
+            dismissLibraryContent()
         }.draggable(
             state = rememberDraggableState { presentation.drag(it, metrics.unit) },
             orientation = Orientation.Horizontal,

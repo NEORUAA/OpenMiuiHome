@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -32,8 +33,11 @@ import com.miui.home.model.AppEntry
 import com.miui.home.model.AppKey
 import com.miui.home.model.Item
 import com.miui.home.recents.PadDockPull
-import com.miui.home.theme.ios.IosAppDockHost
 import com.miui.home.recents.SpringMotion
+import com.miui.home.theme.ios.IosAppDockHost
+import com.miui.home.theme.ios.IosAppLibraryPage
+import com.miui.home.theme.ios.LocalDockLibraryMotion
+import com.miui.home.theme.ios.WithDockLibrary
 import kotlin.math.abs
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
@@ -62,7 +66,6 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
     private var initial = 0f
     private var dragStart = 0L
     private var pendingFolder: Long? = null
-    private var pendingLibrary = false
     var dragging by mutableStateOf<AppKey?>(null)
         private set
 
@@ -77,11 +80,13 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
     }
 
     private fun acceptsPull() = ::pull.isInitialized && lifecycle.currentState != Lifecycle.State.DESTROYED &&
-        dragging == null && !app.overview.value && !app.desktopFocused && app.state.value?.laptop == false &&
+        dragging == null && window?.libraryVisible != true && !app.overview.value && !app.desktopFocused &&
+        app.state.value?.laptop == false &&
         !activity.isFinishing && !activity.isDestroyed
 
-    fun contains(x: Float, y: Float): Boolean {
+    fun contains(x: Float, y: Float, bottomGestureHeight: Float): Boolean {
         if (window == null || following) return false
+        if (window?.libraryVisible == true) return y < metrics.size.height - bottomGestureHeight
         val bounds = metrics.dockPlate(count)
         return x in bounds.left..bounds.right && y in (bounds.top + offset)..(bounds.bottom + offset)
     }
@@ -116,9 +121,10 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
     }
 
     @Composable
-    private fun Content(size: IntSize) {
+    private fun Content(initialSize: IntSize) {
         val state by app.state.collectAsStateWithLifecycle()
         val model = state ?: return
+        var size by remember(initialSize) { mutableStateOf(initialSize) }
         val catalog by app.catalog.collectAsStateWithLifecycle()
         val material by app.widgetMaterials.material.collectAsStateWithLifecycle()
         val mirror by app.mirror.desktop.collectAsStateWithLifecycle()
@@ -130,20 +136,39 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
             metrics = geometry
             count = slots
             floating.geometry = geometry
-            window?.update(geometry, slots, offset)
         }
         val dark = isSystemInDarkTheme()
         val palette = remember(dark) { if (dark) darkColorScheme() else lightColorScheme() }
         MiuixTheme(colors = palette) {
             CompositionLocalProvider(LocalWorkspaceMaterial provides material,
                 LocalHomeInk provides if (dark) Color.White else Color.Black) {
-                Box(Modifier.fillMaxSize().wrapContentHeight(Alignment.Bottom, unbounded = true)
-                    .height((size.height / geometry.density).dp).graphicsLayer { translationY = offset }) {
+                WithDockLibrary(floating, model, catalog, geometry.libraryIcon) {
+                    val library = LocalDockLibraryMotion.current?.takeIf { floating.libraryOverlay || it.visible }
+                    SideEffect {
+                        floating.inAppLibrary = library != null
+                        window?.update(geometry, slots, offset, library = library != null)
+                    }
+                    val host = Modifier.fillMaxSize().onSizeChanged { viewport ->
+                        // A stopped launcher can still report its previous orientation. The library
+                        // receives the full display, while the collapsed Dock only knows its width.
+                        if (geometry.ios && viewport.width != size.width && viewport.width > 0) {
+                            size = if (library != null) viewport else IntSize(viewport.width, size.width)
+                        }
+                    }.wrapContentHeight(Alignment.Bottom, unbounded = true)
+                        .height((size.height / geometry.density).dp)
                     if (geometry.ios) {
-                        IosAppDockHost(geometry, dark) {
+                        Box(host) {
+                            IosAppDockHost(geometry, dark, { offset }, library, libraryContent = { motion ->
+                                IosAppLibraryPage(floating, model, catalog, geometry, presentation = motion)
+                            }) {
+                                Hotseat(floating, model, catalog, geometry, null)
+                            }
+                        }
+                    } else {
+                        Box(host.graphicsLayer { translationY = offset }) {
                             Hotseat(floating, model, catalog, geometry, null)
                         }
-                    } else Hotseat(floating, model, catalog, geometry, null)
+                    }
                 }
             }
         }
@@ -164,6 +189,10 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
 
     fun hide() {
         if (window == null) return
+        if (window?.libraryVisible == true) {
+            floating.libraryOverlay = false
+            return
+        }
         following = false
         animateTo(pull.hidden, springOut)
     }
@@ -220,8 +249,9 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
     }
 
     fun openLibrary() {
-        pendingLibrary = true
-        showDesktop()
+        if (window != null && metrics.libraryIcon && !following) {
+            floating.libraryOverlay = true
+        }
     }
 
     private fun showDesktop() {
@@ -242,13 +272,6 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
 
     fun onHome() {
         if (!following) close()
-        if (pendingLibrary) {
-            pendingLibrary = false
-            if (metrics.libraryIcon) {
-                desktop.homePressed()
-                desktop.libraryOverlay = true
-            }
-        }
         pendingFolder?.let { id ->
             pendingFolder = null
             if (app.state.value?.workspace?.items?.any { it.id == id && it.isFolder && it.inDock } == true) {
@@ -259,6 +282,8 @@ internal class AppDock(private val desktop: Interactions) : LifecycleOwner, Chor
 
     fun close() {
         val active = window ?: return
+        floating.libraryOverlay = false
+        floating.inAppLibrary = false
         dragging = null
         window = null
         following = false

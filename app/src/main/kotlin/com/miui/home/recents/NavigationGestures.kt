@@ -592,7 +592,7 @@ class NavigationGestures(
             if (switcher.tracking) switcher.cancel()
             reset()
             val dock = service.home.appDock
-            if (dock?.contains(x, y) == true) return false
+            if (dock?.contains(x, y, bottomGestureHeight) == true) return false
             edge = begin(x, y)
             if (edge != Edge.BOTTOM) dock?.hide()
             if (edge != Edge.BOTTOM) switcher.resetHistory()

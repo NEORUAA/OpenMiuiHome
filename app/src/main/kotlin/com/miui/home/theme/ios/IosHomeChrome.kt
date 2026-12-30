@@ -154,7 +154,6 @@ internal fun IosHomeGestureBar(window: Window) {
 @Composable
 internal fun IosDockPlatter(
     metrics: Geometry,
-    inApp: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val ios = metrics.iosMetrics ?: return
@@ -163,7 +162,7 @@ internal fun IosDockPlatter(
     IosDesktopGlass(
         modifier = modifier.at(ios.dockRect, metrics),
         shape = dockShape,
-        kind = if (inApp) IosGlass.AppDock else IosGlass.Dock,
+        kind = IosGlass.Dock,
     )
 }
 

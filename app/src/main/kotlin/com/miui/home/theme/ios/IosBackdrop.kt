@@ -23,6 +23,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -71,6 +73,7 @@ import io.github.neoruaa.glasmio.glass.render.BackdropLuminance
 import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberStaticLayerBackdrop
@@ -88,13 +91,15 @@ import kotlin.math.roundToInt
 /** True when the active launcher surface is rendering with the Glasmio iOS 27.2 theme. */
 internal val LocalIosAppearance = staticCompositionLocalOf { false }
 
-internal enum class IosGlass { Dock, AppDock, Search, Folder, Library, Widget, CloseBox }
+private val LocalAppWindow = staticCompositionLocalOf { false }
+
+internal enum class IosGlass { Dock, Search, Folder, Library, Widget, CloseBox }
 
 /** UIView+SBH uses the medium dock variant only for the platter, and automatic size for the pill. */
 internal data class IosGlassOptics(val radius: Float, val height: Float, val amount: Float, val opacity: Float)
 
 internal fun IosGlass.optics(extent: Float, dark: Boolean): IosGlassOptics = when (this) {
-    IosGlass.Dock, IosGlass.AppDock -> IosGlassOptics(.75f, 20f, 60f, .2f)
+    IosGlass.Dock -> IosGlassOptics(.75f, 20f, 60f, .2f)
     IosGlass.Search -> IosGlassOptics(.75f, min(20f, extent * .2f), min(60f, extent * if (dark) .44f else .4f), .2f)
     IosGlass.Widget -> IosGlassOptics(1f, 20f, 60f, 0f)
     IosGlass.CloseBox -> IosGlassOptics(.75f, 0f, 0f, 0f)
@@ -102,7 +107,7 @@ internal fun IosGlass.optics(extent: Float, dark: Boolean): IosGlassOptics = whe
 }
 
 /** Convert the Glasmio Clear face to the measured glassBackground luminance and chroma endpoints. */
-private fun IosGlass.face(dark: Boolean, expanded: Float): ColorFilter {
+private fun IosGlass.face(dark: Boolean, expanded: Float, appWindow: Boolean): ColorFilter {
     fun matrix(black: Float, white: Float, saturation: Float, fill: Float = 0f): ColorFilter {
         val gain = 1f - fill
         val luma = (white - black) / (1.08f - .125f)
@@ -113,7 +118,7 @@ private fun IosGlass.face(dark: Boolean, expanded: Float): ColorFilter {
         val b = .0722f * delta
         val bias = 255f * (black - .125f * luma) * gain
         // The foreground window only owns the optical overlay. Its live image is below it.
-        val coverage = if (this == IosGlass.AppDock) black else 1f
+        val coverage = if (appWindow) black else 1f
         return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
             r + chroma, g, b, 0f, bias,
             r, g + chroma, b, 0f, bias,
@@ -122,7 +127,7 @@ private fun IosGlass.face(dark: Boolean, expanded: Float): ColorFilter {
         )))
     }
     return when (this) {
-        IosGlass.Dock, IosGlass.AppDock, IosGlass.Search ->
+        IosGlass.Dock, IosGlass.Search ->
             if (dark) matrix(.075f, 1f, 1.06f, .1f) else matrix(.125f, 1.03f, 1.05f)
         IosGlass.Folder -> matrix(.12f + .005f * expanded, .97f + .11f * expanded, 1.06f)
         IosGlass.Library -> matrix(.12f, .97f, 1.06f)
@@ -149,8 +154,9 @@ internal fun IosDesktopGlass(
 ) {
     val backdrop = LocalGlassBackdrop.current
     val dark = GlasmioTheme.colors.isDark
-    val layer = remember(backdrop, shape, kind, dark, expanded, luminance) {
-        val face = kind.face(dark, expanded)
+    val appWindow = LocalAppWindow.current
+    val layer = remember(backdrop, shape, kind, dark, expanded, luminance, appWindow) {
+        val face = kind.face(dark, expanded, appWindow)
         Modifier.drawBackdrop(
             backdrop = backdrop,
             luminanceState = luminance,
@@ -218,34 +224,54 @@ internal val LocalIosPillLuminance = compositionLocalOf<BackdropLuminance?> { nu
  * and the local platter supplies Glasmio's lens and accessory views with a common source. */
 @SuppressLint("RestrictedApi")
 @Composable
-internal fun IosAppDockHost(metrics: Geometry, dark: Boolean, content: @Composable () -> Unit) {
+internal fun IosAppDockHost(
+    metrics: Geometry,
+    dark: Boolean,
+    offsetY: () -> Float,
+    library: IosLibraryMotion?,
+    libraryContent: @Composable (IosLibraryMotion) -> Unit,
+    content: @Composable () -> Unit,
+) {
     val dock = requireNotNull(metrics.iosMetrics?.floatingDock)
     val radius = (dock.radius / metrics.density).dp
     val shape = remember(radius) { ContinuousRoundedRectangle(radius) }
     val backdrop = rememberLayerBackdrop()
     val appearance = remember { GlassAppearance(liquidGlassEnabled = true, adaptiveColorScheme = false) }
     GlasmioTheme(isDark = dark, appearance = appearance) {
-        GlasmioBackdropProvider(backdrop) {
-            Box(Modifier.fillMaxSize()) {
-                if (!dock.empty) {
-                    // SBFloatingDockPlatterView scales its outer shadow with the fitted icon list.
-                    Box(Modifier.at(dock.rect, metrics).dropShadow(shape) {
-                        this.radius = dock.shadowRadius
-                        offset = Offset(0f, dock.shadowOffset)
-                        color = Color.Black
-                        alpha = .15f
-                    }) {
-                        WallpaperBlurLayer(24.dp, radius, Modifier.matchParentSize())
-                        val tint = if (dark) Color(0x42373739) else Color(0x2897979D)
-                        Spacer(Modifier.matchParentSize().layerBackdrop(backdrop)
-                            .trackBackdropPosition(backdrop).background(tint, shape))
+        CompositionLocalProvider(
+            LocalIosAppearance provides true,
+            LocalArtworkHighlights provides remember { ArtworkHighlights() },
+            LocalAppWindow provides true,
+        ) {
+            if (library != null) {
+                WallpaperBlurLayer(0.dp, Modifier.fillMaxSize()) { 30f * library.background }
+                Spacer(Modifier.fillMaxSize().drawBehind {
+                    drawRect(Color.Black, alpha = .25f * library.background)
+                })
+            }
+            GlasmioBackdropProvider(backdrop) {
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    translationY = offsetY() + dock.hiddenTranslation * (library?.dock ?: 0f)
+                }) {
+                    if (!dock.empty) {
+                        Box(Modifier.at(dock.rect, metrics).dropShadow(shape) {
+                            this.radius = dock.shadowRadius
+                            offset = Offset(0f, dock.shadowOffset)
+                            color = Color.Black
+                            alpha = .15f
+                        }) {
+                            WallpaperBlurLayer(24.dp, radius, Modifier.matchParentSize())
+                            val tint = if (dark) Color(0x42373739) else Color(0x2897979D)
+                            Spacer(Modifier.matchParentSize().layerBackdrop(backdrop)
+                                .trackBackdropPosition(backdrop).background(tint, shape))
+                        }
                     }
+                    content()
                 }
-                CompositionLocalProvider(
-                    LocalIosAppearance provides true,
-                    LocalArtworkHighlights provides remember { ArtworkHighlights() },
-                    content = content,
-                )
+            }
+            if (library != null) {
+                // Only the highlights and Clear tint are local. The compositor supplies the live task.
+                GlasmioBackdropProvider(rememberCanvasBackdrop(Color.White)) { libraryContent(library) }
             }
         }
     }
