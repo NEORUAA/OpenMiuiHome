@@ -599,10 +599,10 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             repository.snapshot(task, captureRunning = capture)?.let { preview = it }
         }
     }
-    var coordinates by remember(task.id) { mutableStateOf<LayoutCoordinates?>(null) }
+    val coordinatesRef = remember(task.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val rotation = LocalOverviewRotation.current
     fun cardBounds(): Rect? {
-        val position = coordinates?.takeIf { it.isAttached } ?: return null
+        val position = coordinatesRef[0]?.takeIf { it.isAttached } ?: return null
         return position.findRootCoordinates().localBoundingBoxOf(position, clipBounds = false)
     }
     fun menuBounds(): Rect? {
@@ -838,7 +838,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                 }
             }
         } else Modifier
-        val image = Modifier.fillMaxWidth().height(height).onPlaced { coordinates = it }.then(shadow).graphicsLayer {
+        val image = Modifier.fillMaxWidth().height(height).onPlaced { coordinatesRef[0] = it }.then(shadow).graphicsLayer {
             alpha = when {
                 home.transitions.motion.openingTask == task.id -> 0f
                 iosCard && running -> (((motion.drag?.settling ?: 1f) - .92f) * 12.5f).coerceIn(0f, 1f)

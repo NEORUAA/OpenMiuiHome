@@ -84,6 +84,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -586,7 +587,7 @@ internal fun IosAppLibraryPage(
                     onLaunch = onLaunchEntry,
                     modifier = Modifier.align(Alignment.TopCenter)
                         .then(if (pad) Modifier.width(556.dp) else Modifier)
-                        .fillMaxSize().imePadding().graphicsLayer {
+                        .fillMaxSize().graphicsLayer {
                         alpha = ((searchProgress.value - .3f) / .7f).coerceIn(0f, 1f)
                     },
                 )
@@ -664,41 +665,65 @@ internal fun IosAppLibraryPage(
 }
 
 // homeScreenOverlayLibrarySearch inherits the zoom and blur from homeScreenOverlay.
-private fun Modifier.librarySearchBackdrop(progress: State<Float>) = clearAndSetSemantics {}
-    .graphicsLayer {
-        val weight = progress.value
-        scaleX = 1f + .05f * weight
-        scaleY = scaleX
-    }
-    .iosSceneBlur(radius = { 30f * progress.value }, filter = {
-        val bias = -.025f * progress.value * 255f
-        ColorFilter.colorMatrix(ColorMatrix().apply {
-            this[0, 4] = bias
-            this[1, 4] = bias
-            this[2, 4] = bias
-        })
-    })
+// Apply the 1.0->1.05 zoom on the blurred output rather than scaling the pod grid's own
+// LayoutCoordinates so stationary pod cards retain their static glass caches throughout search.
+private fun Modifier.librarySearchBackdrop(progress: State<Float>): Modifier {
+    val matrix = ColorMatrix()
+    var lastBias = Float.NaN
+    var lastFilter: ColorFilter? = null
+    return clearAndSetSemantics {}
+        .graphicsLayer {}
+        .iosSceneBlur(
+            radius = { 30f * progress.value },
+            filter = {
+                val p = progress.value
+                if (p < 0.01f) null else {
+                    val bias = (-.025f * p * 255f * 4f).roundToInt() * 0.25f
+                    if (bias != lastBias || lastFilter == null) {
+                        lastBias = bias
+                        matrix[0, 4] = bias
+                        matrix[1, 4] = bias
+                        matrix[2, 4] = bias
+                        lastFilter = ColorFilter.colorMatrix(matrix)
+                    }
+                    lastFilter
+                }
+            },
+            outputScale = { 1f + .05f * progress.value },
+        )
+}
 
-/** Replace the scrolled header with its feathered pixels. Keep source alpha intact. */
+/** Replace the scrolled header with its feathered pixels. Keep source alpha intact.
+ * Matches Glasmio's ProgressiveBackdropBlur 0.5x sampling scale (8x fewer shader taps). */
 private fun Modifier.libraryHeaderBlur(height: Dp, searching: Boolean) = drawWithCache {
     val band = IntSize(size.width.roundToInt(), minOf(height.roundToPx(), size.height.roundToInt()))
+    val reduced = IntSize((band.width * 0.5f).roundToInt().coerceAtLeast(1), (band.height * 0.5f).roundToInt().coerceAtLeast(1))
+    val sx = reduced.width.toFloat() / band.width.coerceAtLeast(1)
+    val sy = reduced.height.toFloat() / band.height.coerceAtLeast(1)
     val content = obtainGraphicsLayer()
     val header = obtainGraphicsLayer().apply {
+        clip = true
         renderEffect = createProgressiveBackdropBlurRenderEffect(
-            size = Size(band.width.toFloat(), band.height.toFloat()),
-            maxRadius = 8.dp.toPx(),
+            size = Size(reduced.width.toFloat(), reduced.height.toFloat()),
+            maxRadius = 8.dp.toPx() * sy,
             // SBFFeatherBlurView recipes 1 and 3 use different mask ramps.
             startYFraction = if (searching) .88f else .73f,
         )
     }
     onDrawWithContent {
         content.record { this@onDrawWithContent.drawContent() }
-        header.record(size = band) { drawLayer(content) }
+        header.record(size = reduced) {
+            scale(sx, sy, Offset.Zero) { drawLayer(content) }
+        }
         val edge = band.height.toFloat()
-        clipRect(bottom = edge) { drawLayer(header) }
+        clipRect(bottom = edge) {
+            scale(1f / sx, 1f / sy, Offset.Zero) { drawLayer(header) }
+        }
         clipRect(top = edge) { drawLayer(content) }
     }
 }
+
+private val LibrarySearchBarShape = ContinuousRoundedRectangle(24.dp)
 
 @Composable
 private fun IosAppLibrarySearchBar(
@@ -713,11 +738,10 @@ private fun IosAppLibrarySearchBar(
     LaunchedEffect(searching) {
         if (searching) requester.requestFocus()
     }
-    val progress by transition
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         IosDesktopGlass(
             modifier = Modifier.weight(1f).height(48.dp),
-            shape = ContinuousRoundedRectangle(24.dp),
+            shape = LibrarySearchBarShape,
             kind = IosGlass.Library,
             onClick = if (searching) null else onActivate,
         ) {
@@ -731,7 +755,7 @@ private fun IosAppLibrarySearchBar(
                         fontSize = 20.sp,
                         maxLines = 1,
                         modifier = Modifier.graphicsLayer {
-                            alpha = if (searching && field.text.isNotEmpty()) 0f else 1f - .4f * progress
+                            alpha = if (searching && field.text.isNotEmpty()) 0f else 1f - .4f * transition.value
                         },
                     )
                 }
@@ -758,7 +782,7 @@ private fun IosAppLibrarySearchBar(
                 val width = constraints.maxWidth
                 val height = constraints.maxHeight
                 layout(width, height) {
-                    val x = ((width - hint.width) * .5f * (1f - progress)).roundToInt()
+                    val x = ((width - hint.width) * .5f * (1f - transition.value)).roundToInt()
                     hint.placeRelative(x, (height - hint.height) / 2)
                     editor?.placeRelative(x, (height - editor.height) / 2)
                 }
@@ -771,10 +795,10 @@ private fun IosAppLibrarySearchBar(
             maxLines = 1,
             modifier = Modifier.layout { measurable, constraints ->
                 val button = measurable.measure(constraints)
-                layout((button.width * progress).roundToInt(), button.height) {
+                layout((button.width * transition.value).roundToInt(), button.height) {
                     button.placeRelative(0, 0)
                 }
-            }.graphicsLayer { alpha = progress }
+            }.graphicsLayer { alpha = transition.value }
                 .clickable(enabled = searching, interactionSource = null, indication = null, onClick = onCancel)
                 .padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
         )
@@ -873,6 +897,8 @@ private fun IosCategoryPodCard(
                 },
             shape = podShape,
             kind = IosGlass.Library,
+            clipForeground = false,
+            preblurred = ui.inAppLibrary,
             onClick = expandThis.takeIf { interactive },
         ) {
             Column(
@@ -962,19 +988,21 @@ private fun PodAppSlot(
         Spacer(Modifier.size(size))
         return
     }
-    var bounds by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+    val boundsRef = remember(entry.key) { arrayOfNulls<android.graphics.Rect>(1) }
+    val sourceRef = remember(entry.key) { arrayOfNulls<DragSource>(1) }
     Box(
         modifier = Modifier
             .size(size)
             .onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
                 onPositioned(b)
-                bounds = android.graphics.Rect(
+                boundsRef[0] = android.graphics.Rect(
                     b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt(),
                 )
+                sourceRef[0]?.bounds = b
             }
-            .libraryIcon(ui, entry) { bounds }
-            .then(if (ui != null) Modifier.pressScale { onLaunch(entry, bounds) } else Modifier),
+            .libraryIcon(ui, entry, sourceRef) { boundsRef[0] }
+            .then(if (ui != null) Modifier.pressScale { onLaunch(entry, boundsRef[0]) } else Modifier),
     ) {
         AppIcon(entry = entry, size = size, badge = badgeFor(entry))
     }
@@ -1112,7 +1140,8 @@ private fun IosExpandedPodSurface(
                     delay(iosPodIconDelay(opening, delays[index]))
                     flight.animateTo(if (opening) 1f else 0f, spring(1f, 246.74f, .0002f))
                 }
-                var bounds by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+                val boundsRef = remember(entry.key) { arrayOfNulls<android.graphics.Rect>(1) }
+                val sourceRef = remember(entry.key) { arrayOfNulls<DragSource>(1) }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxWidth().height(rowHeight).graphicsLayer {
@@ -1127,11 +1156,14 @@ private fun IosExpandedPodSurface(
                         transformOrigin = TransformOrigin(.5f, icon * .5f / size.height.coerceAtLeast(1f))
                         if (slot == null) outsets = iosLabelOutsets
                         alpha = if (slot == null) p else 1f
-                    }.libraryIcon(ui.takeIf { opening }, entry) { bounds }
-                        .pressScale { if (opening) onLaunch(entry, bounds) },
+                    }.libraryIcon(ui.takeIf { opening }, entry, sourceRef) { boundsRef[0] }
+                        .pressScale { if (opening) onLaunch(entry, boundsRef[0]) },
                 ) {
-                    AppIcon(entry, side, Modifier.onGloballyPositioned { bounds = it.boundsInRoot().androidBounds() },
-                        badge = badgeFor(entry))
+                    AppIcon(entry, side, Modifier.onGloballyPositioned {
+                        val b = it.boundsInRoot()
+                        boundsRef[0] = b.androidBounds()
+                        sourceRef[0]?.bounds = b
+                    }, badge = badgeFor(entry))
                     Spacer(Modifier.height((metrics.labelGap / density).dp))
                     IconLabel(entry.title, metrics.text, Modifier.graphicsLayer {
                         outsets = iosLabelOutsets
@@ -1175,9 +1207,12 @@ private fun IosAppLibraryAlphabeticalList(
             items(results, key = { it.key.key }) { entry ->
                 IosAppResult(entry, badgeFor(entry), onLaunch, ui, enabled = ui != null)
             }
+            item(key = "ime_clearance") {
+                Spacer(Modifier.fillMaxWidth().imePadding())
+            }
         }
         if (sections.size > 1 && query.isEmpty()) {
-            Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(top = topPadding, bottom = 8.dp),
+            Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().imePadding().padding(top = topPadding, bottom = 8.dp),
                 contentAlignment = Alignment.Center) {
                 GlasmioSectionIndex(
                     sections = sections,
@@ -1200,11 +1235,12 @@ internal fun IosAppResult(
     library: Interactions? = null,
     enabled: Boolean = true,
 ) {
-    var iconRect by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
+    val iconRectRef = remember(entry.key) { arrayOfNulls<android.graphics.Rect>(1) }
+    val sourceRef = remember(entry.key) { arrayOfNulls<DragSource>(1) }
     Row(
         Modifier.fillMaxWidth().height(72.dp)
-            .libraryIcon(library, entry) { iconRect }
-            .clickable(enabled = enabled) { onLaunch(entry, iconRect) }
+            .libraryIcon(library, entry, sourceRef) { iconRectRef[0] }
+            .clickable(enabled = enabled) { onLaunch(entry, iconRectRef[0]) }
             .drawBehind {
                 val y = size.height - .5f
                 drawLine(Color.White.copy(.22f), Offset(64.dp.toPx(), y), Offset(size.width, y))
@@ -1212,22 +1248,37 @@ internal fun IosAppResult(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        AppIcon(entry, 48.dp, Modifier.onGloballyPositioned { iconRect = it.boundsInRoot().androidBounds() }, badge = badge)
+        AppIcon(entry, 48.dp, Modifier.onGloballyPositioned {
+            val b = it.boundsInRoot()
+            iconRectRef[0] = b.androidBounds()
+            sourceRef[0]?.bounds = b
+        }, badge = badge)
         Text(entry.title, color = Color.White, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f))
     }
 }
 
 @Composable
-private fun Modifier.libraryIcon(ui: Interactions?, entry: AppEntry, icon: () -> android.graphics.Rect?): Modifier {
-    if (ui == null) return this
+private fun Modifier.libraryIcon(
+    ui: Interactions?,
+    entry: AppEntry,
+    sourceRef: Array<DragSource?>,
+    icon: () -> android.graphics.Rect?,
+): Modifier {
+    if (ui == null) {
+        sourceRef[0] = null
+        return this
+    }
     val source = remember(entry) { DragSource(entry) }
+    sourceRef[0] = source
     val rect = icon()
+    if (rect != null && source.bounds.isEmpty) {
+        source.bounds = Rect(rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat())
+    }
     DisposableEffect(ui, source) {
         ui.externalIcons.add(source)
         onDispose { ui.externalIcons.remove(source) }
     }
-    if (rect != null) source.bounds = Rect(rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat())
     val hit = onGloballyPositioned { source.hitArea = it.boundsInRoot() }.semantics {
         onLongClick { ui.showDrawerMenu(source); true }
     }

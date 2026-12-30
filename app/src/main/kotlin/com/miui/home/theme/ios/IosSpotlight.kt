@@ -457,10 +457,12 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
         result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             ?.let { field.setTextAndPlaceCursorAtEnd(it) }
     }
-    val speechIntent = remember(ui) {
-        android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .takeIf { it.resolveActivity(ui.activity.packageManager) != null }
+    val speechIntent by produceState<android.content.Intent?>(null, ui) {
+        value = withContext(Dispatchers.IO) {
+            android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .takeIf { it.resolveActivity(ui.activity.packageManager) != null }
+        }
     }
     LaunchedEffect(active) {
         if (active) {
@@ -520,10 +522,10 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
                             for (row in results.take(if (expanded) 8 else 4).chunked(4)) {
                                 Row(Modifier.fillMaxWidth()) {
                                     for (entry in row) {
-                                        var bounds by remember(entry.key) { mutableStateOf<android.graphics.Rect?>(null) }
-                                        Column(Modifier.weight(1f).pressScale { launch(entry, bounds) },
+                                        val boundsRef = remember(entry.key) { arrayOfNulls<android.graphics.Rect>(1) }
+                                        Column(Modifier.weight(1f).pressScale { launch(entry, boundsRef[0]) },
                                             horizontalAlignment = Alignment.CenterHorizontally) {
-                                            AppIcon(entry, iconSize, Modifier.onGloballyPositioned { bounds = it.boundsInRoot().androidBounds() })
+                                            AppIcon(entry, iconSize, Modifier.onGloballyPositioned { boundsRef[0] = it.boundsInRoot().androidBounds() })
                                             Spacer(Modifier.height(4.dp))
                                             IconLabel(entry.title, metrics.text, color = Color.White)
                                         }
@@ -543,6 +545,11 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
             } else {
                 items(results, key = { it.key.key }) { entry ->
                     IosAppResult(entry, 0, ::launch)
+                }
+            }
+            if (!metrics.tablet) {
+                item(key = "ime_clearance") {
+                    Spacer(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().height(56.dp))
                 }
             }
         }
@@ -569,13 +576,14 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
                     },
                 )
             }
+            val speech = speechIntent
             if (field.text.isNotEmpty()) {
                 SfIcon("xmark.circle.fill", stringResource(R.string.clear),
                     modifier = Modifier.clickable(enabled = active) { field.clearText() }, size = 20.dp, tint = ink.copy(.85f))
-            } else if (speechIntent != null) {
+            } else if (speech != null) {
                 SfIcon("mic", stringResource(R.string.gadget_voice_search), size = 19.dp, tint = ink,
                     modifier = Modifier.clickable(enabled = active) {
-                        runCatching { voice.launch(speechIntent) }.onFailure { ui.home.toast(R.string.not_available) }
+                        runCatching { voice.launch(speech) }.onFailure { ui.home.toast(R.string.not_available) }
                     })
             }
         }
@@ -594,13 +602,14 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
             )
             return@Box
         }
-        Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()
-            .padding(top = (metrics.status / metrics.density + 9f).dp, bottom = 8.dp)) {
-            resultsView(Modifier.weight(1f).graphicsLayer {
+        // Keep the results layer at full viewport height across IME transitions so fractional
+        // motion.content alpha never reallocates a fresh 1224xH offscreen VkImage each IME frame.
+        Box(Modifier.fillMaxSize()
+            .padding(top = (metrics.status / metrics.density + 9f).dp)) {
+            resultsView(Modifier.fillMaxSize().graphicsLayer {
                 alpha = motion.content
                 translationY = motion.contentOffset * metrics.unit
             })
-            Spacer(Modifier.height(48.dp))
         }
         val pill = if (hasPill) motion.pillSize else IntSize.Zero
         val bar = searchBarSize(metrics.size, metrics.unit)
@@ -624,10 +633,12 @@ internal fun IosSpotlight(ui: Interactions, state: HomeState, catalog: Catalog, 
     }
 }
 
+private val SuggestionContainerShape = ContinuousRoundedRectangle(32.dp)
+
 @Composable
 private fun SuggestionContainer(tablet: Boolean, content: @Composable () -> Unit) {
     if (tablet) content()
-    else IosDesktopGlass(Modifier.fillMaxWidth(), ContinuousRoundedRectangle(32.dp), IosGlass.Library) { content() }
+    else IosDesktopGlass(Modifier.fillMaxWidth(), SuggestionContainerShape, IosGlass.Library) { content() }
 }
 
 /** SPUIPlatterContainerViewController sizes the glass to the navigation bar plus visible results. */
