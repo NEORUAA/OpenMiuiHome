@@ -1660,35 +1660,38 @@ class WorkspaceTest {
     }
 
     @Test
-    fun gestureDelayBoundsKeepImeBottomButtonsClear() {
-        assertEquals(75f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = false), 0.01f)
-        assertEquals(61.5f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = true), 0.01f)
+    fun gestureDelayBoundsMatchStockHeightsAndRotations() {
+        // HyperOS 4 (8.01.03.1675) GestureTouchableRegion::update_region_inner heights.
+        assertEquals(87f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = false), 0.01f)
+        assertEquals(75f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = false, tablet = true), 0.01f)
+        assertEquals(60f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = false, splitScreen = true), 0.01f)
+        assertEquals(63f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = true, landscape = false), 0.01f)
+        assertEquals(39f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = true, landscape = true), 0.01f)
 
-        val bounds = com.miui.home.recents.gestureDelayBounds(
-            displayWidth = 1200,
-            displayHeight = 2670,
-            density = 3f,
-            navBarBottomPx = 60f,
-            lineWidthPx = 396f,
-            lineHidden = false,
-        )!!
-        assertEquals(384f, bounds[0], 0.01f)
-        assertEquals(2610f, bounds[1], 0.01f)
-        assertEquals(816f, bounds[2], 0.01f)
-        assertEquals(2670f, bounds[3], 0.01f)
-        // Left (78..246) and right (954..1122) MIUI IME bottom buttons stay outside the delay rect.
-        assertTrue(246f < bounds[0])
-        assertTrue(954f > bounds[2])
+        // Portrait (rotation 0): full-width bottom strip in natural display coordinates.
+        val rot0 = com.miui.home.recents.gestureDelayBounds(1200, 2670, android.view.Surface.ROTATION_0, 87f)!!
+        assertEquals(listOf(0f, 2583f, 1200f, 2670f), rot0.toList())
 
-        assertNull(
-            com.miui.home.recents.gestureDelayBounds(
-                displayWidth = 1200,
-                displayHeight = 2670,
-                density = 3f,
-                navBarBottomPx = 60f,
-                lineWidthPx = 396f,
-                lineHidden = true,
-            )
-        )
+        // Landscape 90° CCW (rotation 1): user's bottom maps to natural left edge [0..h, 0..naturalH].
+        val rot90 = com.miui.home.recents.gestureDelayBounds(2670, 1200, android.view.Surface.ROTATION_90, 87f)!!
+        assertEquals(listOf(0f, 0f, 87f, 2670f), rot90.toList())
+
+        // Upside-down (rotation 2): user's bottom maps to natural top edge [0..naturalW, 0..h].
+        val rot180 = com.miui.home.recents.gestureDelayBounds(1200, 2670, android.view.Surface.ROTATION_180, 87f)!!
+        assertEquals(listOf(0f, 0f, 1200f, 87f), rot180.toList())
+
+        // Landscape 270° (rotation 3): user's bottom maps to natural right edge [naturalW-h..naturalW, 0..naturalH].
+        val rot270 = com.miui.home.recents.gestureDelayBounds(2670, 1200, android.view.Surface.ROTATION_270, 39f)!!
+        assertEquals(listOf(1161f, 0f, 1200f, 2670f), rot270.toList())
+
+        // Landscape-native tablet (2880x1800 at rotation 0, rotated to portrait 1800x2880 at rotation 90).
+        val padRot0 = com.miui.home.recents.gestureDelayBounds(2880, 1800, android.view.Surface.ROTATION_0, 62.5f)!!
+        assertEquals(listOf(0f, 1737.5f, 2880f, 1800f), padRot0.toList())
+        val padRot90 = com.miui.home.recents.gestureDelayBounds(1800, 2880, android.view.Surface.ROTATION_90, 62.5f)!!
+        assertEquals(listOf(0f, 0f, 62.5f, 1800f), padRot90.toList())
+
+        // Degenerate bounds return null.
+        assertNull(com.miui.home.recents.gestureDelayBounds(0, 2670, android.view.Surface.ROTATION_0, 87f))
+        assertNull(com.miui.home.recents.gestureDelayBounds(1200, 2670, android.view.Surface.ROTATION_0, 0f))
     }
 }
