@@ -340,7 +340,7 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val wid
             var layer: SurfaceControl? = null
             return runCatching {
                 val scaled = if (widget == null) {
-                    val ios = app.state.value?.iosAppearance == true
+                    val ios = app.state.value?.iosHome == true
                     val corner = if (ios) IOS_ICON_CORNER_RATIO else ICON_BLOOM_RADIUS
                     surfaceIcon(bitmap, side, !ios && app.widgetMaterials.material.value.glass, corner)
                 } else bitmap

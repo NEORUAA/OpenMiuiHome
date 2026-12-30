@@ -852,6 +852,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             onDragStart = {
                 startDrag()
                 rawOffset = displacement
+                lastMove = SystemClock.uptimeMillis()
             },
             onDragCancel = { restore() },
             onDragEnd = {
@@ -891,7 +892,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         spring(1f, IOS_DECK_KILL_STIFFNESS),
         label = "Card title visibility",
     ) else null
-    val touchScale by animateFloatAsState(
+    val touchScale = if (iosCard) animateFloatAsState(
         targetValue = when {
             !highlighted -> 1f
             layout.iosGrid -> IOS_GRID_TOUCH_SCALE
@@ -899,13 +900,12 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         },
         animationSpec = spring(IOS_DECK_TOUCH_DAMPING, IOS_DECK_TOUCH_STIFFNESS),
         label = "IosCardTouchScale",
-    )
-    Column(card.graphicsLayer {
-        if (iosCard) {
-            scaleX = touchScale
-            scaleY = touchScale
-        }
-    }) {
+    ) else null
+    val cardLayer = if (touchScale != null) card.graphicsLayer {
+        scaleX = touchScale.value
+        scaleY = touchScale.value
+    } else card
+    Column(cardLayer) {
         val tablet = layout.pad != null
         val headerHeight = with(LocalDensity.current) { layout.header.toDp() }
         val iconSize = when {

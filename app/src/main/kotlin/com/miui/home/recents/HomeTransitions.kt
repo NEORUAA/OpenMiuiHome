@@ -471,10 +471,9 @@ class HomeTransitions(private val app: HomeApplication) {
                 target = window
                 desktop = home
                 active[token] = this
-                val ios = app.state.value?.iosAppearance == true
-                val iconCenterX = (icon?.exactCenterX() ?: homeScreen.exactCenterX()) / homeScreen.width().coerceAtLeast(1)
+                val ios = app.state.value?.iosHome == true
                 val iconCenterY = (icon?.exactCenterY() ?: homeScreen.exactCenterY()) / homeScreen.height().coerceAtLeast(1)
-                val spring = TransitionMotion(opening, iconCenterY, ios = ios, relativeX = iconCenterX, fromTask = fromTask)
+                val spring = TransitionMotion(opening, iconCenterY, ios = ios, fromTask = fromTask)
                 val speed = app.state.value?.durationScale ?: 1f
                 val tx = SurfaceControl.Transaction()
                 transaction = tx
@@ -575,7 +574,7 @@ class HomeTransitions(private val app: HomeApplication) {
                 val local = destinationIcon?.translated(homeFrame.pose, inverse = true) ?: homeFrame.pose
                 motion.finishIcon(this, homeFrame.copy(pose = local), rotation?.toHome(icon) ?: icon,
                     rotation?.homeScreen ?: window.bounds, destinationIcon,
-                    app.state.value?.durationScale ?: 1f, ios = app.state.value?.iosAppearance == true)
+                    app.state.value?.durationScale ?: 1f, ios = app.state.value?.iosHome == true)
             }
             if (window != null && tx != null) runCatching {
                 val leash = window.leash

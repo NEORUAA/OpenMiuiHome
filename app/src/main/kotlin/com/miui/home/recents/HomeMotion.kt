@@ -117,6 +117,7 @@ class HomeMotion {
 
     private val layers = mutableStateListOf<Layer>()
     private var driver: Any? = null
+    private var autoDriverToken: Any? = null
     private var scene = WorkspaceSpring(0f, false)
     private var frameTime = 0L
     private var speed = 1f
@@ -147,8 +148,9 @@ class HomeMotion {
         }
     }
 
-    internal fun driveWorkspace() {
+    internal fun driveWorkspace(token: Any) {
         if (driver === settleFrames) Choreographer.getInstance().removeFrameCallback(settleFrames)
+        autoDriverToken = token
         if (driver !== autoFrames) {
             driver = autoFrames
             Choreographer.getInstance().postFrameCallback(autoFrames)
@@ -165,7 +167,10 @@ class HomeMotion {
         fromTask: Boolean = false, overview: Boolean = false, ios: Boolean = false) {
         val now = System.nanoTime()
         if (driver === settleFrames) Choreographer.getInstance().removeFrameCallback(settleFrames)
-        if (driver === autoFrames) Choreographer.getInstance().removeFrameCallback(autoFrames)
+        if (driver === autoFrames) {
+            Choreographer.getInstance().removeFrameCallback(autoFrames)
+            autoDriverToken = null
+        }
         if (driver == null) {
             scene = WorkspaceSpring(source.blur, fromTask, ios)
             frameTime = now
@@ -268,22 +273,27 @@ class HomeMotion {
             it.cancel()
         }
         layers.remove(layer)
-        if (driver === token) {
+        if (driver === token || driver === autoFrames && autoDriverToken === token) {
+            if (driver === autoFrames) Choreographer.getInstance().removeFrameCallback(autoFrames)
             driver = null
+            autoDriverToken = null
             sceneBlur = 0f
             scale = 1f
         }
     }
 
     internal fun finishReturn(token: Any) {
-        if ((driver === token || driver === autoFrames) && !scene.settled) {
-            if (driver === autoFrames) Choreographer.getInstance().removeFrameCallback(autoFrames)
+        val ownsAuto = driver === autoFrames && (autoDriverToken === token || autoDriverToken == null)
+        if ((driver === token || ownsAuto) && !scene.settled) {
+            if (ownsAuto) Choreographer.getInstance().removeFrameCallback(autoFrames)
+            autoDriverToken = null
             scene.aim(away = false)
             driver = settleFrames
             Choreographer.getInstance().postFrameCallback(settleFrames)
-        } else if (driver === autoFrames) {
+        } else if (ownsAuto) {
             Choreographer.getInstance().removeFrameCallback(autoFrames)
             driver = null
+            autoDriverToken = null
         }
         clear(token)
     }
@@ -301,6 +311,7 @@ class HomeMotion {
         } else if (driver === autoFrames) {
             Choreographer.getInstance().removeFrameCallback(autoFrames)
             driver = null
+            autoDriverToken = null
             sceneBlur = 0f
             scale = 1f
         }

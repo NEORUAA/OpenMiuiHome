@@ -750,14 +750,14 @@ class IosThemeTest {
 
         val icon = WindowPose(200f, 2100f, 180f, 180f, 1f, WindowCorners(0.26f), 0f)
         val screen = WindowPose(540f, 1200f, 1080f, 2400f, 2400f / 1080f, WindowCorners(0.08f), 1f)
-        val openIos = TransitionMotion(opening = true, relativeY = 0.88f, ios = true, relativeX = 0.18f)
+        val openIos = TransitionMotion(opening = true, relativeY = 0.88f, ios = true)
         val openMid = openIos.travel(0.08f, WindowSample(icon, 0f), screen)
         val openEnd = openIos.travel(openIos.duration, WindowSample(icon, 0f), screen)
         assertTrue(openMid.width in icon.width..screen.width * 1.15f)
         assertTrue(openMid.cornerRatios.topLeft != openMid.cornerRatios.bottomLeft)
         assertEquals(screen, openEnd)
 
-        val closeIos = TransitionMotion(opening = false, relativeY = 0.9f, ios = true, relativeX = 0.85f)
+        val closeIos = TransitionMotion(opening = false, relativeY = 0.9f, ios = true)
         val closeMid = closeIos.travel(0.14f, WindowSample(screen, 1f), icon)
         val closeEnd = closeIos.travel(closeIos.duration, WindowSample(screen, 1f), icon)
         assertTrue(closeMid.cornerRatios.topLeft != closeMid.cornerRatios.bottomLeft)

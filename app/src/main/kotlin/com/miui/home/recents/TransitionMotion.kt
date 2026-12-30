@@ -394,7 +394,6 @@ internal class TransitionMotion(
     private val overview: Boolean = false,
     private val island: Boolean = false,
     private val ios: Boolean = false,
-    @Suppress("UNUSED_PARAMETER") relativeX: Float = 0.5f,
     fromTask: Boolean = false,
 ) {
     private val deckLaunch = ios && opening && fromTask && !overview && !island

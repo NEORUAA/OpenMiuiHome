@@ -531,7 +531,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             }
             val initial = carried ?: run {
                 val small = RectF(requireNotNull(bounds))
-                val iconRounding = if (app.state.value?.iosAppearance == true) IOS_TRANSITION_ICON_ROUNDING else ICON_ROUNDING
+                val iconRounding = if (iosHome) IOS_TRANSITION_ICON_ROUNDING else ICON_ROUNDING
                 val corner = if (fromTask) WindowCorners(app.cardRadius(taskRadius, small.width() / screen.width()))
                     else WindowCorners(minOf(small.width(), small.height()) * (anchor?.widget?.rounding ?: iconRounding))
                 val pose = WindowPose.frame(small, corner, if (fromTask) 1f else 0f)
@@ -616,7 +616,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val local = if (compositor) homeFrame.pose else anchor?.translated(homeFrame.pose, inverse = true) ?: homeFrame.pose
             app.transitions.motion.finishIcon(motionKey, homeFrame.copy(pose = local), rotation?.toHome(target) ?: target,
                 rotation?.homeScreen ?: screen, anchor,
-                app.state.value?.durationScale ?: 1f, ios = app.state.value?.iosAppearance == true)
+                app.state.value?.durationScale ?: 1f, ios = iosHome)
             motionKey = Any()
             parked = true
             if (app.transitions.returning === this) app.transitions.returning = null
@@ -989,7 +989,10 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 val tx = transaction
                 val handed = if (tx != null) activeGenie.handoffToLiveWindow(tx, geometry) else activeGenie.currentSample()
                 genie = null
-                activeGenie.release(null)
+                val releaseTx = SurfaceControl.Transaction()
+                activeGenie.release(releaseTx)
+                releaseTx.apply()
+                releaseTx.close()
                 handed ?: history.snapshot()
             } else {
                 val snap = history.snapshot()
@@ -1052,7 +1055,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         }
 
         private fun preCaptureForGenie() {
-            if (app.state.value?.iosAppearance != true || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+            if (!iosHome) return
             if (split != null || rotation != null || anchor?.widget != null) return
             val window = leash ?: return
             val id = taskId
@@ -1060,10 +1063,12 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             clearPreCapture()
             preCapturedTaskId = id
             IosGenieTransition.preCapture(window, screen, id) { bmp ->
-                if (released || id != preCapturedTaskId) {
-                    if (bmp != null && !bmp.isRecycled) try { bmp.recycle() } catch (_: Throwable) {}
-                } else {
-                    preCapturedBitmap = bmp
+                main.post {
+                    if (released || id != preCapturedTaskId) {
+                        if (bmp != null && !bmp.isRecycled) try { bmp.recycle() } catch (_: Throwable) {}
+                    } else {
+                        preCapturedBitmap = bmp
+                    }
                 }
             }
         }
@@ -1152,14 +1157,12 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     target
                 }
             }
-            val ios = app.state.value?.iosAppearance == true
+            val ios = iosHome
             val island = statusTarget?.island == true
-            val relativeWidth = if (home && statusTarget == null) rotation?.homeScreen?.width() ?: screen.width() else screen.width()
             val relativeHeight = if (home && statusTarget == null) rotation?.homeScreen?.height() ?: screen.height() else screen.height()
-            val relativeX = (icon?.exactCenterX() ?: to.centerX()) / relativeWidth.coerceAtLeast(1)
             val relativeY = (icon?.exactCenterY() ?: to.centerY()) / relativeHeight.coerceAtLeast(1)
             val spring = TransitionMotion(!home, relativeY,
-                overview = goal == Destination.OVERVIEW, island = island, ios = ios, relativeX = relativeX, fromTask = fromTask)
+                overview = goal == Destination.OVERVIEW, island = island, ios = ios, fromTask = fromTask)
             val speed = app.state.value?.durationScale ?: 1f
             val source = carried ?: stopFollowing() ?: history.snapshot() ?: WindowSample(WindowPose.frame(current, corners, 1f), 1f)
             val iconRounding = if (ios) IOS_TRANSITION_ICON_ROUNDING else ICON_ROUNDING
@@ -1258,7 +1261,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 if (rotatingIcon == null) rotatingIcon = IconSurface.create(app, pkg, home, bounds, tx, anchor)
                 return false
             }
-            val animation = flight ?: if (ios && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && anchor?.widget == null) {
+            val animation = flight ?: if (ios && anchor?.widget == null) {
                 val existingMesh = genie
                 val key = motionKey
                 val item = anchor
@@ -1282,7 +1285,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     // continue seamlessly from their exact live positions and velocities with ZERO flash!
                     app.transitions.motion.window(key, id, pkg, existingMesh.currentSample()?.pose ?: source.pose,
                         if (opening) 1f else 0f, surfaceIcon = true, target = item)
-                    app.transitions.motion.driveWorkspace()
+                    app.transitions.motion.driveWorkspace(key)
                     main.postDelayed(timeout, (spring.duration * 1000 * speed).toLong() + 650)
                     return true
                 }
@@ -1295,8 +1298,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                         tx.setVisibility(home, true).setAlpha(home, 1f)
                         app.transitions.motion.window(key, id, pkg, source.pose, source.blur,
                             surfaceIcon = true, target = item)
-                        app.transitions.motion.driveWorkspace()
-                        mesh.start(tx, source, end, opening, speed, onDone)
+                        app.transitions.motion.driveWorkspace(key)
+                        check(mesh.start(tx, source, end, opening, speed, onDone)) { "Genie start failed" }
                         main.postDelayed(timeout, (spring.duration * 1000 * speed).toLong() + 650)
                         true
                     }.getOrElse {
@@ -1414,7 +1417,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 val islandLayer = (exchange?.elementSurface ?: element)?.takeIf { it.isValid }
                 val opacity = when {
                     exchange != null && islandLayer == null -> 1f
-                    iconLayer != null || !fromTask && icon != null && !docking &&
+                    iconLayer != null || (iosHome || rotation != null) && !fromTask && icon != null && !docking &&
                         statusTarget == null && desktop?.isValid == true -> windowOpacity(alpha)
                     else -> alpha
                 }
