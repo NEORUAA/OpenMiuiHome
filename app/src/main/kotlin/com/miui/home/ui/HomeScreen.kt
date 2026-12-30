@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -754,7 +755,11 @@ private fun WorkspaceSurface(
             radius = { maxOf(9f * folderFallback(), stackRadius * stackBlur(), 30f * (spotlight?.blur ?: 0f)) },
             opacity = folderOpacity,
         ) else Modifier
+        val cacheWorkspace = showingSearch && !metrics.tablet && !ui.editing
         Box(Modifier.fillMaxSize().then(menuSample).then(modalFilter).graphicsLayer {
+            // Keep the stationary page at native resolution while its parent animates the blur.
+            // Changes from widgets and the search drag continue to invalidate this layer.
+            compositingStrategy = if (cacheWorkspace) CompositingStrategy.Offscreen else CompositingStrategy.Auto
             if (!metrics.ios) {
                 val foreground = if (ui.menuAnchor != null) 16f else 19f
                 setHomeBlur(maxOf(44f * folderFallback(), 49f * stackBlur(), foreground * menuEffect()))
