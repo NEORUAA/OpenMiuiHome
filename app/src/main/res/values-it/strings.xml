@@ -295,4 +295,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">Rimuovi %1$s</string>
     <string name="setting_off">Disattivato</string>
+    <string name="ios_home_section">Schermata Home</string>
+    <string name="ios_large_app_icons">Utilizza icone app grandi</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Mostra le app suggerite e quelle recenti nel Dock</string>
+    <string name="ios_dock_library">Mostra libreria app nel Dock</string>
 </resources>

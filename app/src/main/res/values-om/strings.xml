@@ -293,4 +293,9 @@
     <string name="folder_microsoft">Microsoft</string>
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="setting_off">Cufi</string>
+    <string name="ios_home_section">@string/home</string>
+    <string name="ios_large_app_icons">Sajoo appii gurguddaa fayyadami</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Appota yaadaman fi dhiyeenya itti fayyadamte Dock irratti agarsiisi</string>
+    <string name="ios_dock_library">Kuusaa appotaa Dock irratti agarsiisi</string>
 </resources>

@@ -297,4 +297,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">%1$s કાઢી નાખો</string>
     <string name="setting_off">બંધ છે</string>
+    <string name="ios_home_section">હોમ સ્ક્રીન</string>
+    <string name="ios_large_app_icons">મોટા ઍપ આઇકનનો ઉપયોગ કરો</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Dockમાં સૂચવેલ તાજેતરની ઍપ બતાવો</string>
+    <string name="ios_dock_library">Dockમાં ઍપ લાઇબ્રેરી બતાવો</string>
 </resources>

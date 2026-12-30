@@ -299,4 +299,9 @@
     <string name="stack_remove_title">นำวิดเจ็ต \"%1$s\" ออกหรือไม่</string>
     <string name="stack_remove_summary">การนำวิดเจ็ตนี้ออกจะไม่ลบแอปหรือข้อมูลใดๆ</string>
     <string name="setting_off">ปิด</string>
+    <string name="ios_home_section">หน้าจอโฮม</string>
+    <string name="ios_large_app_icons">ใช้ไอคอนขนาดใหญ่</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">แสดงแอปที่แนะนำและแอปที่ใช้ล่าสุดบน Dock</string>
+    <string name="ios_dock_library">แสดงคลังแอปบน Dock</string>
 </resources>

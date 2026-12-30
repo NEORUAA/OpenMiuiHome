@@ -302,4 +302,9 @@
     <string name="folder_microsoft">Microsoft</string>
     <string name="grid_dimensions">%1$dསྒྱུར་%2$d</string>
     <string name="setting_off">ཁ་རྒྱོབ།</string>
+    <string name="ios_home_section">@string/home</string>
+    <string name="ios_large_app_icons">ཉེར་སྤྱོད་ཀྱི་རིས་རྟགས་ཆེན་པོ་སྤྱོད་པ།</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Dock ཏུ་འོས་སྦྱོར་དང་ཉེ་ཆར་སྤྱད་པའི་ཉེར་སྤྱོད་སྟོན་པ།</string>
+    <string name="ios_dock_library">Dock ཏུ་ཉེར་སྤྱོད་མཛོད་སྟོན་པ།</string>
 </resources>

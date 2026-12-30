@@ -285,4 +285,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">Menghapus %1$s</string>
     <string name="setting_off">Mati</string>
+    <string name="ios_home_section">Layar Utama</string>
+    <string name="ios_large_app_icons">Gunakan Ikon App Besar</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Tampilkan Saran App &amp; Terbaru di Dock</string>
+    <string name="ios_dock_library">Tampilkan Perpustakaan App di Dock</string>
 </resources>

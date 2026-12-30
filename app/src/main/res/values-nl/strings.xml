@@ -295,4 +295,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">%1$s verwijderen</string>
     <string name="setting_off">Uit</string>
+    <string name="ios_home_section">Beginscherm</string>
+    <string name="ios_large_app_icons">Gebruik grote appsymbolen</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Toon aanbevolen en recente apps in Dock</string>
+    <string name="ios_dock_library">Toon appbibliotheek in Dock</string>
 </resources>

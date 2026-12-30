@@ -292,4 +292,9 @@
     <string name="stack_remove_member">%1$s 삭제</string>
     <string name="stack_remove_summary">이 위젯을 제거해도 앱이나 데이터가 삭제되지 않습니다</string>
     <string name="setting_off">꺼짐</string>
+    <string name="ios_home_section">홈 화면</string>
+    <string name="ios_large_app_icons">큰 앱 아이콘 사용</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Dock에서 제안된 앱 및 최근 앱 보기</string>
+    <string name="ios_dock_library">Dock에서 앱 보관함 보기</string>
 </resources>

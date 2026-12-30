@@ -297,4 +297,9 @@
     <string name="stack_remove_member">Remover %1$s</string>
     <string name="stack_remove_summary">A remoção deste widget não excluirá nenhum app ou dado</string>
     <string name="setting_off">Desligado</string>
+    <string name="ios_home_section">Tela de Início</string>
+    <string name="ios_large_app_icons">Usar Ícones Grandes de Apps</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Mostrar Apps Sugeridos e Recentes no Dock</string>
+    <string name="ios_dock_library">Mostrar Biblioteca de Apps no Dock</string>
 </resources>

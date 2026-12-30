@@ -295,4 +295,9 @@
     <string name="folder_microsoft">Microsoft</string>
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="setting_off">Mitfija</string>
+    <string name="ios_home_section">@string/home</string>
+    <string name="ios_large_app_icons">Uża ikoni kbar għall-apps</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Uri l-apps issuġġeriti u dawk użati dan l-aħħar fid-Dock</string>
+    <string name="ios_dock_library">Uri l-librerija tal-apps fid-Dock</string>
 </resources>

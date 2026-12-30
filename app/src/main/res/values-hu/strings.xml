@@ -295,4 +295,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">Eltávolítás (%1$s)</string>
     <string name="setting_off">Ki</string>
+    <string name="ios_home_section">Főképernyő</string>
+    <string name="ios_large_app_icons">Nagy méretű appikonok használata</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Javasolt és legutóbbi appok megjelenítése a Dockban</string>
+    <string name="ios_dock_library">Appkönyvtár megjelenítése a Dockban</string>
 </resources>

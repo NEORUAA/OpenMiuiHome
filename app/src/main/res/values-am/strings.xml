@@ -295,4 +295,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">%1$sን አስወግድ</string>
     <string name="setting_off">ጠፍቷል</string>
+    <string name="ios_home_section">@string/home</string>
+    <string name="ios_large_app_icons">ትልቅ የመተግበሪያ አዶዎችን ይጠቀሙ</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">የተጠቆሙ እና በቅርብ ጊዜ የተጠቀሙባቸውን መተግበሪያዎች በDock ላይ ያሳዩ</string>
+    <string name="ios_dock_library">የመተግበሪያ ቤተ መጻሕፍትን በDock ላይ ያሳዩ</string>
 </resources>

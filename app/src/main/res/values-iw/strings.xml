@@ -288,4 +288,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">הסרה של %1$s</string>
     <string name="setting_off">מושבת</string>
+    <string name="ios_home_section">מסך הבית</string>
+    <string name="ios_large_app_icons">שימוש באייקונים גדולים של יישומים</string>
+    <string name="ios_dock_section">‏Dock</string>
+    <string name="ios_dock_suggestions">הצגת יישומים מומלצים ויישומים אחרונים ב-Dock</string>
+    <string name="ios_dock_library">הצגת ספריית היישומים ב-Dock</string>
 </resources>

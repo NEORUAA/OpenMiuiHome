@@ -298,4 +298,9 @@
     <string name="stack_remove_title">هل تريد إزالة أداة \"%1$s\"؟</string>
     <string name="stack_remove_summary">لن تؤدي إزالة هذه الأداة إلى حذف أي تطبيقات أو بيانات</string>
     <string name="setting_off">متوقف</string>
+    <string name="ios_home_section">الشاشة الرئيسية</string>
+    <string name="ios_large_app_icons">استخدام أيقونات كبيرة للتطبيقات</string>
+    <string name="ios_dock_section">شريط الأيقونات</string>
+    <string name="ios_dock_suggestions">عرض التطبيقات المقترحة والحديثة في شريط الأيقونات</string>
+    <string name="ios_dock_library">إظهار مكتبة التطبيقات في شريط الأيقونات</string>
 </resources>

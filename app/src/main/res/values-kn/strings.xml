@@ -296,4 +296,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">%1$s ಅನ್ನು ತೆಗೆದುಹಾಕಿ</string>
     <string name="setting_off">ಆಫ್</string>
+    <string name="ios_home_section">ಹೋಮ್ ಸ್ಕ್ರೀನ್</string>
+    <string name="ios_large_app_icons">ದೊಡ್ಡ ಆ್ಯಪ್ ಐಕಾನ್‌ಗಳನ್ನು ಬಳಸಿ</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">ಸೂಚಿಸಿದ ಮತ್ತು ಇತ್ತೀಚಿನ ಆ್ಯಪ್‌ಗಳನ್ನು Dockನಲ್ಲಿ ತೋರಿಸಿ</string>
+    <string name="ios_dock_library">Dockನಲ್ಲಿ ಆ್ಯಪ್ ಲೈಬ್ರರಿಯನ್ನು ತೋರಿಸಿ</string>
 </resources>

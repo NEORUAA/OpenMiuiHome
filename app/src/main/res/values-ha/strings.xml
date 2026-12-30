@@ -295,4 +295,9 @@
     <string name="folder_microsoft">Microsoft</string>
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="setting_off">Kashe</string>
+    <string name="ios_home_section">@string/home</string>
+    <string name="ios_large_app_icons">Yi amfani da manyan gumakan manhajoji</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Nuna manhajojin da aka ba da shawara da waɗanda aka yi amfani da su kwanan nan a Dock</string>
+    <string name="ios_dock_library">Nuna ɗakin karatu na manhajoji a Dock</string>
 </resources>

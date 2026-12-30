@@ -293,4 +293,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">%1$s-ის ამოშლა</string>
     <string name="setting_off">გამორთვა</string>
+    <string name="ios_home_section">@string/home</string>
+    <string name="ios_large_app_icons">აპების დიდი ხატულების გამოყენება</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">შემოთავაზებული და ბოლოს გამოყენებული აპების ჩვენება Dock-ზე</string>
+    <string name="ios_dock_library">აპების ბიბლიოთეკის ჩვენება Dock-ზე</string>
 </resources>

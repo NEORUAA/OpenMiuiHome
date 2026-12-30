@@ -296,4 +296,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">Pašalinti %1$s</string>
     <string name="setting_off">Išjungta</string>
+    <string name="ios_home_section">Pradžios ekranas</string>
+    <string name="ios_large_app_icons">Didelės programų piktogramos</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Rodyti siūlomas ir neseniai naudotas programas „Dock“ juostoje</string>
+    <string name="ios_dock_library">Rodyti programų biblioteką „Dock“ juostoje</string>
 </resources>

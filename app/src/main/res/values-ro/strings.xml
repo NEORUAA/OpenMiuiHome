@@ -295,4 +295,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">Eliminați %1$s</string>
     <string name="setting_off">Oprit</string>
+    <string name="ios_home_section">Ecran principal</string>
+    <string name="ios_large_app_icons">Utilizare pictograme mari aplicații</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Afișare aplicații sugerate și recente în Dock</string>
+    <string name="ios_dock_library">Afișare bibliotecă de aplicații în Dock</string>
 </resources>

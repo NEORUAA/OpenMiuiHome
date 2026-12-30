@@ -295,4 +295,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">Olib tashlash: %1$s</string>
     <string name="setting_off">O‘chiq</string>
+    <string name="ios_home_section">@string/home</string>
+    <string name="ios_large_app_icons">Katta ilova belgilaridan foydalanish</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Tavsiya etilgan va yaqinda ishlatilgan ilovalarni Dock panelida koʻrsatish</string>
+    <string name="ios_dock_library">Ilovalar kutubxonasini Dock panelida koʻrsatish</string>
 </resources>

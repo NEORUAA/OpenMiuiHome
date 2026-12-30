@@ -295,4 +295,9 @@
     <string name="stack_remove_title">¿Quitar widget \"%1$s\"?</string>
     <string name="stack_remove_summary">Quitar este widget no eliminará ninguna app ni datos</string>
     <string name="setting_off">Desactivado</string>
+    <string name="ios_home_section">Pantalla de inicio</string>
+    <string name="ios_large_app_icons">Usar iconos de app grandes</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Mostrar apps recientes y sugeridas en el Dock</string>
+    <string name="ios_dock_library">Mostrar biblioteca de apps en el Dock</string>
 </resources>

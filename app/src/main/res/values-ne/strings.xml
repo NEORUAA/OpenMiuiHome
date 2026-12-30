@@ -295,4 +295,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">%1$s हटाउनुहोस्</string>
     <string name="setting_off">अफ गर्नुहोस्</string>
+    <string name="ios_home_section">@string/home</string>
+    <string name="ios_large_app_icons">एपका ठूला आइकनहरू प्रयोग गर्नुहोस्</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">सुझाव दिइएका र हालै प्रयोग गरिएका एपहरू Dock मा देखाउनुहोस्</string>
+    <string name="ios_dock_library">एप लाइब्रेरी Dock मा देखाउनुहोस्</string>
 </resources>

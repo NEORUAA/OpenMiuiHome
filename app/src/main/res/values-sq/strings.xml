@@ -294,4 +294,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">Hiq %1$s</string>
     <string name="setting_off">Fikur</string>
+    <string name="ios_home_section">@string/home</string>
+    <string name="ios_large_app_icons">Përdor ikona të mëdha të aplikacioneve</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Shfaq aplikacionet e sugjeruara dhe të përdorura së fundmi në Dock</string>
+    <string name="ios_dock_library">Shfaq bibliotekën e aplikacioneve në Dock</string>
 </resources>

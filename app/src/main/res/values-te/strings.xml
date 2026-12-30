@@ -295,4 +295,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">(%1$s)ని తీసివేస్తుంది</string>
     <string name="setting_off">ఆఫ్</string>
+    <string name="ios_home_section">హోమ్ స్క్రీన్</string>
+    <string name="ios_large_app_icons">పెద్ద యాప్ చిహ్నాలను ఉపయోగించండి</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">సూచించిన మరియు ఇటీవలి యాప్‌లను Dockలో చూపండి</string>
+    <string name="ios_dock_library">యాప్ లైబ్రరీని Dockలో చూపండి</string>
 </resources>

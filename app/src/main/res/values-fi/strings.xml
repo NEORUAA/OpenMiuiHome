@@ -295,4 +295,9 @@
     <string name="grid_dimensions">%1$d×%2$d</string>
     <string name="stack_remove_member">Poista %1$s</string>
     <string name="setting_off">Pois</string>
+    <string name="ios_home_section">Koti-valikko</string>
+    <string name="ios_large_app_icons">Käytä isoja appikuvakkeita</string>
+    <string name="ios_dock_section">Dock</string>
+    <string name="ios_dock_suggestions">Näytä ehdotetut ja äskeiset apit Dockissa</string>
+    <string name="ios_dock_library">Näytä appikirjasto Dockissa</string>
 </resources>
