@@ -57,6 +57,7 @@ import com.miui.home.theme.ios.iosPadMetrics
 import com.miui.home.theme.ios.iosLibraryStackFrame
 import com.miui.home.theme.ios.iosLibraryShouldDismiss
 import com.miui.home.theme.ios.IosLibraryWave
+import com.miui.home.theme.ios.IosLibraryMotion
 import com.miui.home.theme.ios.iosFolderSlots
 import com.miui.home.theme.ios.iosFolderPreviewIndices
 import com.miui.home.theme.ios.iosDragEdge
@@ -233,6 +234,10 @@ class IosThemeTest {
         assertEquals(front.depth, requireNotNull(reverse[0]).depth, 0f)
         assertEquals(0f, requireNotNull(reverse[4]).delay, 0f)
         assertEquals(opening.background, reverse.background, 0f)
+        reverse.sample(.025f)
+        assertEquals(0f, requireNotNull(reverse[10]).position, 0f)
+        assertEquals(0f, requireNotNull(reverse[10]).depth, 0f)
+        assertTrue(requireNotNull(reverse[0]).position > front.position)
         reverse.sample(reverse.duration)
         assertEquals(0f, requireNotNull(reverse[0]).position, .0001f)
         assertEquals(0f, reverse.search, 0f)
@@ -253,6 +258,13 @@ class IosThemeTest {
         assertFalse(iosLibraryShouldDismiss(300f, -75f, 1000f, 2f))
         assertTrue(iosLibraryShouldDismiss(251f, 0f, 1000f, 2f))
         assertTrue(iosLibraryShouldDismiss(50f, 901f, 1000f, 2f))
+        val pan = IosLibraryMotion()
+        pan.beginDrag(2f)
+        pan.drag(-134f, 2f)
+        val displayed = pan.pan
+        pan.beginDrag(2f)
+        pan.drag(0f, 2f)
+        assertEquals(displayed, pan.pan, .0001f)
     }
 
     @Test

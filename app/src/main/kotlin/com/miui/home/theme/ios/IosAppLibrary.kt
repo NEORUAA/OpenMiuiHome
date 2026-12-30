@@ -5,7 +5,6 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -83,7 +82,6 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -285,9 +283,6 @@ private data class PodSnapshotGeometry(
     val cluster: Rect?,
 )
 
-private val easeIn = CubicBezierEasing(.42f, 0f, 1f, 1f)
-private val easeOut = CubicBezierEasing(0f, 0f, .58f, 1f)
-
 /** SBHLibraryPodOpenSettings and CloseSettings use separate clocks for geometry and opacity. */
 private class PodMotion {
     val zoom = Animatable(0f)
@@ -301,10 +296,10 @@ private class PodMotion {
             if (!opening) delay(25L)
             zoom.animateTo(target, spring(1f, 157.91f, .0002f))
         }
-        launch { crossfade.animateTo(target, tween(200, easing = easeIn)) }
-        launch { outerFade.animateTo(target, tween(200, if (opening) 0 else 100, easeIn)) }
+        launch { crossfade.animateTo(target, tween(200, easing = libraryEaseIn)) }
+        launch { outerFade.animateTo(target, tween(200, if (opening) 0 else 100, libraryEaseIn)) }
         launch {
-            title.animateTo(target, if (opening) tween(300, 100, easeIn) else tween(200, easing = easeOut))
+            title.animateTo(target, if (opening) tween(300, 100, libraryEaseIn) else tween(200, easing = libraryEaseOut))
         }
     }
 }
@@ -486,7 +481,7 @@ internal fun IosAppLibraryPage(
             enabled = ui.menu == null && presentedPod == null && opening,
             onDragStarted = {
                 if (searching) dismissSearch()
-                presentation.beginDrag()
+                presentation.beginDrag(metrics.unit)
             },
             onDragStopped = { speed ->
                 presentation.release(speed, metrics.size.width.toFloat(), metrics.unit) {
@@ -823,7 +818,7 @@ private fun LibraryPodTransition(
                 translationX = (origin.center.x - center.x) * (1f - flight.position) + pan * flight.position
                 translationY = (origin.center.y - center.y) * (1f - flight.depth)
                 alpha = flight.alpha
-                outsets = LayerOutsets(16.dp)
+                outsets = iosLabelOutsets
             }
         }) {
             content(flight)
@@ -932,7 +927,7 @@ private fun IosCategoryPodCard(
         }
         Spacer(Modifier.height(4.dp))
         val title = if (flight == null) Modifier else Modifier.graphicsLayer {
-            outsets = LayerOutsets(16.dp)
+            outsets = iosLabelOutsets
             alpha = flight.position.coerceIn(0f, 1f)
         }
         IosIconLabel(pod.title, 12.sp, Modifier.fillMaxWidth().then(title), Color.White)

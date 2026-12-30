@@ -113,6 +113,7 @@ private const val FULL_REVEAL = 150f
 private const val ICON_TRAVEL = 24f
 private const val SEARCH_HYSTERESIS = 18.5f
 private val trackingSpring = SpringMotion(.92, .08)
+private val platterShadowOutsets = LayerOutsets(72.dp)
 internal val iosSearchSpring = SpringMotion(.80, .47)
 
 internal fun iosSearchOffset(travel: Float, height: Float): Float {
@@ -649,7 +650,7 @@ private fun IosSearchPlatter(
         IosDesktopGlass(
             modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().graphicsLayer {
                 // The alpha layer must include the full three-sigma shadow and its 10 pt offset.
-                outsets = LayerOutsets(72.dp)
+                outsets = platterShadowOutsets
                 alpha = motion.content
                 translationY = motion.contentOffset * density
             }.dropShadow(shape) {

@@ -15,8 +15,8 @@ import kotlin.math.sqrt
 
 private const val WAVE_DELAY = .02f
 private val easeInOut = CubicBezierEasing(.42f, 0f, .58f, 1f)
-private val easeIn = CubicBezierEasing(.42f, 0f, 1f, 1f)
-private val easeOut = CubicBezierEasing(0f, 0f, .58f, 1f)
+internal val libraryEaseIn = CubicBezierEasing(.42f, 0f, 1f, 1f)
+internal val libraryEaseOut = CubicBezierEasing(0f, 0f, .58f, 1f)
 private val openDepth = CubicBezierEasing(.304f, .523f, .742f, .73f)
 private val closeDepth = CubicBezierEasing(.42f, .352f, .76f, .542f)
 private val dockSpring = SpringMotion(.845, .531)
@@ -48,7 +48,7 @@ private class LibrarySpring(opening: Boolean, redirectedTier: Float?) {
     private val decay = frequency * ratio
     private val oscillation = frequency * sqrt(1 - ratio * ratio)
     val velocity = (if (opening) 10f else 8f) * mix(.25f, 1f, redirectedTier ?: 1f)
-    val position = SpringMotion(ratio, 2 * PI / frequency)
+    val geometry = SpringMotion(ratio, 2 * PI / frequency)
     val fade = SpringMotion(59.5076 / (2 * sqrt(885.288)), 2 * PI / sqrt(885.288 * multiplier / mass))
 
     // CASpringAnimation.durationForEpsilon: uses the sum of the two amplitudes for ζ < 1.
@@ -74,14 +74,14 @@ internal class LibraryPodFlight internal constructor(
         val amount = order.toFloat() / maxTier.coerceAtLeast(1)
         if (opening) 1f - amount else amount
     } else null)
-    private val startVelocity = previous?.positionVelocity ?: (target - start) * spring.velocity
-    private val startZVelocity = previous?.depthVelocity ?: (target - startDepth) * spring.velocity
     private val depthCurve = if (opening) openDepth else closeDepth
+    private val startVelocity = previous?.velocityAtInterruption(depthTrack = false)
+        ?: (target - start) * spring.velocity
+    private val startZVelocity = if (previous == null) (target - startDepth) * spring.velocity
+        else previous.velocityAtInterruption(depthTrack = true) / depthRate(0f)
     val delay = if (redirected) 0f else WAVE_DELAY * (if (opening) order else maxTier - order)
     val duration = spring.duration
     private var lastTime = 0f
-    private var positionVelocity: Float = startVelocity
-    private var depthVelocity: Float = startZVelocity
     var position: Float by mutableFloatStateOf(start)
         private set
     var depth: Float by mutableFloatStateOf(startDepth)
@@ -93,25 +93,35 @@ internal class LibraryPodFlight internal constructor(
     var source: Float by mutableFloatStateOf(startSource)
         private set
 
+    // Only an interrupted animation needs a derivative. Evaluate it on the spring timeline
+    // so a late frame or a pod still waiting for its tier cannot inject a spurious impulse.
+    private fun velocityAtInterruption(depthTrack: Boolean): Float {
+        if (lastTime <= 0f || lastTime >= duration) return 0f
+        if (!depthTrack) return spring.geometry.velocity(lastTime, start, target, startVelocity)
+        val progress = lastTime / duration
+        val time = depthCurve.transform(progress) * duration
+        return spring.geometry.velocity(time, startDepth, target, startZVelocity) * depthRate(progress)
+    }
+
+    private fun depthRate(progress: Float): Float {
+        val left = (progress - .001f).coerceAtLeast(0f)
+        val right = (progress + .001f).coerceAtMost(1f)
+        return (depthCurve.transform(right) - depthCurve.transform(left)) / (right - left)
+    }
+
     fun sample(seconds: Float) {
         val time = seconds - delay
         // The fourth column starts behind the three visible stack layers.
         if (ordinal == 3) {
             val begin = if (opening) (delay - duration * .2f).coerceAtLeast(0f) else delay + duration * .51f
-            val curve = if (opening) easeOut else easeIn
+            val curve = if (opening) libraryEaseOut else libraryEaseIn
             alpha = mix(startAlpha, target, curve.transform(fraction(seconds - begin, WAVE_DELAY)))
         }
         if (time <= 0f) return
         val zTime = depthCurve.transform(fraction(time, duration)) * duration
-        val x = spring.position.position(time, start, target, startVelocity)
-        val z = spring.position.position(zTime, startDepth, target, startZVelocity)
-        if (time > lastTime) {
-            positionVelocity = (x - position) / (time - lastTime)
-            depthVelocity = (z - depth) / (time - lastTime)
-        }
         lastTime = time
-        position = if (time < duration) x else target
-        depth = if (time < duration) z else target
+        position = if (time < duration) spring.geometry.position(time, start, target, startVelocity) else target
+        depth = if (time < duration) spring.geometry.position(zTime, startDepth, target, startZVelocity) else target
         if (ordinal >= 4) {
             val fadeTime = (time - if (opening) 0f else duration * .1f).coerceAtLeast(0f)
             alpha = spring.fade.position(fadeTime, startAlpha, target, (target - startAlpha) * spring.velocity)
@@ -120,12 +130,12 @@ internal class LibraryPodFlight internal constructor(
             // SBHLibraryPodCrossfadeView animates the source and destination on separate clocks.
             val cross = duration * (if (opening) .1f else .9f)
             val elapsed = if (opening) time else time - (duration - cross)
-            val faceProgress = if (opening) easeOut.transform(fraction(elapsed, cross * .5f))
-                else easeIn.transform(fraction(elapsed, cross))
+            val faceProgress = if (opening) libraryEaseOut.transform(fraction(elapsed, cross * .5f))
+                else libraryEaseIn.transform(fraction(elapsed, cross))
             face = mix(startFace, target, faceProgress)
             if (ordinal < 3) {
-                val sourceProgress = if (opening) easeIn.transform(fraction(elapsed, cross))
-                    else easeOut.transform(fraction(elapsed, cross * .5f))
+                val sourceProgress = if (opening) libraryEaseIn.transform(fraction(elapsed, cross))
+                    else libraryEaseOut.transform(fraction(elapsed, cross * .5f))
                 source = mix(startSource, 1f - target, sourceProgress)
             }
         }
@@ -211,9 +221,11 @@ internal class IosLibraryMotion {
         pan = if (dragging < 0f) -iosRubberBand(-dragging, 200f * unit) else dragging
     }
 
-    fun beginDrag() {
+    fun beginDrag(unit: Float) {
         panSequence++
-        dragging = pan
+        // Regrabbing a returning rubber band starts from the current displayed offset.
+        val limit = 200f * unit
+        dragging = if (pan >= 0f) pan else pan / (.55f * (1f + pan / limit)).coerceAtLeast(.0001f)
     }
 
     suspend fun release(velocity: Float, width: Float, unit: Float, dismiss: () -> Unit) {
