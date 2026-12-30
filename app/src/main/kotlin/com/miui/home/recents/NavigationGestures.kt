@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.PixelFormat
 import android.graphics.Region
+import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Bundle
@@ -25,6 +26,7 @@ import android.view.accessibility.AccessibilityManager
 import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
@@ -58,8 +60,53 @@ internal fun systemShadeVisible(flags: Long): Boolean {
 internal fun navLongPressDurationMs(actionId: String?): Long =
     if (actionId == "VoiceAssistantScreenRecognizer") 800L else 300L
 
-// The native input dispatcher retains this region after the previous Home
-// process has exited. An empty region returns the entire bar to SystemUI.
+// Matches HyperOS 4 (8.01.03.1675) GestureTouchableRegion::update_region_inner:
+// hidden gesture line uses 21 dp in portrait and 13 dp in landscape; visible line
+// uses 20 dp in split screen, 25 dp on tablets, and 29 dp on phones/foldables.
+internal fun bottomGestureHeightPx(
+    density: Float,
+    lineHidden: Boolean,
+    landscape: Boolean = false,
+    tablet: Boolean = false,
+    splitScreen: Boolean = false,
+): Float {
+    val dp = when {
+        lineHidden -> if (landscape) 13f else 21f
+        splitScreen -> 20f
+        tablet -> 25f
+        else -> 29f
+    }
+    return dp * density
+}
+
+// Maps the full-width bottom gesture strip into natural (rotation 0) display coordinates
+// for MiuiInputManager.setDelayRegion, matching GestureTouchableRegion::update_region_inner.
+internal fun gestureDelayBounds(
+    displayWidth: Int,
+    displayHeight: Int,
+    rotation: Int,
+    bottomHeightPx: Float,
+): FloatArray? {
+    if (displayWidth <= 0 || displayHeight <= 0 || bottomHeightPx <= 0f) return null
+    val rotated = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+    val naturalWidth = if (rotated) displayHeight else displayWidth
+    val naturalHeight = if (rotated) displayWidth else displayHeight
+    val height = bottomHeightPx.coerceIn(0f, (if (rotated) naturalWidth else naturalHeight).toFloat())
+    return when (rotation) {
+        Surface.ROTATION_90 -> floatArrayOf(0f, 0f, height, naturalHeight.toFloat())
+        Surface.ROTATION_180 -> floatArrayOf(0f, 0f, naturalWidth.toFloat(), height)
+        Surface.ROTATION_270 -> floatArrayOf(
+            (naturalWidth - height).coerceAtLeast(0f), 0f, naturalWidth.toFloat(), naturalHeight.toFloat(),
+        )
+        else -> floatArrayOf(
+            0f, (naturalHeight - height).coerceAtLeast(0f), naturalWidth.toFloat(), naturalHeight.toFloat(),
+        )
+    }
+}
+
+// The native input dispatcher retains this region after the previous Home process has exited.
+// While a delay region is active, MiInputDispatcher holds DOWN in the bottom strip until the
+// swipe-up monitor either pilfers the gesture or calls requestRedirect(eventId) to penetrate it.
 private object GestureDelayRegion {
     private val manager by lazy {
         runCatching { Class.forName("miui.hardware.input.MiuiInputManager").getMethod("getInstance").invoke(null) }.getOrNull()
@@ -68,12 +115,38 @@ private object GestureDelayRegion {
         val float = java.lang.Float.TYPE
         runCatching { manager?.javaClass?.getMethod("setDelayRegion", Integer.TYPE, float, float, float, float) }.getOrNull()
     }
+    private val redirect by lazy {
+        runCatching { manager?.javaClass?.getMethod("requestRedirect", Integer.TYPE) }.getOrNull()
+    }
+    private val motionEventId by lazy {
+        runCatching { MotionEvent::class.java.getMethod("getId") }.getOrNull()
+    }
+    private var lastDisplayId: Int? = null
+    private var lastBounds: FloatArray? = null
 
-    fun set(displayId: Int, width: Int = 0, height: Int = 0, bottom: Float = 0f) {
+    fun set(displayId: Int, bounds: FloatArray? = null, force: Boolean = false) {
         val method = update ?: return
+        val next = bounds ?: floatArrayOf(0f, 0f, 0f, 0f)
+        if (!force && lastDisplayId == displayId && lastBounds?.contentEquals(next) == true) return
         runCatching {
-            method.invoke(manager, displayId, 0f, (height - bottom).coerceAtLeast(0f), width.toFloat(), height.toFloat())
+            method.invoke(manager, displayId, next[0], next[1], next[2], next[3])
+        }.onSuccess {
+            lastDisplayId = displayId
+            lastBounds = next.copyOf()
         }.onFailure { Log.w("HomeGestures", "Cannot synchronize navigation input region", it) }
+    }
+
+    fun eventId(event: MotionEvent): Int? = runCatching {
+        motionEventId?.invoke(event) as? Int
+    }.getOrNull()
+
+    fun requestRedirect(eventId: Int): Boolean {
+        val method = redirect ?: return false
+        return runCatching {
+            method.invoke(manager, eventId)
+            true
+        }.onFailure { Log.w("HomeGestures", "Cannot redirect delayed navigation event $eventId", it) }
+            .getOrDefault(false)
     }
 }
 
@@ -84,10 +157,13 @@ class NavigationGestures(
     private val main = Handler(Looper.getMainLooper())
     private val keys = service.getSystemService<KeyguardManager>()!!
     private val input = service.getSystemService<InputManager>()!!
+    private val displays = service.getSystemService<DisplayManager>()
     private val window = service.getSystemService<WindowManager>()!!
     private val activity = service.getSystemService<ActivityManager>()!!
+    private val tablet by lazy { service.isLauncherTablet() }
     private val flags get() = service.home.systemUiFlags.value
     private val shadeVisible get() = systemShadeVisible(flags)
+    private val splitActive get() = service.home.splitScreen.splitState.value == 2
     private val density get() = service.resources.displayMetrics.density
     private val slop = ViewConfiguration.get(service).scaledTouchSlop
     private val feedback by lazy { GestureFeedback(service) }
@@ -126,7 +202,11 @@ class NavigationGestures(
     private var speed = 0f
     private var displayWidth = 0
     private var displayHeight = 0
+    private var displayRotation = Surface.ROTATION_0
     private var pendingDisplayUpdate = false
+    private var delayDownId: Int? = null
+    private var redirectedDownId: Int? = null
+    private var pilfered = false
     private val switcher = QuickSwitch(service, swipe)
     private val sidebar = SidebarOverlay(service)
     private var gestureSettings: Job? = null
@@ -232,6 +312,44 @@ class NavigationGestures(
     private val settings = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) = refresh()
     }
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY || !observed) return
+            val rotation = displays?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: return
+            if (rotation == displayRotation) return
+            if (edge != Edge.NONE || padSwipe?.active == true) {
+                pendingDisplayUpdate = true
+                return
+            }
+            if (monitor != null) updateDisplay()
+        }
+    }
+    private val redirectTimeout = Runnable { redirectPendingDown() }
+
+    private fun inDelayRegion(y: Float): Boolean =
+        gestureNavigation && monitor != null && !shadeVisible && y >= displayHeight - bottomGestureHeight - 1f
+
+    private fun redirectEventId(eventId: Int?) {
+        if (eventId == null || pilfered || eventId == redirectedDownId) return
+        if (GestureDelayRegion.requestRedirect(eventId)) {
+            redirectedDownId = eventId
+            if (delayDownId == eventId) delayDownId = null
+        }
+    }
+
+    private fun redirectPendingDown() {
+        main.removeCallbacks(redirectTimeout)
+        val id = delayDownId ?: return
+        redirectEventId(id)
+    }
+
+    private fun clearDelayRedirect() {
+        main.removeCallbacks(redirectTimeout)
+        delayDownId = null
+        pilfered = false
+    }
 
     fun connect(params: Bundle?) {
         swipe.connect(params)
@@ -245,6 +363,7 @@ class NavigationGestures(
         for (key in listOf("assistant", "google_assist_enable")) {
             service.contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false, assistantSettings)
         }
+        displays?.registerDisplayListener(displayListener, main)
         assistantSettings.onChange(false)
         refresh()
     }
@@ -253,8 +372,9 @@ class NavigationGestures(
         if (observed) {
             service.contentResolver.unregisterContentObserver(settings)
             service.contentResolver.unregisterContentObserver(assistantSettings)
+            displays?.unregisterDisplayListener(displayListener)
         }
-        if (observed) GestureDelayRegion.set(Display.DEFAULT_DISPLAY)
+        if (observed) GestureDelayRegion.set(Display.DEFAULT_DISPLAY, null, force = true)
         observed = false
         exclusions.update(false)
         gestureSettings?.cancel()
@@ -303,6 +423,16 @@ class NavigationGestures(
                     }
                 }
             }
+            launch {
+                shortcuts.options.map { it.hidden }.distinctUntilChanged().collect {
+                    syncDelayRegion(shadeVisible)
+                }
+            }
+            launch {
+                service.home.splitScreen.splitState.map { it == 2 }.distinctUntilChanged().collect {
+                    syncDelayRegion(shadeVisible)
+                }
+            }
             shortcuts.options.map { it.selected(NavTrigger.EDGE_HOLD)?.id }
                 .distinctUntilChanged().collect { shortcut ->
                     exclusions.update(gestureNavigation || shortcut != null)
@@ -321,15 +451,15 @@ class NavigationGestures(
         val bounds = window.maximumWindowMetrics.bounds
         displayWidth = bounds.width()
         displayHeight = bounds.height()
+        displayRotation = displays?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
         if (monitor != null) syncDelayRegion(shadeVisible)
     }
 
     private fun syncDelayRegion(expanded: Boolean) {
-        if (gestureNavigation && monitor != null && !expanded) {
-            GestureDelayRegion.set(Display.DEFAULT_DISPLAY, displayWidth, displayHeight, bottomGestureHeight)
-        } else {
-            GestureDelayRegion.set(Display.DEFAULT_DISPLAY)
-        }
+        val bounds = if (gestureNavigation && monitor != null && !expanded) {
+            gestureDelayBounds(displayWidth, displayHeight, displayRotation, bottomGestureHeight)
+        } else null
+        GestureDelayRegion.set(Display.DEFAULT_DISPLAY, bounds)
     }
 
     private fun releaseMonitor() {
@@ -424,7 +554,13 @@ class NavigationGestures(
         return AppGestureOwners.owner(task, large, service.home.gestureOwners.value)
     }
 
-    private val bottomGestureHeight get() = 32f * density
+    private val bottomGestureHeight get() = bottomGestureHeightPx(
+        density = density,
+        lineHidden = shortcuts.options.value.hidden,
+        landscape = displayWidth > displayHeight,
+        tablet = tablet,
+        splitScreen = splitActive,
+    )
 
     private fun begin(x: Float, y: Float): Edge {
         val side = 21 * density
@@ -451,7 +587,13 @@ class NavigationGestures(
 
     private fun takePointers(): Boolean {
         val owner = monitor ?: return true
-        return runCatching { owner.javaClass.getMethod("pilferPointers").invoke(owner) }.isSuccess
+        val taken = runCatching { owner.javaClass.getMethod("pilferPointers").invoke(owner) }.isSuccess
+        if (taken) {
+            pilfered = true
+            main.removeCallbacks(redirectTimeout)
+            delayDownId = null
+        }
+        return taken
     }
 
     private fun startLinePress(time: Long) {
@@ -481,10 +623,10 @@ class NavigationGestures(
         }
     }
 
-    private fun finishLineTap(time: Long) {
+    private fun finishLineTap(time: Long): Boolean {
         main.removeCallbacks(triggerShortcut)
-        val action = shortcuts.options.value.selected(NavTrigger.DOUBLE_TAP) ?: return
-        if (time - previousTap in 1L..ViewConfiguration.getDoubleTapTimeout().toLong() &&
+        val action = shortcuts.options.value.selected(NavTrigger.DOUBLE_TAP) ?: return false
+        return if (time - previousTap in 1L..ViewConfiguration.getDoubleTapTimeout().toLong() &&
             abs(downX - previousX) < ViewConfiguration.get(service).scaledDoubleTapSlop
         ) {
             previousTap = 0L
@@ -492,6 +634,7 @@ class NavigationGestures(
         } else {
             previousTap = time
             previousX = downX
+            false
         }
     }
 
@@ -524,6 +667,7 @@ class NavigationGestures(
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 reset()
                 if (handled) takePointers()
+                else if (inDelayRegion(event.rawY)) redirectEventId(GestureDelayRegion.eventId(event))
             }
             return handled
         }
@@ -548,6 +692,7 @@ class NavigationGestures(
         }
         if (!pad.active) {
             if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                if (!committed && shortcut == null) redirectPendingDown()
                 if (edge != Edge.NONE) reset()
                 pad.pointerDown(event)
                 return false
@@ -596,8 +741,13 @@ class NavigationGestures(
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             if (switcher.tracking) switcher.cancel()
             reset()
+            val downId = if (inDelayRegion(y)) GestureDelayRegion.eventId(event) else null
+            if (downId != null && downId == redirectedDownId) return false
             val dock = service.home.appDock
-            if (dock?.contains(x, y, bottomGestureHeight) == true) return false
+            if (dock?.contains(x, y, bottomGestureHeight) == true) {
+                redirectEventId(downId)
+                return false
+            }
             edge = begin(x, y)
             if (edge != Edge.BOTTOM) dock?.hide()
             if (edge != Edge.BOTTOM) switcher.resetHistory()
@@ -607,6 +757,11 @@ class NavigationGestures(
             lastX = x
             lastY = y
             lastMotion = event.eventTime
+            if (edge == Edge.NONE) {
+                redirectEventId(downId)
+                return false
+            }
+            delayDownId = downId
             if (edge == Edge.BOTTOM) {
                 safeArea = when {
                     padSwipe != null -> 300f
@@ -619,11 +774,16 @@ class NavigationGestures(
                 gestureOwner = bottomOwner()
                 if (gestureOwner == null) startLinePress(event.eventTime)
             }
+            val waitingPillHold = linePressed && shortcuts.options.value.selected(NavTrigger.LONG_PRESS) != null
+            if (delayDownId != null && !waitingPillHold) {
+                main.postDelayed(redirectTimeout, REDIRECT_TIMEOUT_MS)
+            }
             return false
         }
         if (edge == Edge.NONE) return false
         // SystemUI can take ownership in the middle of a pull-down.
         if (shadeVisible) {
+            if (!committed && shortcut == null) redirectPendingDown()
             if (switcher.tracking) switcher.cancel()
             reset()
             return false
@@ -635,6 +795,7 @@ class NavigationGestures(
         val corner = edge == Edge.ASSISTANT
         val bottom = edge == Edge.BOTTOM || corner
         if (event.pointerCount != 1 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            if (!committed && shortcut == null) redirectPendingDown()
             if (switcher.tracking) switcher.cancel()
             reset()
             return false
@@ -652,6 +813,8 @@ class NavigationGestures(
                     val action = Intent("com.miui.home.fullScreenGesture.actionUp")
                         .setPackage(owner.packageName).putExtra("actionUpSpeedAndDirection", if (fast) 5 else 10)
                     runCatching { service.sendBroadcast(action) }.onFailure { home() }
+                } else {
+                    redirectPendingDown()
                 }
                 reset()
             }
@@ -673,6 +836,8 @@ class NavigationGestures(
                 if (up > slop * 2 && up > abs(dx)) {
                     confirmationUntil = event.eventTime + 2000L
                     if (shortcuts.options.value.hidden) service.home.toast(R.string.nav_swipe_again)
+                } else {
+                    redirectPendingDown()
                 }
                 reset()
             }
@@ -683,6 +848,9 @@ class NavigationGestures(
                 linePressed = false
                 previousTap = 0L
                 main.removeCallbacks(triggerShortcut)
+                if (!committed && delayDownId != null && !main.hasCallbacks(redirectTimeout)) {
+                    main.postDelayed(redirectTimeout, REDIRECT_TIMEOUT_MS)
+                }
             }
             if (!committed) {
                 if (!bottom && abs(up) > 2 * slop && abs(up) > 2 * inward) {
@@ -808,7 +976,8 @@ class NavigationGestures(
                 reset()
                 return true
             }
-            if (linePressed && !committed) finishLineTap(event.eventTime)
+            val doubleTapped = linePressed && !committed && finishLineTap(event.eventTime)
+            if (!committed && !doubleTapped && shortcut == null) redirectPendingDown()
             if (switcher.tracking) {
                 velocity?.computeCurrentVelocity(1000)
                 switcher.release(abs(dx) > 65 * density && abs(dx) > up * 1.2f, velocity?.xVelocity ?: 0f)
@@ -896,6 +1065,7 @@ class NavigationGestures(
         overviewConfirmed = false
         main.removeCallbacks(hold)
         main.removeCallbacks(triggerShortcut)
+        clearDelayRedirect()
         if (shortcut?.id == "VoiceAssistantVoiceInput") shortcuts.sendRegion("cancel", false)
         shortcut = null
         pendingConfirmation = false
@@ -967,5 +1137,7 @@ class NavigationGestures(
         private const val TAG = "HomeGestures"
         private const val NAV_PANEL = 2024
         private const val EDGE_PANEL = 2027
+        // Matches stock RedirectTimeoutHandler (150 ms) in 8.01.03.1675.
+        private const val REDIRECT_TIMEOUT_MS = 150L
     }
 }
