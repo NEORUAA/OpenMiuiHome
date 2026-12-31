@@ -1,5 +1,7 @@
 package com.miui.home.recents
 
+import com.miui.home.MotionScene
+
 import android.animation.ValueAnimator
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -127,6 +129,7 @@ internal class OverviewDrag(
 
 @Stable
 internal class OverviewMotion(private val app: HomeApplication) {
+    private var pullScene: AutoCloseable? = null
     internal var taskRevision by mutableIntStateOf(0)
         private set
 
@@ -160,6 +163,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
         // still controls only the workspace. Reveal them on the hold edge.
         val ios = app.state.value?.iosHome == true
         val preview = drag ?: OverviewDrag(ios = ios).also {
+            pullScene = MotionScene.Gesture.start()
             stopHomeAnimation()
             app.transitions.gestures?.prepareOverview()
             drag = it
@@ -233,6 +237,8 @@ internal class OverviewMotion(private val app: HomeApplication) {
     }
 
     private fun stopHomeAnimation() {
+        pullScene?.close()
+        pullScene = null
         if (pullFrame != 0L) Choreographer.getInstance().removeFrameCallback(animatePull)
         pullFrame = 0L
         pullMotion = null
@@ -275,6 +281,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
             }
             val duration = if (ios) .68f else .56f
             val animator = ValueAnimator.ofFloat(0f, duration)
+            pullScene = MotionScene.HomeToOverview.start()
             animator.duration = (duration * 1000f * (app.state.value?.durationScale ?: 1f)).toLong()
             animator.interpolator = LinearInterpolator()
             animator.addUpdateListener {
@@ -285,6 +292,8 @@ internal class OverviewMotion(private val app: HomeApplication) {
                 homeScale = startScale + (1f - startScale) * clamped
             }
             animator.doOnEnd {
+                pullScene?.close()
+                pullScene = null
                 homePull = 0f
                 homeScale = 1f
                 if (drag === pull) drag = null

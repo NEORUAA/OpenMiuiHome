@@ -586,6 +586,10 @@ class Interactions internal constructor(
     }
 
     fun drop(page: Long = activePage) {
+        com.miui.home.MotionScene.Drop.start().use { commitDrop(page) }
+    }
+
+    private fun commitDrop(page: Long) {
         val last = drag ?: return
         if (outsideFolder) folderId = null
         val batch = selected

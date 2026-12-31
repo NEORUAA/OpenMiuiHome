@@ -1,5 +1,7 @@
 package com.miui.home.recents
 
+import com.miui.home.MotionScene
+
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -536,6 +538,12 @@ private fun ComponentActivity.OverviewContent(
             )
         }
         val grid = if (vertical || pad != null) rememberLazyGridState() else null
+        if (grid?.isScrollInProgress == true) {
+            DisposableEffect(grid) {
+                val scene = MotionScene.OverviewScroll.start()
+                onDispose { scene.close() }
+            }
+        }
         if (grid != null && !visible && drag == null) {
             LaunchedEffect(grid) { grid.stopScroll() }
         }
@@ -635,6 +643,7 @@ private fun ComponentActivity.OverviewContent(
                         draggedCard = null
                         leaving = leaving + targetIds
                         scope.launch {
+                            val scene = MotionScene.ClearTasks.start()
                             try {
                                 cleanProgress.snapTo(0f)
                                 cleanProgress.animateTo(
@@ -643,6 +652,7 @@ private fun ComponentActivity.OverviewContent(
                                 )
                                 dismiss(targets)
                             } finally {
+                                scene.close()
                                 leaving = leaving - targetIds
                                 cleanProgress.snapTo(0f)
                                 cleaning = false
@@ -815,6 +825,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         tracking = false
         if (!iosDeck) onLeaving(true)
         scope.launch {
+            val scene = MotionScene.DismissTask.start()
             var removed = false
             try {
                 val exit = Animatable(displacement)
@@ -828,6 +839,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                 }
                 removed = dismiss()
             } finally {
+                scene.close()
                 if (!iosCard) onDragProgress(task.id, 0f)
                 if (!iosDeck) onLeaving(false)
                 if (!removed) {

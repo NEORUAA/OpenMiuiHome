@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import com.miui.home.recents.SpringMotion
+import com.miui.home.MotionScene
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.math.PI
@@ -126,6 +127,10 @@ internal class FolderMotion(private val ios: Boolean = false) {
     }
 
     suspend fun play(expand: Boolean, speed: Float, requestedAt: Long? = null) {
+        MotionScene.Folder.start().use { animate(expand, speed, requestedAt) }
+    }
+
+    private suspend fun animate(expand: Boolean, speed: Float, requestedAt: Long?) {
         val token = ++playback
         retarget(expand)
         var last = System.nanoTime()

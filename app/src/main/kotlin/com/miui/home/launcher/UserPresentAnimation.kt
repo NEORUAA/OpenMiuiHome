@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import com.miui.home.BuildConfig
+import com.miui.home.MotionScene
 import com.miui.home.home
 import com.miui.home.model.Preference
 import com.miui.home.model.appKey
@@ -41,6 +42,7 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
     private enum class State { IDLE, PAUSE_WAIT, PREPARED, RESUME_WAIT }
 
     private val app = launcher.home
+    private var unlockScene: AutoCloseable? = null
     private val main = Handler(Looper.getMainLooper())
     private val displayManager = launcher.getSystemService(DisplayManager::class.java)!!
     private val keyguard = launcher.getSystemService(KeyguardManager::class.java)!!
@@ -173,6 +175,8 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
         val flight = flyIn
         if (BuildConfig.DEBUG) Log.d(TAG, "play count=${camera?.size} pivot=${camera?.pivot} minDis=${camera?.minimum}")
         val animation = ValueAnimator.ofFloat(0f, 1f)
+        unlockScene?.close()
+        unlockScene = MotionScene.Unlock.start()
         animator = animation
         animation.duration = flight?.durationMillis ?: camera?.durationMillis ?: 250L
         animation.interpolator = LinearInterpolator()
@@ -209,6 +213,8 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
     }
 
     private fun reset() {
+        unlockScene?.close()
+        unlockScene = null
         main.removeCallbacks(expirePause)
         main.removeCallbacks(expireResume)
         state = State.IDLE

@@ -1,5 +1,7 @@
 package com.miui.home.ui
 
+import com.miui.home.MotionScene
+
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import kotlinx.coroutines.CancellationException
@@ -355,6 +357,18 @@ private fun WorkspaceSurface(
     }
     val showTasks by remember(overview, metrics.ios) {
         derivedStateOf { overview.inline || overview.drag != null || overviewProgress > .003f }
+    }
+    if (showTasks && !overview.inline && overview.exitingToHome) {
+        DisposableEffect(overview) {
+            val scene = MotionScene.OverviewToHome.start()
+            onDispose { scene.close() }
+        }
+    }
+    LaunchedEffect(overview.inline) {
+        if (overview.inline) MotionScene.OverviewResponse.start().use { withFrameNanos { } }
+    }
+    LaunchedEffect(ui.draggingId) {
+        if (ui.draggingId != null) MotionScene.DragStart.start().use { withFrameNanos { } }
     }
     val backgroundBlur = { maxOf(layer.blur, overviewProgress.coerceIn(0f, 1f)) }
     val navOptions by ui.home.navigationActions.options.collectAsStateWithLifecycle()

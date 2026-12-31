@@ -1,5 +1,7 @@
 package com.miui.home.recents
 
+import com.miui.home.MotionScene
+
 import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Paint
@@ -104,6 +106,7 @@ class HomeMotion {
 
     @Stable
     private class Layer(val token: Any) {
+        var scenario: AutoCloseable? = null
         var taskId = -1
         var itemId by mutableStateOf<Long?>(null)
         var libraryIcon by mutableStateOf<LibraryIcon?>(null)
@@ -306,7 +309,8 @@ class HomeMotion {
     }
 
     internal fun begin(token: Any, source: WindowSample, away: Boolean, durationScale: Float,
-        fromTask: Boolean = false, overview: Boolean = false, ios: Boolean = false) {
+        fromTask: Boolean = false, overview: Boolean = false, ios: Boolean = false,
+        scenario: MotionScene) {
         if (away) cancelBackHookHandoff()
         val now = System.nanoTime()
         if (driver === settleFrames) Choreographer.getInstance().removeFrameCallback(settleFrames)
@@ -322,7 +326,11 @@ class HomeMotion {
         scene.aim(away, overview)
         speed = durationScale.coerceAtLeast(.01f)
         driver = token
-        layer(token)
+        val target = layer(token)
+        // Acquire the new scene before releasing a shared high-refresh request.
+        val previous = target.scenario
+        target.scenario = scenario.start()
+        previous?.close()
     }
 
     private fun advance(now: Long) {
@@ -411,6 +419,8 @@ class HomeMotion {
 
     fun clear(token: Any) {
         val layer = layers.firstOrNull { it.token === token } ?: return
+        layer.scenario?.close()
+        layer.scenario = null
         layer.returning?.animation?.let {
             it.removeAllListeners()
             it.removeAllUpdateListeners()

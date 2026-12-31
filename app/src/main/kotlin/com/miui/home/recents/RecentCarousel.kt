@@ -1,5 +1,7 @@
 package com.miui.home.recents
 
+import com.miui.home.MotionScene
+
 import android.animation.ValueAnimator
 import android.graphics.Rect
 import android.graphics.RectF
@@ -149,6 +151,7 @@ internal fun RecentCarousel(
             fun position(x: Float) = if (rtl) layout.width - x else x
             fun settle(velocity: Float, travel: Float) {
                 val fling = RecentFling(layout, page, velocity, lastPage, travel)
+                val scene = MotionScene.OverviewScroll.start()
                 animation = scope.launch {
                     if (fling.duration > 0f) {
                         val duration = (fling.duration * 1000).roundToInt().coerceAtLeast(1)
@@ -160,7 +163,7 @@ internal fun RecentCarousel(
                     } else {
                         animate(page, fling.target, fling.velocity, spring(1f, 246.74f)) { value, _ -> page = value }
                     }
-                }
+                }.also { job -> job.invokeOnCompletion { scene.close() } }
             }
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -187,17 +190,22 @@ internal fun RecentCarousel(
                 var lastTime = first.uptimeMillis
                 tracker.addPosition(first.uptimeMillis, first.position)
                 page = track(position(first.position.x), first.uptimeMillis)
-                val released = horizontalDrag(first.id) { change ->
-                    lastTime = change.uptimeMillis
-                    tracker.addPosition(lastTime, change.position)
-                    page = track(position(change.position.x), lastTime)
-                    change.consume()
+                val scene = MotionScene.OverviewScroll.start()
+                try {
+                    val released = horizontalDrag(first.id) { change ->
+                        lastTime = change.uptimeMillis
+                        tracker.addPosition(lastTime, change.position)
+                        page = track(position(change.position.x), lastTime)
+                        change.consume()
+                    }
+                    val upTime = currentEvent.changes.first().uptimeMillis
+                    val fingerSpeed = if (released && upTime - lastTime < 60) tracker.calculateVelocity().x * direction else 0f
+                    val velocity = deckDrag?.releaseSpeed(fingerSpeed, upTime) ?: fingerSpeed
+                    val travel = if (released && velocity == 0f && deckDrag != null) deckDrag.direction else velocity
+                    settle(velocity, travel)
+                } finally {
+                    scene.close()
                 }
-                val upTime = currentEvent.changes.first().uptimeMillis
-                val fingerSpeed = if (released && upTime - lastTime < 60) tracker.calculateVelocity().x * direction else 0f
-                val velocity = deckDrag?.releaseSpeed(fingerSpeed, upTime) ?: fingerSpeed
-                val travel = if (released && velocity == 0f && deckDrag != null) deckDrag.direction else velocity
-                settle(velocity, travel)
             }
         }
         val deck = if (layout.iosDeck && drag == null && swipe == null) Modifier.graphicsLayer {

@@ -1,5 +1,7 @@
 package com.miui.home.recents
 
+import com.miui.home.MotionScene
+
 import android.app.ActivityManager
 import android.content.Intent
 import android.graphics.Rect
@@ -18,6 +20,22 @@ import com.miui.home.launcher.WidgetSnapshot
 
 internal class LaunchSource(val bounds: Rect, val fromTask: Boolean, val widget: WidgetSnapshot? = null) {
     val requestedAt = SystemClock.uptimeMillis()
+    private var response: AutoCloseable? = null
+    private var timeout: android.os.Handler? = null
+
+    fun requested(main: android.os.Handler) {
+        response = MotionScene.LaunchResponse.start()
+        timeout = main
+        // An application can consume the launch without delivering a transition.
+        main.postDelayed({ received() }, this, 2000L)
+    }
+
+    fun received() {
+        timeout?.removeCallbacksAndMessages(this)
+        timeout = null
+        response?.close()
+        response = null
+    }
 }
 
 internal class AnimationTarget(private val remote: Parcelable) {

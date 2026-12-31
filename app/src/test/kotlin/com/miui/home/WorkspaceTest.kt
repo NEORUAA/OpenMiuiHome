@@ -76,6 +76,21 @@ import org.junit.Test
 import kotlin.random.Random
 
 class WorkspaceTest {
+    @Test
+    fun overlappingTransitionsShareTheHighRefreshRequestUntilTheLastOwnerReleases() {
+        val signals = mutableListOf<Int>()
+        val scenes = SceneCounter { id, active -> signals.add(if (active) id else -id) }
+        val home = scenes.start(MotionScene.SwipeHome)
+        val open = scenes.start(MotionScene.OpenIcon)
+        val next = scenes.start(MotionScene.OpenIcon)
+        home.close()
+        home.close()
+        open.close()
+        assertEquals(listOf(61, 319, 1351, 321, 777, -319, -1351), signals)
+        next.close()
+        assertEquals(listOf(-61, -321, -777), signals.takeLast(3))
+    }
+
     private val phone = Grid(4, 7)
     private fun item(id: Long, x: Int, y: Int = 0, page: Long = 1) =
         Item(id, "App $id", cell = Cell(page, x, y))

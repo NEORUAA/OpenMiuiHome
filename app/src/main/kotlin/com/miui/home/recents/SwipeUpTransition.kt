@@ -1,5 +1,7 @@
 package com.miui.home.recents
 
+import com.miui.home.MotionScene
+
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -888,7 +890,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val durationScale = app.state.value?.durationScale ?: 1f
             // Retarget the workspace spring at release. The dock's shade
             // alone cannot drive the full-screen scene filter.
-            if (mini) app.transitions.motion.begin(motionKey, source, away = false, durationScale = durationScale)
+            if (mini) app.transitions.motion.begin(motionKey, source, away = false, durationScale = durationScale,
+                scenario = MotionScene.SwipeHome)
             val end = WindowPose.frame(target.bounds, target.radius, 1f)
             val spring = SpringMotion(.88, if (mini) .36 else .40)
             val start = source.pose
@@ -980,7 +983,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 following = inherited ?: WindowSample(WindowPose.frame(RectF(screen), corners, 1f), 1f)
                 inherited = null
                 val first = requireNotNull(following)
-                app.transitions.motion.begin(motionKey, first, true, app.state.value?.durationScale ?: 1f, ios = iosHome)
+                app.transitions.motion.begin(motionKey, first, true, app.state.value?.durationScale ?: 1f,
+                    ios = iosHome, scenario = MotionScene.Gesture)
                 drawDrag(first)
             }
             if (frameTime == 0L && !released) {
@@ -1265,7 +1269,17 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             if (home && backHookHandoff && previewBlur == null) {
                 app.transitions.motion.beginBackHookHandoff(attached = true)
             }
-            app.transitions.motion.begin(motionKey, motionSource, !home, speed, fromTask, goal == Destination.OVERVIEW, ios = ios)
+            val scenario = when {
+                goal == Destination.OVERVIEW -> MotionScene.AppToOverview
+                home && (remote || backHookHandoff) -> MotionScene.CloseToHome
+                home -> MotionScene.SwipeHome
+                fromTask -> MotionScene.OpenTask
+                !resuming -> MotionScene.Gesture
+                anchor?.widget != null -> MotionScene.OpenWidget
+                else -> MotionScene.OpenIcon
+            }
+            app.transitions.motion.begin(motionKey, motionSource, !home, speed, fromTask,
+                goal == Destination.OVERVIEW, ios = ios, scenario = scenario)
             if (runSurfaceAnimation(motionSource, end, goal, spring, speed, ios, relativeY, previewOwned = previewBlur != null)) {
                 clearPreview()
                 return
@@ -1288,7 +1302,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                         if (app.transitions.returning === this) app.transitions.returning = null
                         RecentsNavigation.update(runner, RecentsNavigation.OPEN)
                         controller?.willFinishHome(false)
-                        app.transitions.motion.begin(motionKey, sample, away = true, durationScale = speed, fromTask = fromTask, ios = ios)
+                        app.transitions.motion.begin(motionKey, sample, away = true, durationScale = speed,
+                            fromTask = fromTask, ios = ios, scenario = MotionScene.OpenIcon)
                         // EXIT_TO_HOME skips TRANSIT_END_RECENTS_TRANSITION when mOpeningTasks is empty,
                         // and the closing activity may already be finishing; start it to merge into RecentsController.
                         if (remote) {

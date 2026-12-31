@@ -1,5 +1,7 @@
 package com.miui.home.recents
 
+import com.miui.home.MotionScene
+
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -121,7 +123,7 @@ class HomeTransitions(private val app: HomeApplication) {
         SystemClock.uptimeMillis() - it.requestedAt < 450L
     }
 
-    internal fun takeLaunch(token: Long): LaunchSource? = launches.remove(token)
+    internal fun takeLaunch(token: Long): LaunchSource? = launches.remove(token)?.also { it.received() }
 
     private var shell: IBinder? = null
     private var registered: Parcelable? = null
@@ -205,6 +207,8 @@ class HomeTransitions(private val app: HomeApplication) {
             val transition = remote(endpoint)
             ActivityOptions::class.java.getMethod("makeRemoteTransition", transition.javaClass)
                 .invoke(null, transition) as ActivityOptions
+        }.onSuccess {
+            endpoint.launch?.takeUnless { it.fromTask }?.let { it.requested(handler) }
         }.onFailure { Log.w(TAG, "App transition not available", it) }.getOrNull()
     }
 
@@ -249,6 +253,7 @@ class HomeTransitions(private val app: HomeApplication) {
         pendingRecents = null
         transfers.clear()
         widgetTasks.evictAll()
+        launches.values.forEach { it.received() }
         launches.clear()
         motion.clearAll()
         val service = shell
@@ -396,6 +401,7 @@ class HomeTransitions(private val app: HomeApplication) {
                 runCatching { readTakeover(data) }.getOrDefault(emptyList())
             } else emptyList()
             handler.post {
+                launch?.received()
                 if (mergedInto != null) {
                     // This transaction is Shell's proposed merge. Yield the old
                     // token so Shell can dispatch the next start to its owner.
@@ -594,7 +600,13 @@ class HomeTransitions(private val app: HomeApplication) {
                 animator.addListener(object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: Animator) = finish()
                 })
-                motion.begin(this, start, opening, speed, fromTask, ios = ios)
+                val scenario = when {
+                    !opening -> MotionScene.CloseToHome
+                    fromTask -> MotionScene.OpenTask
+                    launch?.widget != null -> MotionScene.OpenWidget
+                    else -> MotionScene.OpenIcon
+                }
+                motion.begin(this, start, opening, speed, fromTask, ios = ios, scenario = scenario)
                 app.wallpaperMotion.animateTo(if (opening) WallpaperMotion.APP else WallpaperMotion.HOME)
                 for (wall in wallpapers) initial.setVisibility(wall, true).setAlpha(wall, 1f).setLayer(wall, -1)
                 if (home != null) initial.setLayer(home.leash, 1).setVisibility(home.leash, true).setAlpha(home.leash, 1f)

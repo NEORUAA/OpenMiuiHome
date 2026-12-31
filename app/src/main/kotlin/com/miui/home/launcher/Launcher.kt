@@ -1,5 +1,7 @@
 package com.miui.home.launcher
 
+import com.miui.home.MotionScene
+
 import android.app.ActivityOptions
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -120,6 +122,10 @@ open class Launcher : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (primary) {
+            val scene = MotionScene.Resume.start()
+            android.view.Choreographer.getInstance().postFrameCallback { scene.close() }
+        }
         assistant.state(3)
         if (primary) {
             search.resume()
@@ -452,7 +458,7 @@ open class Launcher : ComponentActivity() {
 
     private fun startApp(item: Item, entry: AppEntry?, bounds: Rect?, options: ActivityOptions?) {
         runCatching {
-            home.apps.start(item, entry, bounds, options)
+            MotionScene.LaunchRequest.start().use { home.apps.start(item, entry, bounds, options) }
             if (entry != null) {
                 home.markLaunched(entry.key)
                 val usage = home.getSharedPreferences("app_usage", MODE_PRIVATE)
