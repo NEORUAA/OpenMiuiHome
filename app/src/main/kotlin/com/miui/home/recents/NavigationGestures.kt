@@ -407,9 +407,9 @@ class NavigationGestures(
     private fun signalOverview() {
         if (holdFeedbackSent) return
         holdFeedbackSent = true
-        // On iOS the pause haptic commits this gesture. UP can carry
-        // an unrelated final velocity sample as the finger rolls off the glass.
-        overviewConfirmed = holding && service.home.state.value?.iosHome == true
+        // A final velocity sample on UP must not undo an app hold. Only the
+        // stock workspace gesture supports retreating from a hold.
+        overviewConfirmed = holding && (!draggingHome || service.home.state.value?.iosHome == true)
         service.home.haptics.play(HomeHaptics.Effect.RECENTS)
     }
 
