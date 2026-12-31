@@ -606,13 +606,13 @@ private fun WorkspaceSurface(
             ui.enterFolder(placement.cell.container)
         }
     }
-    val edge by remember(ui, metrics) {
+    val edge by remember(ui, metrics, direction) {
         derivedStateOf {
             val x = ui.drag?.pointer?.x
             when {
-                metrics.ios || x == null || ui.folderId != null || ui.thumbnailTarget != null -> 0
-                x < metrics.size.width * .055f -> -1
-                x > metrics.size.width * .945f -> 1
+                metrics.ios || x == null || ui.pagingDrag || ui.folderId != null || ui.thumbnailTarget != null -> 0
+                x < metrics.size.width * .055f -> -direction.toInt()
+                x > metrics.size.width * .945f -> direction.toInt()
                 else -> 0
             }
         }

@@ -853,7 +853,8 @@ private class DragPager(
 
     fun dropPage(): Long {
         finish()
-        val page = destination ?: if (state.geometry.ios) pager.currentPage else return state.activePage
+        // The drop can precede the SideEffect that publishes the newly visible page.
+        val page = destination ?: pager.currentPage
         val space = state.launcherState.workspace
         return space.screens.getOrNull(page - firstPage) ?: space.nextScreen
     }
