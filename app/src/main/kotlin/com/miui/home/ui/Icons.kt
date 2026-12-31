@@ -137,13 +137,14 @@ fun IconLabel(
     modifier: Modifier = Modifier,
     color: Color = LocalHomeInk.current,
     newInstall: Boolean = false,
+    shadow: Boolean = true,
 ) {
     val font = with(LocalDensity.current) { size.toSp() }
     if (LocalIosAppearance.current) {
         IosIconLabel(text, font, modifier, color, newInstall)
         return
     }
-    val style = TextStyle(shadow = if (color == Color.White) Shadow(Color(0x66000000),
+    val style = TextStyle(shadow = if (shadow && color == Color.White) Shadow(Color(0x66000000),
         androidx.compose.ui.geometry.Offset(0f, 1f), 4f) else null)
     if (newInstall) {
         Row(modifier.wrapContentWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -170,6 +171,7 @@ fun AppIcon(
     progress: Int? = null,
     dynamic: Boolean = true,
     badgeAlpha: Float = 1f,
+    highlight: Boolean = item != null,
 ) {
     val context = LocalContext.current
     val assets = context.home.apps
@@ -287,7 +289,7 @@ fun AppIcon(
             artwork != null && !artwork.masked -> Image(
                 artwork.image.asImageBitmap(), null, face, contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
             )
-            image != null -> IconImage(image, corner, face, !ios && item != null && LocalWorkspaceMaterial.current.glass,
+            image != null -> IconImage(image, corner, face, !ios && highlight && LocalWorkspaceMaterial.current.glass,
                 iosHighlight = fusedIconHighlight)
             else -> Box(
                 face.background(Color.White.copy(alpha = .42f), shape),

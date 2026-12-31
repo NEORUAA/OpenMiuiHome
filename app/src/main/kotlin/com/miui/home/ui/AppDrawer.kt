@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.capsule.ContinuousCapsule
+import com.kyant.shapes.RoundedRectangle
 import com.miui.home.R
 import kotlin.math.roundToInt
 import com.miui.home.model.*
@@ -91,7 +93,7 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
     val opacity = if (automatic) 0f else state.get(Preference.DRAWER_ALPHA).toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f
     val light = if (opacity < .5f) LocalHomeInk.current == Color.Black else appearance == "light"
     val ink = if (light) Color.Black else Color.White
-    val background = if (appearance == "light") Color(0xFFF7F7F7) else Color.Black
+    val background = if (appearance == "light" || (automatic && light)) Color(0xFFF7F7F7) else Color.Black
     val field = rememberTextFieldState()
     val query = field.text.toString().trim()
     val focus = remember { FocusRequester() }
@@ -117,6 +119,7 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
     val grid = rememberLazyGridState()
     val columns = ui.geometry.drawerColumns
     val colorsEnabled = !searching && current == 0 && state.enabled(Preference.COLOR_FILTER)
+    val barHeight = if (colorsEnabled) drawerFilterHeight else drawerSearchHeight
     val colors by produceState<Map<AppKey, Int>>(emptyMap(), apps, colorsEnabled) {
         if (colorsEnabled && value.keys != apps.mapTo(mutableSetOf()) { it.key }) {
             value = withContext(Dispatchers.Default) {
@@ -206,15 +209,18 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
     val rowHeight = (metrics.rowHeight / metrics.unit).dp
     val pins = if (ui.tablet && !ui.workOnly) ui.home.mirror.pins.collectAsStateWithLifecycle().value else emptyList()
     val horizontal = (metrics.left / metrics.unit).coerceIn(0f, 28f).dp
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val back = LocalGlassBackdrop.current
     val panel = rememberLayerBackdrop(onDrawUnderlay = { back?.let { drawLayer(it.graphicsLayer) } })
-    Box(Modifier.fillMaxSize().background(background.copy(opacity))) {
+    val scrim = if (automatic) background.copy(alpha = .18f) else background.copy(alpha = opacity)
+    Box(Modifier.fillMaxSize().background(scrim)) {
         Box(Modifier.fillMaxSize().layerBackdrop(panel)) {
             if (searching) {
                 SideEffect { ui.drawerScrolled = { true } }
                 val results = if (query.isEmpty()) suggested else filtered
                 LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
-                    modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(bottom = 74.dp),
+                    modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(bottom = 74.dp)
+                        .drawerFade(grid, fadeEnd = true),
                     contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 58.dp, bottom = 12.dp),
                     verticalArrangement = if (query.isEmpty()) Arrangement.Bottom else Arrangement.spacedBy(10.dp)) {
                     items(results, key = { it.key.key }) { tile(it) }
@@ -246,14 +252,16 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
                     Box(Modifier.fillMaxSize()) {
                         LazyVerticalGrid(GridCells.Fixed(columns), state = list, userScrollEnabled = editing == null,
                             modifier = Modifier.fillMaxSize()
+                            .drawerFade(list)
                             .graphicsLayer { alpha = if (choosing) .48f else 1f }
                             .revealFrom(revealOrigin - Offset(0f, metrics.status + 78f * metrics.unit)) { reveal.value },
-                            contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 10.dp, bottom = 94.dp),
+                            contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 10.dp,
+                                bottom = barHeight + 20.dp + bottomInset),
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (tips.isNotEmpty()) {
                                 items(tips, key = { "tip:${it.key.key}" }) { tile(it) }
                                 item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Box(Modifier.fillMaxWidth().height(4.dp).padding(horizontal = 16.dp)) {
+                                    Box(Modifier.fillMaxWidth().height(4.dp).offset(y = (-5).dp).padding(horizontal = 16.dp)) {
                                         Spacer(Modifier.fillMaxWidth().height(.5.dp).background(ink.copy(.14f)))
                                     }
                                 }
@@ -263,13 +271,20 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
                                 items(pins, key = { it.marker }) { PhonePinTile(ui, it, ink) }
                             }
                             if (group != null) item {
-                                Column(Modifier.fillMaxWidth().height(rowHeight).padding(top = 10.dp)
-                                    .pressScale { editing = group }, horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Glass(Modifier.size((metrics.icon / metrics.unit).dp), 15.dp, opacity = .17f, blur = 30.dp) {
-                                        Icon(MiuixIcons.Symbol.Edit.toImageVector(), null,
-                                            Modifier.align(Alignment.Center).size(29.dp), tint = ink)
+                                val size = (metrics.icon / metrics.unit).dp
+                                val artwork = if (light) "ic_edit_light_new.svg" else "ic_edit_dark_new.svg"
+                                Column(Modifier.fillMaxWidth().height(rowHeight).pressScale { editing = group }
+                                    .padding(top = ((rowHeight - size - 19.dp) / 2).coerceAtLeast(0.dp)),
+                                    horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Illustration(artwork, Modifier.size(size), metrics.icon.roundToInt()) {
+                                        val tint = if (light) Color.Gray else Color.White
+                                        Box(Modifier.size(size).background(tint.copy(alpha = .3f),
+                                            RoundedRectangle(size * ICON_BLOOM_RADIUS)), contentAlignment = Alignment.Center) {
+                                            Icon(MiuixIcons.Symbol.Edit.toImageVector(), null, Modifier.size(size / 2), tint = Color.White)
+                                        }
                                     }
-                                    IconLabel(stringResource(R.string.edit), metrics.text, Modifier.padding(top = 3.dp), color = ink)
+                                    IconLabel(stringResource(R.string.edit), metrics.text, Modifier.padding(top = 4.dp),
+                                        color = ink, shadow = false)
                                 }
                             }
                         }
@@ -284,11 +299,16 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
         CompositionLocalProvider(LocalGlassBackdrop provides panel) {
             Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 28.dp, end = 28.dp, top = 30.dp)) {
                 if (!searching) DrawerTabs(categories, pager, ink, ui.activity.primary)
-                else Glass(Modifier.align(Alignment.CenterEnd).size(40.dp).pressScale(::stopSearch),
-                    20.dp, ContinuousCapsule, .16f, blur = 28.dp) {
+                else DrawerGlass(Modifier.align(Alignment.CenterEnd).size(40.dp).pressScale(::stopSearch), 40.dp) {
                     Icon(MiuixIcons.Symbol.Close1.toImageVector(), stringResource(R.string.close),
                         Modifier.align(Alignment.Center).size(21.dp), tint = ink)
                 }
+            }
+            if (!searching) {
+                val end = background.copy(alpha = .30f)
+                Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .height(barHeight + 8.dp + bottomInset)
+                    .background(Brush.verticalGradient(0f to end.copy(alpha = 0f), .8f to end, 1f to end)))
             }
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding()
                 .padding(horizontal = 28.dp, vertical = 8.dp)) {
@@ -344,21 +364,23 @@ private fun BoxScope.DrawerIndex(
         entries.forEachIndexed { index, entry -> first.putIfAbsent(entry.initial, index + start) }
         buildList {
             add('#' to 0)
-            for (c in 'A'..'Z') first[c]?.let { add(c to it) }
+            // LetterScrollBar.defaultIndexItem keeps the Latin rail stable across app changes.
+            for (c in 'A'..'Z') add(c to (first[c] ?: -1))
             first.filterKeys { it != '#' && it !in 'A'..'Z' }.forEach { (c, index) -> add(c to index) }
-            first['#']?.let { add('…' to it) }
+            add('…' to (first['#'] ?: -1))
         }
     }
     val current by remember(grid, sections) {
         derivedStateOf {
             val index = grid.firstVisibleItemIndex
-            if (index == 0) 0 else sections.indexOfLast { it.second <= index }.coerceAtLeast(0)
+            if (index == 0) 0 else sections.indexOfLast { it.second in 0..index }.coerceAtLeast(0)
         }
     }
     var held by remember(sections) { mutableIntStateOf(-1) }
     var pointer by remember { mutableFloatStateOf(0f) }
     val trackHeight = if (letters) Modifier.heightIn(max = (sections.size * 18).dp) else Modifier.fillMaxHeight()
-    Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = 112.dp),
+    val railInset = 78.dp + with(LocalDensity.current) { ui.geometry.status.toDp() }
+    Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = railInset),
         contentAlignment = Alignment.CenterEnd) {
         DisposableEffect(ui) { onDispose { ui.drawerIndex = androidx.compose.ui.geometry.Rect.Zero } }
         Box(Modifier.then(trackHeight).fillMaxHeight().width(28.dp)
@@ -376,7 +398,11 @@ private fun BoxScope.DrawerIndex(
                         if (index == held) return
                         ui.home.haptics.play(com.miui.home.HomeHaptics.Effect.SECTION)
                         held = index
-                        val position = if (letters) sections[index].second else index * columns
+                        val position = if (letters) {
+                            // An empty letter lands on the next populated section, or the end.
+                            val next = (index..sections.lastIndex).firstOrNull { sections[it].second >= 0 }
+                            if (next == null) start + entries.lastIndex else sections[next].second
+                        } else index * columns
                         scope.launch { grid.scrollToItem(position) }
                     }
                     try {
@@ -399,8 +425,8 @@ private fun BoxScope.DrawerIndex(
                     sections.forEachIndexed { index, (letter, _) ->
                         val active = if (held < 0) current == index else held == index
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text(letter.toString(), color = if (active) Color(0xFF3482FF) else ink.copy(.88f),
-                                fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1)
+                            Text(letter.toString(), color = if (active) Color(0xFF3482FF) else ink,
+                                fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                         }
                     }
                 }
@@ -452,8 +478,8 @@ private fun DrawerIcon(
     }.then(action).padding(top = ((height - icon - label) / 2).coerceAtLeast(0.dp)),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         AppIcon(entry, icon, Modifier.onGloballyPositioned { target.bounds = it.boundsInRoot() },
-            badge = count, progress = progress)
-        if (!iconOnly) IconLabel(entry.title, ui.geometry.text, color = ink, newInstall = newInstall)
+            badge = count, progress = progress, highlight = true)
+        if (!iconOnly) IconLabel(entry.title, ui.geometry.text, color = ink, newInstall = newInstall, shadow = false)
     }
 }
 
