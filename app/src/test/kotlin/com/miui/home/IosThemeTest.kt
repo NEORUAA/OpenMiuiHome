@@ -801,6 +801,7 @@ class IosThemeTest {
             WindowSample(icon, 0f), screen, side = 180, opening = true, speed = 1f, ios = true, relativeY = 0.5f,
         )
         assertEquals(170, sfParams.size)
+        assertEquals(2f, sfParams[16 * 9 + 11 * 2 + 1], 0f)
         assertTrue(sfParams.all { it.isFinite() })
 
         // Exact 19-spring hyperGenie model: open, close, host viewport, and velocity-preserving mid-flight retarget

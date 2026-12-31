@@ -53,21 +53,28 @@ internal fun IconImage(
     })
 }
 
-internal fun surfaceIcon(bitmap: Bitmap, side: Int, bloom: Boolean, cornerRatio: Float = ICON_BLOOM_RADIUS): Bitmap {
-    val size = Size(side.toFloat(), side.toFloat())
-    val radius = size.width * cornerRatio
+internal fun surfaceIcon(bitmap: Bitmap, side: Int, height: Int): Bitmap {
     val picture = Picture()
-    val canvas = picture.beginRecording(side, side)
-    canvas.drawPath(continuousPath(size, radius).asAndroidPath(), iconPaint(bitmap, size, radius, bloom))
+    val canvas = picture.beginRecording(side, height)
+    // Only the moving outline owns corners and highlights. Baking the desktop
+    // bevel into this texture would leave a bright seam across the extension.
+    val scale = side.toFloat()
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        shader = iconShader(bitmap, Size(scale, scale))
+    }
+    canvas.drawRect(0f, 0f, scale, height.toFloat(), paint)
     picture.endRecording()
-    return Bitmap.createBitmap(picture, side, side, Bitmap.Config.HARDWARE)
+    return Bitmap.createBitmap(picture, side, height, Bitmap.Config.HARDWARE)
 }
 
-private fun iconPaint(bitmap: Bitmap, size: Size, corner: Float, bloom: Boolean): Paint {
-    val image = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+internal fun iconShader(bitmap: Bitmap, size: Size? = null) =
+    BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
         setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
-        setLocalMatrix(Matrix().apply { setScale(size.width / bitmap.width, size.height / bitmap.height) })
+        if (size != null) setLocalMatrix(Matrix().apply { setScale(size.width / bitmap.width, size.height / bitmap.height) })
     }
+
+private fun iconPaint(bitmap: Bitmap, size: Size, corner: Float, bloom: Boolean): Paint {
+    val image = iconShader(bitmap, size)
     val shader = if (!bloom) image else runCatching {
         RuntimeShader(ICON_LIGHT).apply {
             setInputShader("image", image)

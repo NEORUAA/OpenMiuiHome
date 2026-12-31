@@ -755,6 +755,11 @@ class WorkspaceTest {
         }
         val params = surfaceParameters(incoming, large, 186, true, 1f)
         assertEquals(170, params.size)
+        // The compositor's tileType follows the large-icon flag in the V3 constants.
+        val tileType = 16 * 9 + 11 * 2 + 1
+        assertEquals(2f, params[tileType], 0f)
+        val widget = surfaceParameters(incoming, large, 372, true, 1f, height = 186, widget = true)
+        assertEquals(0f, widget[tileType], 0f)
         assertEquals(large.cornerRatios.topLeft, params[8 * 9 + 2], .00001f)
         assertEquals(large.cornerRatios.bottomRight, params[12 * 9 + 2], .00001f)
         assertEquals(130f, large.corners.topLeft, .001f)

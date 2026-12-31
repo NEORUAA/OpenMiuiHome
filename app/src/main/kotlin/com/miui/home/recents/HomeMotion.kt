@@ -4,7 +4,7 @@ import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Rect
-import android.graphics.RectF
+import android.graphics.Matrix
 import android.view.Choreographer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -12,12 +12,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.nativeCanvas
 import com.miui.home.ui.AppIcon
 import com.miui.home.ui.continuousPath
+import com.miui.home.ui.iconShader
 import androidx.compose.ui.platform.LocalContext
 import com.miui.home.home
 import com.miui.home.launcher.WidgetSnapshot
@@ -498,7 +499,15 @@ class HomeMotion {
                 val entry = layer.entry ?: remember(catalog, item, layer.pkg) {
                     item?.let(catalog::resolve) ?: layer.pkg?.let(catalog::first)
                 }
-                Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
+                val apps = LocalContext.current.home.apps
+                val image = layer.transferredIcon ?: remember(entry, item) {
+                    if (entry != null && item?.icon == null && item?.isLargeIcon != true) {
+                        apps.cachedIcon(entry, LocalDateTime.now())
+                    } else null
+                }
+                if (image != null) {
+                    FlightImage(layer, image, size)
+                } else Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
                     AppIcon(entry, size, Modifier.graphicsLayer {
                         val pose = layer.pose ?: return@graphicsLayer
                         val offset = returning.target?.movement() ?: Offset.Zero
@@ -543,8 +552,10 @@ class HomeMotion {
 
     @Composable
     private fun FlightImage(layer: Layer, image: Bitmap, size: Dp) {
-        val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
-        val dest = remember { RectF() }
+        val widget = layer.widget != null
+        val shader = remember(image) { iconShader(image) }
+        val paint = remember(shader) { Paint(Paint.ANTI_ALIAS_FLAG).also { it.shader = shader } }
+        val matrix = remember { Matrix() }
         Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
             Canvas(Modifier.size(size).graphicsLayer {
                 val pose = layer.pose
@@ -552,8 +563,9 @@ class HomeMotion {
                     alpha = 0f
                 } else {
                     alpha = 1f
-                    translationX = pose.x - this.size.width * .5f
-                    translationY = pose.y - this.size.height * .5f
+                    val offset = layer.returning?.target?.movement() ?: Offset.Zero
+                    translationX = pose.x + offset.x - this.size.width * .5f
+                    translationY = pose.y + offset.y - this.size.height * .5f
                     rotationZ = pose.rotation
                     scaleX = pose.width / this.size.width
                     scaleY = pose.height / this.size.height
@@ -563,21 +575,17 @@ class HomeMotion {
                 if (pose != null && pose.alpha < 1f && pose.width >= 1f && pose.height >= 1f) {
                     val bounds = Size(pose.width, pose.height)
                     val mask = continuousPath(bounds, pose.radius)
-                    val srcW = image.width.toFloat().coerceAtLeast(1f)
-                    val srcH = image.height.toFloat().coerceAtLeast(1f)
-                    // Center-crop to match SurfaceAnimation.drag without edge-color smearing.
-                    val cover = maxOf(bounds.width / srcW, bounds.height / srcH)
-                    val drawW = srcW * cover
-                    val drawH = srcH * cover
-                    val left = (bounds.width - drawW) * .5f
-                    val top = (bounds.height - drawH) * .5f
-                    dest.set(left, top, left + drawW, top + drawH)
+                    // Widgets cover their frame. App icons keep the full width and extend below.
+                    val fitWidth = bounds.width / image.width
+                    val factor = if (widget) maxOf(fitWidth, bounds.height / image.height) else fitWidth
+                    matrix.setScale(factor, factor)
+                    if (widget) matrix.postTranslate(
+                        (bounds.width - image.width * factor) * .5f,
+                        (bounds.height - image.height * factor) * .5f,
+                    )
+                    shader.setLocalMatrix(matrix)
                     scale(this.size.width / bounds.width, this.size.height / bounds.height, Offset.Zero) {
-                        clipPath(mask) {
-                            drawIntoCanvas { canvas ->
-                                canvas.nativeCanvas.drawBitmap(image, null, dest, paint)
-                            }
-                        }
+                        drawIntoCanvas { it.nativeCanvas.drawPath(mask.asAndroidPath(), paint) }
                     }
                 }
             }

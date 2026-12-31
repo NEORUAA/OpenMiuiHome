@@ -326,14 +326,17 @@ private val surfaceMatrix by lazy {
 }
 
 /** All bounds and radii in a WindowPose are in display space, before the leash transform. */
-internal class WindowSurface(private val screen: Rect) {
+internal class WindowSurface(private val screen: Rect, private val iconExtension: Boolean = false) {
     private val crop = Rect()
     private val corners = SurfaceCorners()
 
     fun place(tx: SurfaceControl.Transaction, leash: SurfaceControl, pose: WindowPose, centered: Boolean = false) {
-        val scale = max(pose.width / screen.width(), pose.height / screen.height()).coerceAtLeast(.01f)
+        val fitWidth = pose.width / screen.width()
+        val scale = (if (iconExtension) fitWidth else max(fitWidth, pose.height / screen.height())).coerceAtLeast(.01f)
         crop.set(0, 0, (pose.width / scale).roundToInt().coerceAtLeast(1), (pose.height / scale).roundToInt().coerceAtLeast(1))
-        if (centered || pose.rotation != 0f) crop.offsetTo((screen.width() - crop.width()) / 2, (screen.height() - crop.height()) / 2)
+        if (centered || (pose.rotation != 0f && !iconExtension)) {
+            crop.offsetTo((screen.width() - crop.width()) / 2, (screen.height() - crop.height()) / 2)
+        }
         if (pose.rotation != 0f) {
             val radians = Math.toRadians(pose.rotation.toDouble())
             val c = cos(radians).toFloat() * scale

@@ -891,9 +891,10 @@ bool cell(float2 p, float4 a, float4 b, float4 c, float4 d, out float2 uv) {
 }
 
 half4 sampleIcon(float2 uv, float aspect) {
-    float2 local = (uv - float2(0.5)) * float2(1.0, aspect);
-    float side = max(0.001, min(1.0, aspect));
-    float2 iuv = clamp(local / side + float2(0.5), 0.025, 0.975);
+    // Fit the square artwork inside the visible mesh, then extend its lower edge.
+    float side = min(1.0, aspect);
+    float2 iuv = float2((uv.x - 0.5) / side + 0.5, uv.y * aspect / side);
+    iuv = clamp(iuv, 0.0, 1.0);
     half4 base = iconTex.eval(iuv * iconSize);
     half4 fill = iconTex.eval(clamp(iuv, 0.12, 0.88) * iconSize);
     return base + fill * (1.0 - base.a);
