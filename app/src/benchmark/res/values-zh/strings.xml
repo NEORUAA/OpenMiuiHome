@@ -13,7 +13,12 @@
     <string name="bench_route">测试场景</string>
     <string name="bench_probe">检查设备能力</string>
     <string name="bench_start">开始测试</string>
-    <string name="bench_hint">请授予 Root 权限，测试期间请勿触屏。系统会临时安装四个测试应用。</string>
+    <string name="bench_hint">测试时触摸屏幕可暂停。系统会临时安装四个测试应用。</string>
+    <string name="bench_paused">测试已暂停</string>
+    <string name="bench_end">结束测试</string>
+    <string name="bench_retry">重测本项</string>
+    <string name="bench_stopping">正在结束测试…</string>
+    <string name="bench_cancelled">测试已结束 · 已完成 %1$d 项</string>
     <string name="bench_power_hint">开始前请断开充电，每套主题至少需要 28 分钟。</string>
     <string name="bench_progress">已完成 %1$d / %2$d</string>
     <string name="bench_last">最近一次报告</string>

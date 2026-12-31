@@ -13,7 +13,12 @@
     <string name="bench_route">Scenario</string>
     <string name="bench_probe">Check device support</string>
     <string name="bench_start">Start benchmark</string>
-    <string name="bench_hint">Grant root access and leave the screen untouched. Four test apps are installed temporarily.</string>
+    <string name="bench_hint">Touch the screen to pause. Four test apps are installed temporarily.</string>
+    <string name="bench_paused">Benchmark paused</string>
+    <string name="bench_end">End test</string>
+    <string name="bench_retry">Retry this case</string>
+    <string name="bench_stopping">Ending test…</string>
+    <string name="bench_cancelled">Test ended · %1$d completed</string>
     <string name="bench_power_hint">Disconnect the charger before starting. Allow at least 28 minutes per appearance.</string>
     <string name="bench_progress">%1$d of %2$d completed</string>
     <string name="bench_last">Last report</string>

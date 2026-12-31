@@ -71,6 +71,7 @@ internal class Fixtures(
     }
 
     fun awaitPhase() = gate?.await(5, TimeUnit.SECONDS) == true
+    fun abortPhase() = gate?.countDown()
 
     fun switch(key: String, value: String) {
         require(key == Preference.APPEARANCE || key == Preference.MODE)

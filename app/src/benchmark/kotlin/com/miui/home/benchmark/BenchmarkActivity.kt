@@ -5,10 +5,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.miui.home.R
@@ -25,6 +31,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import java.io.File
 
@@ -95,13 +105,35 @@ class BenchmarkActivity : ComponentActivity() {
             val rows = report?.optJSONArray("results")
             List(rows?.length() ?: 0) { rows!!.getJSONObject(it) }
         }
-        SettingsScaffold(stringResource(R.string.bench_benchmark), ::finish, tablet) {
+        BackHandler(enabled = status.active) { if (!status.paused) Benchmark.stop() }
+        SettingsScaffold(stringResource(R.string.bench_benchmark),
+            back = { if (status.active) Benchmark.stop() else finish() }, tablet = tablet,
+            dialogs = {
+                GlassDialog(
+                    backdrop = LocalPanelBackdrop.current,
+                    show = status.paused,
+                    title = stringResource(R.string.bench_paused),
+                    onDismissRequest = {},
+                ) {
+                    BasicComponent(title = stringResource(R.string.bench_progress, status.done, status.total))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        GlassDialogButton(onClick = Benchmark::stop, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.bench_end))
+                        }
+                        GlassDialogButton(onClick = Benchmark::retry, modifier = Modifier.weight(1f),
+                            role = GlassDialogButtonRole.Primary) {
+                            Text(stringResource(R.string.bench_retry))
+                        }
+                    }
+                }
+            }) {
             if (status.active) {
                 settingsCard {
-                    if (status.waiting) BasicComponent(title = stringResource(R.string.bench_attach))
+                    if (status.stopping) BasicComponent(title = stringResource(R.string.bench_stopping))
+                    else if (status.waiting) BasicComponent(title = stringResource(R.string.bench_attach))
                     else BasicComponent(title = stringResource(R.string.bench_progress, status.done, status.total),
                         summary = status.current)
-                    ArrowPreference(title = stringResource(R.string.cancel), onClick = { Benchmark.stop() })
+                    if (!status.stopping) ArrowPreference(title = stringResource(R.string.cancel), onClick = Benchmark::stop)
                 }
             } else settingsCard {
                 val backdrop = LocalPanelBackdrop.current
@@ -130,6 +162,7 @@ class BenchmarkActivity : ComponentActivity() {
                 settingsCard(R.string.bench_last) {
                     val info = report?.optJSONObject("capabilities")
                     val summary = when {
+                        report?.optString("status") == "cancelled" -> stringResource(R.string.bench_cancelled, results.size)
                         report?.optString("status") != "complete" -> stringResource(R.string.bench_failed)
                         results.isNotEmpty() -> stringResource(R.string.bench_summary, results.size,
                             results.count { it.optString("status") == "ok" }, results.count { it.optString("status") == "observe" })

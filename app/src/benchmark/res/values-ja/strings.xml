@@ -13,7 +13,12 @@
     <string name="bench_route">シナリオ</string>
     <string name="bench_probe">端末の対応状況を確認</string>
     <string name="bench_start">測定を開始</string>
-    <string name="bench_hint">Root 権限を許可し、測定中は画面に触れないでください。テストアプリを 4 件一時的にインストールします。</string>
+    <string name="bench_hint">測定中に画面をタッチすると一時停止します。テストアプリを 4 件一時的にインストールします。</string>
+    <string name="bench_paused">測定を一時停止中</string>
+    <string name="bench_end">測定を終了</string>
+    <string name="bench_retry">この項目を再測定</string>
+    <string name="bench_stopping">終了処理中…</string>
+    <string name="bench_cancelled">測定終了 · %1$d 件完了</string>
     <string name="bench_power_hint">充電器を外してから開始してください。各テーマに最低 28 分かかります。</string>
     <string name="bench_progress">%2$d 件中 %1$d 件完了</string>
     <string name="bench_last">前回のレポート</string>

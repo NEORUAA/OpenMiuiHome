@@ -12,6 +12,8 @@ import com.miui.home.HomeApplication
 import com.miui.home.model.isLauncherTablet
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -38,18 +40,58 @@ internal data class Request(
     }
 }
 
+private class Paused : Exception()
+
 private class Driver(socket: LocalSocket) {
     private val input = DataInputStream(socket.inputStream.buffered())
     private val output = DataOutputStream(socket.outputStream.buffered())
+    private val pause = MutableStateFlow<CompletableDeferred<Unit>?>(null)
+    private var phase: Fixtures? = null
+
+    fun interrupt(): Boolean = synchronized(output) {
+        if (pause.value != null) return false
+        pause.value = CompletableDeferred()
+        phase?.abortPhase()
+        output.writeInt(INTERRUPT)
+        output.flush()
+        true
+    }
+
+    fun retry() { pause.value?.complete(Unit) }
+
+    suspend fun awaitRetry() {
+        requireNotNull(pause.value).await()
+        pause.value = null
+    }
+
+    fun checkpoint() {
+        if (pause.value != null) throw Paused()
+    }
+
+    suspend fun rest(ms: Long) {
+        if (withTimeoutOrNull(ms) { pause.first { it != null } } != null) throw Paused()
+    }
 
     fun send(op: String, spec: JSONObject = JSONObject(), data: Fixtures? = null): JSONObject {
         val payload = spec.put("op", op).toString().toByteArray()
-        output.writeInt(payload.size)
-        output.write(payload)
-        output.flush()
-        if (spec.has("phaseIndex")) {
-            output.writeBoolean(requireNotNull(data).awaitPhase())
+        val playback = op == "play" || op == "reset"
+        val trigger = data?.takeIf { spec.has("phaseIndex") }
+        synchronized(output) {
+            if (playback) checkpoint()
+            phase = trigger
+            output.writeInt(payload.size)
+            output.write(payload)
             output.flush()
+        }
+        if (trigger != null) {
+            val crossed = trigger.awaitPhase()
+            synchronized(output) {
+                phase = null
+                if (pause.value == null) {
+                    output.writeInt(if (crossed) PHASE_READY else PHASE_TIMEOUT)
+                    output.flush()
+                }
+            }
         }
         var size = input.readInt()
         // Configuration actions use the same device clock as touches, but stay in the host process.
@@ -62,6 +104,7 @@ private class Driver(socket: LocalSocket) {
         require(size in 1..4_000_000)
         val reply = ByteArray(size)
         input.readFully(reply)
+        if (playback) checkpoint()
         return JSONObject(reply.decodeToString())
     }
 }
@@ -72,20 +115,47 @@ internal data class Progress(
     val done: Int = 0,
     val total: Int = 0,
     val waiting: Boolean = false,
+    val paused: Boolean = false,
+    val stopping: Boolean = false,
 )
 
 internal object Benchmark {
     val progress = MutableStateFlow(Progress())
     val last = MutableStateFlow<JSONObject?>(null)
     private var run: Job? = null
-    @Volatile private var connection: LocalSocket? = null
+    @Volatile private var driver: Driver? = null
     @Volatile private var pending: LocalServerSocket? = null
     fun file(app: HomeApplication) = File(app.filesDir, "benchmark/latest.json")
 
     fun stop() {
+        if (!progress.value.active || progress.value.stopping) return
+        progress.update { it.copy(paused = false, stopping = true) }
         run?.cancel()
         pending?.close()
-        connection?.close()
+        runCatching { driver?.interrupt() }.onFailure { Log.w("HomeBench", "Driver already closed", it) }
+    }
+
+    private fun pause(app: HomeApplication): Boolean {
+        val state = progress.value
+        if (!state.active || state.stopping || state.paused) return false
+        if (runCatching { driver?.interrupt() }.getOrNull() != true) return false
+        progress.update { it.copy(paused = true) }
+        app.startActivity(Intent(app, BenchmarkActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        return true
+    }
+
+    fun retry() {
+        driver?.retry()
+    }
+
+    private fun completedTraces(results: JSONArray): JSONArray {
+        val files = JSONArray()
+        for (i in 0 until results.length()) {
+            val sample = results.getJSONObject(i).optJSONObject("sample") ?: continue
+            if (sample.has("trace")) files.put(sample.getString("trace"))
+        }
+        return files
     }
 
     fun start(app: HomeApplication, request: Request) {
@@ -141,24 +211,28 @@ internal object Benchmark {
                         progress.value = Progress(active = true)
                         ensureActive()
                         socket.soTimeout = 340000
-                        connection = socket
-                        val driver = Driver(socket)
-                        report.put("capabilities", driver.send("probe"))
-                        if (request.suite != "doctor") execute(app, request, driver, report, results)
-                        val cleanup = driver.send("finish")
-                        report.put("cleanup", cleanup)
-                        check(cleanup.getJSONArray("remaining").length() == 0)
+                        val client = Driver(socket)
+                        driver = client
+                        try {
+                            report.put("capabilities", client.send("probe"))
+                            ensureActive()
+                            if (request.suite != "doctor") execute(app, request, client, report, results)
+                        } finally {
+                            val cleanup = client.send("finish", JSONObject().put("traces", completedTraces(results)))
+                            report.put("cleanup", cleanup)
+                            check(cleanup.getJSONArray("remaining").length() == 0)
+                        }
                     }
                 }
                 report.put("status", "complete")
             } catch (failure: Exception) {
-                Log.e("HomeBench", "Benchmark interrupted", failure)
+                if (isActive) Log.e("HomeBench", "Benchmark interrupted", failure)
                 report.put("status", if (isActive) "failed" else "cancelled")
-                report.put("error", failure.javaClass.simpleName)
+                if (isActive) report.put("error", failure.javaClass.simpleName)
             } finally {
                 pending = null
                 pendingFile.delete()
-                connection = null
+                driver = null
                 child?.let { process ->
                     if (!process.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)) process.destroy()
                 }
@@ -175,7 +249,10 @@ internal object Benchmark {
                 }.onFailure { Log.e("HomeBench", "Report write failed", it) }
                 last.value = report
                 progress.value = Progress()
-                if (request.external == null) {
+                if (!isActive) {
+                    app.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                        .setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } else if (request.external == null) {
                     app.startActivity(Intent(app, BenchmarkActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
                 }
@@ -196,6 +273,7 @@ internal object Benchmark {
         report.put("plan", JSONArray(schedule.map { (theme, case) -> theme.key + "/" + case.key }))
         if (request.plan) return
         if (schedule.any { it.second.live }) report.put("fixtures", driver.send("install"))
+        currentCoroutineContext().ensureActive()
         driver.send("reset")
         val window = withTimeout(12000) {
             while (app.launcherWindow?.get() == null || !app.resumed || app.catalog.value.entries.isEmpty()) delay(100)
@@ -212,22 +290,42 @@ internal object Benchmark {
         val keepScreen = window.decorView.keepScreenOn
         val oldPage = app.activeScreen.value
         val images = Images(app)
+        var monitor: TouchPause? = null
         try {
-            withContext(Dispatchers.Main) { window.decorView.keepScreenOn = true }
-            delay(800)
-            val started = SystemClock.elapsedRealtime()
+            withContext(Dispatchers.Main) {
+                window.decorView.keepScreenOn = true
+                monitor = TouchPause(app) { pause(app) }
+            }
+            var started = SystemClock.elapsedRealtime()
+            val interruptions = JSONArray()
+            report.put("interruptions", interruptions)
             do {
                 for ((theme, spec) in schedule) {
                     currentCoroutineContext().ensureActive()
-                    progress.value = Progress(true, "${theme.key} ${spec.key}", results.length(), schedule.size)
-                    val fixtures = Fixtures(spec, theme, tablet, template, width, height, images)
-                    val sample = measure(app, driver, window, fixtures, request, energy)
-                    results.put(sample)
+                    progress.update { it.copy(current = "${theme.key} ${spec.key}", done = results.length(), total = schedule.size) }
+                    while (true) {
+                        try {
+                            driver.checkpoint()
+                            val fixtures = Fixtures(spec, theme, tablet, template, width, height, images)
+                            val sample = measure(app, driver, window, fixtures, request, energy)
+                            driver.checkpoint()
+                            results.put(sample)
+                            break
+                        } catch (_: Paused) {
+                            currentCoroutineContext().ensureActive()
+                            val since = SystemClock.elapsedRealtime()
+                            interruptions.put("${theme.key}/${spec.key}")
+                            driver.awaitRetry()
+                            started += SystemClock.elapsedRealtime() - since
+                            progress.update { it.copy(paused = false) }
+                        }
+                    }
                     if (stress && SystemClock.elapsedRealtime() - started >= 1_200_000) break
                 }
             } while (stress && SystemClock.elapsedRealtime() - started < 1_200_000)
         } finally {
             withContext(NonCancellable + Dispatchers.Main) {
+                monitor?.close()
                 app.trial?.ui?.homePressed()
                 app.overviewMotion.close(animateWallpaper = false)
                 app.trial = null
@@ -249,15 +347,15 @@ internal object Benchmark {
             val warm = index < warmups
             val data = if (warm) fixture.warmup() else fixture
             driver.send("reset")
-            delay(380)
+            driver.rest(380)
             withContext(Dispatchers.Main) {
                 app.overviewMotion.close(animateWallpaper = false)
                 app.trial = data
             }
             withTimeout(7000) {
-                while (data.ui == null || app.activeScreen.value != data.center || !app.resumed) delay(50)
+                while (data.ui == null || app.activeScreen.value != data.center || !app.resumed) driver.rest(50)
             }
-            delay(if (warm) 400 else 750)
+            driver.rest(if (warm) 400 else 750)
             val trajectory = withContext(Dispatchers.Main) {
                 val ui = requireNotNull(data.ui)
                 check(ui.geometry.size.width == data.width && ui.geometry.size.height == data.height)
@@ -273,7 +371,7 @@ internal object Benchmark {
             var duration = cycle
             var repeats = 1
             if (energy && !warm) {
-                delay(60000)
+                driver.rest(60000)
                 val length = script.length()
                 while (duration < 180000) {
                     duration += 1600
@@ -297,7 +395,7 @@ internal object Benchmark {
             val meter = if (energy) null else Measurement(window)
             val result = try {
                 val raw = driver.send("play", command, data)
-                delay(80)
+                driver.rest(80)
                 val metrics = meter?.result(raw)
                 val result = analyze(data, raw, script, repeats).put("window", metrics)
                 if (metrics != null && metrics.optInt("frames") == 0 && result.optString("status") == "ok") {

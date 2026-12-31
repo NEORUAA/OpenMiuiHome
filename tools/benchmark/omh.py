@@ -148,8 +148,6 @@ class Device:
             raise RuntimeError("The launcher did not return a matching report.")
         output.mkdir(parents=True, exist_ok=True)
         save(output / "report.json", report)
-        if report["status"] != "complete":
-            raise RuntimeError("Device benchmark failed: " + report.get("error", report["status"]))
         for row in report["results"]:
             trace = row["sample"].get("trace")
             if not trace or not re.fullmatch(rf"omh-{token}-[0-9]+\.pftrace", trace):
@@ -162,6 +160,11 @@ class Device:
             if sha(raw) != self.su("sha256sum", remote).split()[0]:
                 raise RuntimeError("Incomplete trace transfer")
             self.su("rm", remote)
+        if report["status"] == "cancelled":
+            summarize(output, args)
+            raise SystemExit(f"Benchmark cancelled. Completed measurements: {len(report['results'])}. Report: {output}")
+        if report["status"] != "complete":
+            raise RuntimeError("Device benchmark failed: " + report.get("error", report["status"]))
         return report
 
     def observe(self, args, output):
@@ -326,6 +329,7 @@ def summarize(folder, args):
                 flat.update(extra)
             writer.writerow(flat)
     rows = ["# OpenMiuiHome benchmark", "", f"Protocol: {report['protocol']} · {report['suite']}",
+            f"Status: {report['status']} · Interrupted attempts: {len(report.get('interruptions', []))}",
             "", f"APK: `{report['apk']}`", "",
             "| Theme | Case | Status | Done / expected | Window P95 (ms) | Linked presents | Peak | UID GPU (ms) | Mean W |",
             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]

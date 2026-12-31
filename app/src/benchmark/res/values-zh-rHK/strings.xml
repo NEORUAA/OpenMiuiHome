@@ -13,7 +13,12 @@
     <string name="bench_route">測試情境</string>
     <string name="bench_probe">檢查裝置支援</string>
     <string name="bench_start">開始測試</string>
-    <string name="bench_hint">請授予 Root 權限，測試期間請勿觸碰螢幕。系統會暫時安裝四個測試應用程式。</string>
+    <string name="bench_hint">測試時觸碰螢幕可暫停。系統會暫時安裝四個測試應用程式。</string>
+    <string name="bench_paused">測試已暫停</string>
+    <string name="bench_end">結束測試</string>
+    <string name="bench_retry">重測此項</string>
+    <string name="bench_stopping">正在結束測試…</string>
+    <string name="bench_cancelled">測試已結束 · 已完成 %1$d 項</string>
     <string name="bench_power_hint">開始前請中斷充電，每種外觀至少需要 28 分鐘。</string>
     <string name="bench_progress">已完成 %1$d / %2$d</string>
     <string name="bench_last">最近一次報告</string>

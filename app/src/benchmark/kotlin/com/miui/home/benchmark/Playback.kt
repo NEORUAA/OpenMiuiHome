@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructPollfd
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyEvent
@@ -18,6 +19,12 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 import kotlin.math.min
+
+// Positive sizes frame JSON requests. Control words can also arrive between two requests.
+internal const val INTERRUPT = 0
+internal const val PHASE_READY = -1
+internal const val PHASE_TIMEOUT = -2
+private class InterruptedSample : Exception()
 
 /** Standalone entry in the benchmark APK. Only device-local commands from the launcher are accepted. */
 object Playback {
@@ -47,21 +54,24 @@ object Playback {
             check(apk.lineSequence().any { line -> line == "package:" + source.absolutePath })
             check(File("/proc/${peer.pid}/cmdline").readText().substringBefore('\u0000') == "com.miui.home")
             check(File("/proc/${peer.pid}").let { dir -> Os.stat(dir.path).st_uid == peer.uid })
-            val device = Device(id, peer.pid, peer.uid, source)
             val input = DataInputStream(it.inputStream.buffered())
+            val device = Device(id, peer.pid, peer.uid, source, input, it.fileDescriptor)
             val out = DataOutputStream(it.outputStream.buffered())
             try {
                 while (true) {
-                    val bytes = ByteArray(input.readInt().also { size -> require(size in 1..2_000_000) })
+                    val size = input.readInt()
+                    if (size in PHASE_TIMEOUT..INTERRUPT) continue
+                    require(size in 1..2_000_000)
+                    val bytes = ByteArray(size)
                     input.readFully(bytes)
                     val request = JSONObject(bytes.decodeToString())
                     val op = request.getString("op")
                     val response = when (op) {
                         "probe" -> device.probe()
                         "install" -> device.install()
-                        "play" -> device.play(request, input, out)
+                        "play" -> device.play(request, out)
                         "reset" -> device.reset()
-                        "finish" -> device.clean()
+                        "finish" -> device.clean(request.optJSONArray("traces"))
                         else -> error("Unknown command")
                     }
                     val payload = response.toString().toByteArray()
@@ -87,7 +97,21 @@ private fun command(vararg args: String): String {
 internal fun ByteArray.sha256(): String =
     MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }
 
-private class Device(val id: String, val pid: Int, val uid: Int, val apk: File) {
+private class Device(
+    val id: String,
+    val pid: Int,
+    val uid: Int,
+    val apk: File,
+    private val input: DataInputStream,
+    socket: java.io.FileDescriptor,
+) {
+    private val poll = arrayOf(StructPollfd().apply {
+        fd = socket
+        events = OsConstants.POLLIN.toShort()
+    })
+    private var phase: Boolean? = null
+    private var recording: File? = null
+    private val traces = mutableListOf<File>()
     private val managerClass = Class.forName("android.hardware.input.InputManagerGlobal")
     private val manager = managerClass.getMethod("getInstance").invoke(null)
     private val inject = managerClass.getMethod("injectInputEvent", InputEvent::class.java, Integer.TYPE)
@@ -230,9 +254,13 @@ private class Device(val id: String, val pid: Int, val uid: Int, val apk: File) 
         return result
     }
 
-    fun clean(): JSONObject {
+    fun clean(keep: JSONArray? = null): JSONObject {
         trace?.destroy()
         trace = null
+        // A tap can invalidate a sample after Perfetto has already closed its file.
+        val published = if (keep == null) emptySet() else (0 until keep.length()).mapTo(hashSetOf()) { keep.getString(it) }
+        for (file in traces) if (file.name !in published) file.delete()
+        traces.clear()
         val failed = JSONArray()
         for ((pkg, hash) in installed.toMap()) {
             if (packageFile(pkg)?.readBytes()?.sha256() == hash) command("pm", "uninstall", "--user", user, pkg)
@@ -258,9 +286,22 @@ private class Device(val id: String, val pid: Int, val uid: Int, val apk: File) 
         return JSONObject()
     }
 
+    private fun control() {
+        when (input.readInt()) {
+            PHASE_READY -> phase = true
+            PHASE_TIMEOUT -> phase = false
+            INTERRUPT -> throw InterruptedSample()
+            else -> error("Unexpected command during playback")
+        }
+    }
+
+    /** Wake on the control socket even during a long hold or an idle power sample. */
     private fun until(deadline: Long) {
-        val wait = deadline - SystemClock.uptimeMillis()
-        if (wait > 0) SystemClock.sleep(wait)
+        while (true) {
+            val wait = (deadline - SystemClock.uptimeMillis()).coerceAtLeast(0).toInt()
+            if (input.available() == 0 && Os.poll(poll, wait) == 0) return
+            control()
+        }
     }
 
     private fun touch(row: JSONArray, down: Long) {
@@ -271,7 +312,13 @@ private class Device(val id: String, val pid: Int, val uid: Int, val apk: File) 
             id = i
             toolType = MotionEvent.TOOL_TYPE_FINGER
         } }
-        val coord = Array(2) { MotionEvent.PointerCoords().apply { pressure = 1f; size = 1f } }
+        val coord = Array(2) {
+            MotionEvent.PointerCoords().apply {
+                pressure = 1f
+                size = 1f
+                setAxisValue(REPLAY_AXIS, REPLAY_MARK)
+            }
+        }
         coord[0].x = row.getInt(2).toFloat()
         coord[0].y = row.getInt(3).toFloat()
         if (two) {
@@ -336,13 +383,14 @@ private class Device(val id: String, val pid: Int, val uid: Int, val apk: File) 
             coord[0].pressure = 0f
             event(MotionEvent.ACTION_UP)
         } catch (e: Exception) {
-            event(MotionEvent.ACTION_CANCEL)
+            runCatching { event(MotionEvent.ACTION_CANCEL) }.onFailure(e::addSuppressed)
             throw e
         }
     }
 
     private fun capture(ms: Int): File {
         val output = File("/data/local/tmp/omh-$id-${sequence++}.pftrace")
+        recording = output
         val config = """
             buffers { size_kb: 32768 fill_policy: RING_BUFFER }
             duration_ms: ${ms + 1550}
@@ -357,11 +405,30 @@ private class Device(val id: String, val pid: Int, val uid: Int, val apk: File) 
             .redirectOutput(output).redirectError(File("/dev/null")).start()
         trace = process
         process.outputStream.use { it.write(config.toByteArray()) }
-        SystemClock.sleep(500)
+        until(SystemClock.uptimeMillis() + 500)
         return output
     }
 
-    fun play(request: JSONObject, input: DataInputStream, output: DataOutputStream): JSONObject {
+    private var sampleWorker: Thread? = null
+
+    fun play(request: JSONObject, output: DataOutputStream): JSONObject {
+        phase = null
+        return try {
+            measure(request, output)
+        } catch (_: InterruptedSample) {
+            JSONObject().put("interrupted", true)
+        } finally {
+            sampleWorker?.interrupt()
+            sampleWorker?.join()
+            sampleWorker = null
+            trace?.destroy()
+            trace = null
+            recording?.delete()
+            recording = null
+        }
+    }
+
+    private fun measure(request: JSONObject, output: DataOutputStream): JSONObject {
         val commands = request.getJSONArray("script")
         val duration = request.getInt("ms")
         val energy = request.optBoolean("energy")
@@ -372,8 +439,8 @@ private class Device(val id: String, val pid: Int, val uid: Int, val apk: File) 
         val samples = JSONArray()
         val start = SystemClock.uptimeMillis() + 64
         val startNs = SystemClock.elapsedRealtimeNanos() + (start - SystemClock.uptimeMillis()) * 1000000L
-        val sampleWorker = if (energy) Thread {
-            until(start)
+        sampleWorker = if (energy) Thread {
+            SystemClock.sleep((start - SystemClock.uptimeMillis()).coerceAtLeast(0))
             while (!Thread.currentThread().isInterrupted && SystemClock.uptimeMillis() < start + duration) {
                 samples.put(JSONArray().put(SystemClock.elapsedRealtimeNanos())
                     .put(battery.resolve("current_now").number()).put(battery.resolve("voltage_now").number())
@@ -389,7 +456,8 @@ private class Device(val id: String, val pid: Int, val uid: Int, val apk: File) 
         for (i in 0 until commands.length()) {
             val row = commands.getJSONArray(i)
             if (i == request.optInt("phaseIndex", -1)) {
-                if (!input.readBoolean()) {
+                while (phase == null) control()
+                if (phase != true) {
                     result.put("phaseTimeout", true)
                     break
                 }
@@ -416,10 +484,15 @@ private class Device(val id: String, val pid: Int, val uid: Int, val apk: File) 
         sampleWorker?.join()
         val endNs = SystemClock.elapsedRealtimeNanos()
         val after = counters()
+        until(SystemClock.uptimeMillis())
         if (file != null) {
-            if (trace?.waitFor() == 0 && file.length() > 0) result.put("trace", file.name)
-            else file.delete()
-            trace = null
+            val recorder = requireNotNull(trace)
+            while (recorder.isAlive) until(SystemClock.uptimeMillis() + 32)
+            if (recorder.exitValue() == 0 && file.length() > 0) {
+                result.put("trace", file.name)
+                traces.add(file)
+                recording = null
+            }
         }
         return result.put("startNs", startNs).put("endNs", endNs)
             .put("before", before).put("after", after).put("stamps", stamps).put("battery", samples)
