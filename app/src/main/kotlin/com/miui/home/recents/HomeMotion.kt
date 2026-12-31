@@ -99,7 +99,7 @@ internal fun WindowSample.scaledAround(cx: Float, cy: Float, scale: Float, scale
 }
 
 @Stable
-class HomeMotion {
+class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
     private class ReturnIcon(val cx: Float, val cy: Float, val target: HomeTransitions.IconTarget?, val animation: ValueAnimator) {
         val history = WindowHistory()
     }
@@ -330,6 +330,8 @@ class HomeMotion {
         // Acquire the new scene before releasing a shared high-refresh request.
         val previous = target.scenario
         target.scenario = scenario.start()
+        app?.trial?.stage("motion.${System.identityHashCode(token)}.${scenario.name}")
+        app?.trial?.windowSample?.invoke(source.pose.width, source.pose.height)
         previous?.close()
     }
 
@@ -352,6 +354,7 @@ class HomeMotion {
         layer.pkg = pkg
         layer.pose = pose
         layer.amount = amount.coerceIn(0f, 1f)
+        app?.trial?.windowSample?.invoke(pose.width, pose.height)
         layer.task = task
         layer.surfaceIcon = surfaceIcon
         layer.transferredIcon = transferredIcon
@@ -420,6 +423,7 @@ class HomeMotion {
     fun clear(token: Any) {
         val layer = layers.firstOrNull { it.token === token } ?: return
         layer.scenario?.close()
+        if (layer.scenario != null) app?.trial?.stage("motion.${System.identityHashCode(token)}.end")
         layer.scenario = null
         layer.returning?.animation?.let {
             it.removeAllListeners()

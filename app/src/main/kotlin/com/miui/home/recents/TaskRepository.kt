@@ -158,6 +158,7 @@ class TaskRepository(private val context: Context) {
     }
 
     suspend fun protect(task: RecentTask, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (context.home.trial != null) return@withContext false
         if (task.panes.isNotEmpty()) {
             return@withContext task.panes.distinctBy { it.task.lockKey }.all { protect(it.task, enabled) }
         }
@@ -178,6 +179,8 @@ class TaskRepository(private val context: Context) {
 
     @Suppress("DEPRECATION")
     suspend fun tasks(includeRunningId: Int? = null): List<RecentTask> = withContext(Dispatchers.IO) {
+        val trial = context.home.trial
+        if (trial != null && !trial.liveTasks) return@withContext trial.tasks
         val catalog = context.home.catalog.value
         val simple = context.home.state.value?.simple == true
         val tablet = context.resources.configuration.smallestScreenWidthDp >= 600
@@ -243,6 +246,9 @@ class TaskRepository(private val context: Context) {
             Log.d("HomeOverview", "Shell groups=${shell?.size} split=${recent.count { it.split }} source=$includeRunningId")
             Log.d("HomeOverview", "Visible task IDs: ${tasks.joinToString { it.id.toString() }}")
         }
+        if (trial != null) return@withContext tasks.filter { task ->
+            task.panes.isEmpty() && task.app?.let(trial::canLaunch) == true
+        }
         if (privileged || tasks.isNotEmpty()) return@withContext tasks
         val usage = context.getSharedPreferences("app_usage", 0).all
         val last = context.getSharedPreferences("app_last_open", 0).all
@@ -262,6 +268,11 @@ class TaskRepository(private val context: Context) {
     internal fun cachedSnapshot(task: RecentTask): TaskPreview? = if (task.panes.isEmpty()) snapshots[task.id] else null
 
     internal suspend fun snapshot(task: RecentTask, captureRunning: Boolean = false): TaskPreview? {
+        context.home.trial?.takeUnless { it.liveTasks }?.let { trial ->
+            return snapshots[task.id] ?: withContext(reader) {
+                TaskPreview(trial.preview(task.id), 0).also { snapshots.put(task.id, it) }
+            }
+        }
         if (task.panes.isEmpty()) return snapshot(task.id, captureRunning)
         val panes = task.panes.map { pane -> pane to snapshot(pane.task.id, captureRunning && pane.task.id == task.id)?.bitmap }
         if (panes.all { it.second == null }) return null
@@ -369,6 +380,7 @@ class TaskRepository(private val context: Context) {
     }.getOrDefault(false)
 
     fun windowed(task: RecentTask): Boolean {
+        if (context.home.trial != null) return false
         if (task.id < 0 || !privileged) return false
         return runCatching {
             open(task, freeformOptions(context).toBundle())
@@ -376,6 +388,9 @@ class TaskRepository(private val context: Context) {
     }
 
     fun open(task: RecentTask, options: Bundle? = null): Boolean {
+        context.home.trial?.let { trial ->
+            if (!trial.liveTasks || task.app?.let(trial::canLaunch) != true) return false
+        }
         if (task.panes.size == 2) {
             val (first, second) = task.panes
             if (context.home.splitScreen.pair(first.task.id, second.task.id)) return true
@@ -403,6 +418,7 @@ class TaskRepository(private val context: Context) {
     }
 
     fun dismiss(task: RecentTask): Boolean {
+        context.home.trial?.let { return !it.liveTasks && it.dismiss(task.id) }
         if (task.locked(context.home.load()) || task.packageName in systemLocks(task.userId)) return false
         if (task.panes.isNotEmpty()) return task.panes.all { dismiss(it.task) }
         if (task.id < 0) {

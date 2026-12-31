@@ -109,8 +109,9 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
             onDispose { manager.removeOnColorsChangedListener(listener) }
         }
     }
-    val contrast = if (wallpaper) context.home.wallpaperPalette.colors.collectAsStateWithLifecycle().value else null
-    val darkText = contrast?.darkText ?: systemDarkText
+    val trial = if (wallpaper) context.home.trial else null
+    val contrast = if (wallpaper && trial == null) context.home.wallpaperPalette.colors.collectAsStateWithLifecycle().value else null
+    val darkText = if (trial != null) false else contrast?.darkText ?: systemDarkText
     val status = contrast?.statusBar(LocalConfiguration.current, darkText) ?: darkText
     val drawerInk = remember { mutableStateOf<Boolean?>(null) }
     SystemBarColor(context, drawerInk.value ?: darkText, drawerInk.value ?: status)

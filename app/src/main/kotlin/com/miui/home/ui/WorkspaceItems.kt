@@ -276,6 +276,7 @@ internal fun WidgetSurface(
         modifier.iosGlassHighlight(widgetShape)
     } else modifier
     when {
+        ui.home.trial != null -> ui.home.trial?.Widget(ui, item, face, visible)
         ui.launcherState.simple && item.isClock() -> SimpleClock(now, weather, face, ui.activity::openPackage)
         item.gadget?.clearButton == true -> MemoryGadget(ui, item, face)
         item.gadget?.searchBar == true -> SearchGadget(ui, item, face)

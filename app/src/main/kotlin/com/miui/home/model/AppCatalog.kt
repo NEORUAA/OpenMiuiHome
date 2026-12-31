@@ -283,7 +283,7 @@ class AppCatalog(private val context: Context) {
     }
 
     fun cachedIcon(entry: AppEntry, time: LocalDateTime?): Bitmap? =
-        icons[cacheKey(entry, time, marketIcons.lookup(entry.packageName), iconBackground)]
+        context.home.trial?.icon(entry) ?: icons[cacheKey(entry, time, marketIcons.lookup(entry.packageName), iconBackground)]
 
     // PackageManager may stamp a badge directly into a mutable BitmapDrawable.
     // Never pass it the primary profile's cached pixels.
@@ -301,6 +301,7 @@ class AppCatalog(private val context: Context) {
     }
 
     suspend fun icon(entry: AppEntry, time: LocalDateTime?): Bitmap? = withContext(iconDispatcher) {
+        context.home.trial?.icon(entry)?.let { return@withContext it }
         val rule = marketIcons.lookup(entry.packageName)
         val background = iconBackground
         val key = cacheKey(entry, time, rule, background)
@@ -351,6 +352,10 @@ class AppCatalog(private val context: Context) {
     }
 
     fun start(item: Item, entry: AppEntry?, bounds: Rect?, options: ActivityOptions?) {
+        context.home.trial?.let { trial ->
+            if (entry != null) trial.launch(context, entry, bounds, options)
+            return
+        }
         val target = item.parsedIntent() ?: error("Missing launch intent")
         val user = entry?.user ?: users.getUserForSerialNumber(item.profile) ?: error("Unknown profile")
         val shortcutId = target.getStringExtra("shortcut_id") ?: target.getStringExtra("shortcutId")

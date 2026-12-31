@@ -574,6 +574,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         }
 
         fun merge(appeared: List<AnimationTarget>, mergeId: Int, source: LaunchSource?) {
+            app.trial?.stage("window.merge")
             targets.addAll(appeared)
             lastMergeId = mergeId
             val next = appeared.firstOrNull { !it.element && !it.divider && !it.dividerBackground &&
@@ -658,6 +659,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 app.state.value?.durationScale ?: 1f, ios = iosHome)
             motionKey = Any()
             parked = true
+            app.trial?.stage("window.parkReturn")
             if (app.transitions.returning === this) app.transitions.returning = null
             applyOnDraw(tx, detached, closingLeash, ready)
             // A rejected launch still needs to finish the original return.
@@ -1288,6 +1290,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 clearPreview()
                 return
             }
+            app.trial?.stage("backend.local")
             val animator = ValueAnimator.ofFloat(0f, spring.duration)
             finishAnimation = animator
             animator.interpolator = LinearInterpolator()
@@ -1417,6 +1420,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     }
                 }
                 if (existingMesh != null && existingMesh.retarget(opening, speed, onDone)) {
+                    app.trial?.stage("window.retarget")
                     // Same-task mid-flight reversal: ALL 19 mesh springs + host viewport + corner + alpha
                     // continue seamlessly from their exact live positions and velocities with ZERO flash!
                     app.transitions.motion.window(key, id, pkg, existingMesh.currentSample()?.pose ?: source.pose,
@@ -1436,6 +1440,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                             surfaceIcon = true, target = item)
                         app.transitions.motion.driveWorkspace(key)
                         check(mesh.start(tx, source, end, opening, speed, onDone)) { "Genie start failed" }
+                        app.trial?.stage("backend.genie")
                         main.postDelayed(timeout, (spring.duration * 1000 * speed).toLong() + 650)
                         true
                     }.getOrElse {
@@ -1483,6 +1488,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                         if (goal == Destination.HOME) finishReturn(syncWithWorkspace = true) else complete(goal)
                     }
                 }, ios = ios, relativeY = relativeY)
+                app.trial?.stage("backend.sf")
                 main.postDelayed(timeout, (spring.duration * 1000 * speed).toLong() + 650)
                 true
             }.getOrElse {

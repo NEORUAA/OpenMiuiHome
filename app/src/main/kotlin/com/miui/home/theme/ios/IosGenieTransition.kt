@@ -74,6 +74,7 @@ internal class IosGenieTransition private constructor(
     private val renderHandler: Handler,
     private val captureHandler: Handler,
     private val mainHandler: Handler,
+    private val windowSample: ((Float, Float) -> Unit)?,
 ) {
     private val lock = Any()
     private val animation = GenieAnimation()
@@ -607,6 +608,7 @@ internal class IosGenieTransition private constructor(
         lastReportedPose = pose
         lastSampleNanos = nowNanos
         latestSample = WindowSample(pose, 0f, vel)
+        windowSample?.invoke(pw, ph)
     }
 
     private fun isSettledLocked(): Boolean {
@@ -786,7 +788,7 @@ internal class IosGenieTransition private constructor(
                 IosGenieTransition(
                     window, Rect(screen), taskId, iconRect, windowRect, hostMin,
                     sc, s, hr, node, runtime, paint, captured, ownedIcon,
-                    rHandler, cHandler, Handler(Looper.getMainLooper()),
+                    rHandler, cHandler, Handler(Looper.getMainLooper()), app.trial?.windowSample,
                 )
             }.onFailure {
                 Log.w(TAG, "Cannot initialize GPU Genie mesh surface", it)

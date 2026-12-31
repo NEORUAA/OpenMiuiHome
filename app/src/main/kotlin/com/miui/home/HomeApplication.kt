@@ -81,6 +81,12 @@ import kotlinx.coroutines.withContext
 val Context.home: HomeApplication get() = applicationContext as HomeApplication
 
 class HomeApplication : Application() {
+    private val trialState = if (BuildConfig.BUILD_TYPE == "benchmark") {
+        androidx.compose.runtime.mutableStateOf<HomeTrial?>(null)
+    } else null
+    internal var trial: HomeTrial?
+        get() = trialState?.value
+        set(value) { trialState?.value = value }
     private val systemPreferences by lazy { SystemPreferences(this) }
     val transitions by lazy { HomeTransitions(this) }
     internal val backHook by lazy { com.miui.home.recents.BackHookBridge(this) }
@@ -107,14 +113,16 @@ class HomeApplication : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     internal val clock by lazy { minuteUpdates() }
     private val current = MutableStateFlow<HomeState?>(null)
-    val state = current.asStateFlow()
+    private val persistentState = current.asStateFlow()
+    val state get() = trial?.state ?: persistentState
     private val installed = MutableStateFlow(Catalog(emptyList()))
-    val catalog = installed.asStateFlow()
+    private val installedCatalog = installed.asStateFlow()
+    val catalog get() = trial?.catalog ?: installedCatalog
     val badgeStore by lazy { BadgeStore(this) }
     internal val haptics by lazy { HomeHaptics(this) }
     internal val relay by lazy { com.miui.home.launcher.Handoff(this) }
     internal val mirror by lazy { com.miui.home.launcher.MirrorApps(this) }
-    val badges get() = badgeStore.counts
+    val badges get() = trial?.badges ?: badgeStore.counts
     val downloads = MutableStateFlow<Map<String, InstallProgress>>(emptyMap())
     val activeScreen = MutableStateFlow(1L)
     val openPage = MutableStateFlow<Long?>(null)
@@ -427,6 +435,11 @@ class HomeApplication : Application() {
     }
 
     fun edit(onSaved: ((HomeState) -> Unit)? = null, transform: (HomeState) -> HomeState) {
+        trial?.let { session ->
+            val next = session.edit(transform)
+            onSaved?.invoke(next)
+            return
+        }
         scope.launch {
             runCatching { change(transform) }.onSuccess { saved ->
                 if (onSaved != null) withContext(Dispatchers.Main) { onSaved(saved) }
@@ -452,6 +465,7 @@ class HomeApplication : Application() {
     }
 
     fun markLaunched(key: AppKey) {
+        if (trial != null) return
         badgeStore.launched(key)
         val state = current.value ?: return
         fun Workspace.hasNewApp() = items.any { it.isNewInstall && it.appKey() == key }

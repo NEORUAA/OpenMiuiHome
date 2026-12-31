@@ -18,6 +18,8 @@ dependencyResolutionManagement {
 
 rootProject.name = "OpenMiuiHome"
 include(":app")
+include(":fixtures")
+project(":fixtures").projectDir = file("tools/benchmark/fixtures")
 
 val localProperties = Properties().apply {
     val file = file("local.properties")

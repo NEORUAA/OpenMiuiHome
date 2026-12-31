@@ -116,7 +116,12 @@ fun HomeScreen(activity: Launcher) {
         }
         return
     }
-    val ui = remember(activity, data.laptop, data.layoutOverride) { Interactions(activity) }
+    val trial = home.trial
+    val ui = remember(activity, data.laptop, data.layoutOverride, trial) { Interactions(activity) }
+    if (trial != null && activity.primary) DisposableEffect(ui, trial) {
+        trial.ui = ui
+        onDispose { if (trial.ui === ui) trial.ui = null }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val available = IntSize(constraints.maxWidth, constraints.maxHeight)
         if (activity is SecondaryDisplayLauncher) {
@@ -232,6 +237,21 @@ private fun WorkspaceSurface(
     val scope = rememberCoroutineScope()
     val duration = (320 * state.durationScale).roundToInt()
     val folder = space.items.firstOrNull { it.id == ui.folderId && it.isFolder }
+    if (ui.home.trial != null) {
+        LaunchedEffect(state.appearance, state.mode) {
+            ui.home.trial?.stage("configured.${state.appearance}.${state.mode}")
+        }
+        LaunchedEffect(page) { ui.home.trial?.stage("page.$page") }
+        LaunchedEffect(folder?.id) { ui.home.trial?.stage("folder.${folder?.id ?: 0L}") }
+        LaunchedEffect(ui.editing) { ui.home.trial?.stage("editing.${ui.editing}") }
+        LaunchedEffect(ui.showingDrawer) { ui.home.trial?.stage("drawer.${ui.showingDrawer}") }
+        LaunchedEffect(ui.inAppLibrary) { ui.home.trial?.stage("library.${ui.inAppLibrary}") }
+        LaunchedEffect(ui.stackPanel != null) { ui.home.trial?.stage("stackPanel.${ui.stackPanel != null}") }
+        LaunchedEffect(ui.menu?.id) { ui.home.trial?.stage("menu.${ui.menu?.id ?: 0L}") }
+        LaunchedEffect(ui.home.overviewMotion.inline) {
+            ui.home.trial?.stage("overview.${ui.home.overviewMotion.inline}")
+        }
+    }
     var presentedFolder by remember { mutableStateOf<Item?>(null) }
     val folderMotion = remember(metrics.ios) { FolderMotion(ios = metrics.ios) }
     LaunchedEffect(folder?.id) {

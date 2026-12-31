@@ -180,6 +180,7 @@ internal fun RecentCarousel(
                 }
                 animation?.cancel()
                 host.takeCards()
+                home.trial?.stage("carousel.drag")
                 val start = page
                 val downX = position(down.position.x)
                 val deckDrag = if (layout.iosDeck) IosDeckDrag(

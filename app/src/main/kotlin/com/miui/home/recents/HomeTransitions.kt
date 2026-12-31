@@ -36,7 +36,7 @@ import com.miui.home.theme.ios.IOS_TRANSITION_ICON_ROUNDING
 import kotlin.math.roundToInt
 
 class HomeTransitions(private val app: HomeApplication) {
-    val motion = HomeMotion()
+    val motion = HomeMotion(app)
     private val handler = Handler(Looper.getMainLooper())
     internal class IconTarget(
         val bounds: Rect,

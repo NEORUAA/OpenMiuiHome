@@ -540,6 +540,7 @@ private fun ComponentActivity.OverviewContent(
         val grid = if (vertical || pad != null) rememberLazyGridState() else null
         if (grid?.isScrollInProgress == true) {
             DisposableEffect(grid) {
+                home.trial?.stage("grid.drag")
                 val scene = MotionScene.OverviewScroll.start()
                 onDispose { scene.close() }
             }

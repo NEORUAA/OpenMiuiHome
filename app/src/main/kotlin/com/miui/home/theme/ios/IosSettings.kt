@@ -1,5 +1,7 @@
 package com.miui.home.theme.ios
 
+import com.miui.home.settings.benchmarkEntry
+
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -365,7 +367,8 @@ private fun AboutPreferences(onOpenUrl: (String) -> Unit, onOpenLicense: () -> U
                 Spacer(Modifier.height(12.dp))
                 Text(name, style = IosTypography.title1, color = colors.content, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(4.dp))
-                Text(version, style = IosTypography.subheadline, color = colors.secondaryContent, textAlign = TextAlign.Center)
+                Text(version, modifier = Modifier.benchmarkEntry(), style = IosTypography.subheadline,
+                    color = colors.secondaryContent, textAlign = TextAlign.Center)
             }
         }
         item(key = "ios-about-links") {

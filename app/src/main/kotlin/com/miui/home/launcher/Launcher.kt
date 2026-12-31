@@ -459,7 +459,7 @@ open class Launcher : ComponentActivity() {
     private fun startApp(item: Item, entry: AppEntry?, bounds: Rect?, options: ActivityOptions?) {
         runCatching {
             MotionScene.LaunchRequest.start().use { home.apps.start(item, entry, bounds, options) }
-            if (entry != null) {
+            if (entry != null && home.trial == null) {
                 home.markLaunched(entry.key)
                 val usage = home.getSharedPreferences("app_usage", MODE_PRIVATE)
                 usage.edit().putLong(entry.key.key, usage.getLong(entry.key.key, 0) + 1L).apply()

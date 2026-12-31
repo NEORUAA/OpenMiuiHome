@@ -141,6 +141,7 @@ internal fun wallpaperImage(): ImageBitmap? = wallpaperSample(fullSize = false)?
 @Composable
 internal fun wallpaperSample(fullSize: Boolean): WallpaperImage? {
     val context = LocalContext.current
+    context.home.trial?.let { return WallpaperImage(it.wallpaper, true) }
     val manager = remember(context) { context.getSystemService(WallpaperManager::class.java) }
     val palette = context.home.wallpaperPalette
     val previewRevision by palette.previewRevision.collectAsStateWithLifecycle()
