@@ -592,15 +592,12 @@ private fun ComponentActivity.OverviewContent(
                 }
             }
         } else {
-            val standalonePage = remember(generation, layout.stack, layout.vertical) {
-                layout.firstPage(false, entries.size)
+            // A cold launcher may receive UP before the task query completes. Choose the
+            // page from the loaded list and retain it through removals and the exit fade.
+            val startPage = remember(generation, layout, source) {
+                layout.firstPage(embedded && source == null, entries.size)
             }
-            val initialPage = when {
-                !embedded -> standalonePage
-                // Changing this key on exit resets the carousel to the newest task mid-fade.
-                visible || drag == null -> host.initialPage
-                else -> 0
-            }
+            val initialPage = if (embedded && !visible && drag != null) 0 else startPage
             RecentCarousel(entries, layout, initialPage, keyboardFocus?.taskId ?: focusTask, drag, visible && !cleaning, carouselAnimation,
                 home, embedded && selected == null, corners.radius, leaving, durationScale, cards, progress, lifts, drawTask)
         }

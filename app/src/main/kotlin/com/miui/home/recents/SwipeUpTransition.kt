@@ -1257,7 +1257,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 val pose = WindowPose.frame(to, corner, if (home) 0f else 1f)
                 return if (home && statusTarget == null) rotation?.toDisplay(pose) ?: pose else pose
             }
-            val end = target()
+            var end = target()
+            var awaitingTasks = goal == Destination.OVERVIEW && overviewDrag?.taskCount == 0
             lastTarget = end
             val previewBlur = if (home && backHookHandoff) app.transitions.motion.takeBackHookPreview() else null
             val motionSource = if (previewBlur != null) source.copy(blur = previewBlur) else source
@@ -1315,6 +1316,16 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             } else 0f
             animator.addUpdateListener {
                 val t = it.animatedValue as Float
+                // Resolve a cold overview's live window against the same list as its snapshot.
+                if (awaitingTasks) {
+                    val preview = overviewDrag
+                    if (preview != null && preview.taskCount > 0) {
+                        awaitingTasks = false
+                        to.set(app.overviewMotion.destination(preview, side?.recentsBounds() ?: screen))
+                        end = target()
+                        lastTarget = end
+                    }
+                }
                 val destination = if (status != null) {
                     to.set(status.bounds)
                     target()

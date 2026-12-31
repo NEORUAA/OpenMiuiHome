@@ -61,8 +61,6 @@ internal class OverviewDrag(
         private set
     var settling by mutableFloatStateOf(0f)
     var taskCount = initialTasks?.size ?: 0
-    var targetPage = 0
-        private set
 
     private var heldAt = -1L
     var held by mutableStateOf(false)
@@ -99,7 +97,7 @@ internal class OverviewDrag(
     }
 
     fun destination(layout: RecentLayout, screen: Rect, rtl: Boolean): RectF {
-        targetPage = layout.firstPage(fromHome, taskCount)
+        val targetPage = layout.firstPage(fromHome, taskCount)
         val page = layout.pageForIndex(targetPage, taskCount)
         val depth = layout.depth(0f, page, taskCount)
         val multiplier = layout.magnification(depth)
@@ -154,8 +152,6 @@ internal class OverviewMotion(private val app: HomeApplication) {
     var exitingToHome by mutableStateOf(false)
         private set
     var sourceId: Int? = null
-        private set
-    var initialPage = 0
         private set
 
     fun previewHome(distance: Float, height: Int, holding: Boolean, startX: Float, x: Float) {
@@ -266,7 +262,6 @@ internal class OverviewMotion(private val app: HomeApplication) {
         homeScale = startScale
         sourceId = source?.taskId
         rotation = source?.rotation
-        initialPage = source?.targetPage ?: 0
         exitingToHome = false
         inline = true
         app.overview.value = true
