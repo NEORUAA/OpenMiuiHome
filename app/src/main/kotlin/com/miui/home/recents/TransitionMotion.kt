@@ -640,7 +640,7 @@ internal class RecentLayout(
     // MIUI 10 TaskStackLayoutAlgorithm.computeTaskRect keeps the header intact
     // and removes the bottom 27% of the first portrait snapshot only.
     private val firstCrop = if (legacyWaterfall && vertical && height > width) {
-        cardHeight - (cardHeight * .73f).toInt()
+        cardHeight - (cardHeight * WATERFALL_HEIGHT_RATIO).toInt()
     } else 0f
 
     fun waterfallInset(count: Int) = if (count > 1) firstCrop else 0f
@@ -856,6 +856,7 @@ internal class RecentLayout(
     }
 
     companion object {
+        const val WATERFALL_HEIGHT_RATIO = .73f
         const val FILL_DAMPING = .85f
         const val FILL_STIFFNESS = 246.74f // (2 * PI / 0.40)^2
         const val VERTICAL_ENTER_DAMPING = .86f

@@ -258,7 +258,10 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
                 R.string.recents_style -> {
                     item {
                         val styles = if (tablet) Preference.tabletTaskStyles else Preference.taskStyles
-                        StylePreviews(Preference.RECENTS, styles, state.get(Preference.RECENTS), tablet = tablet) {
+                        StylePreviews(
+                            Preference.RECENTS, styles, state.get(Preference.RECENTS), tablet = tablet,
+                            legacyWaterfall = !tablet && state.enabled(Preference.LEGACY_WATERFALL),
+                        ) {
                             home.set(Preference.RECENTS, it)
                         }
                     }
