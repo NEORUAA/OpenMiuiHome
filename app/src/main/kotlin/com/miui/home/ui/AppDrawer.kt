@@ -134,18 +134,16 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
             else -> apps.filter { colors[it.key] == selectedColor }
         }
     }
-    if (visible) DisposableEffect(ui) {
-        val window = ui.activity.window
-        val savedMode = window.attributes.softInputMode
-        // On MIUI this prevents window panning before Compose receives IME insets.
+    if (visible) {
         @Suppress("DEPRECATION")
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        onDispose {
-            window.setSoftInputMode(savedMode)
-            ui.drawerIndex = androidx.compose.ui.geometry.Rect.Zero
-            ui.drawerScrolled = { false }
-            ui.drawerMenu = null
-            ui.drawerEditing = false
+        SearchWindowAdjustment(ui.activity.window, WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        DisposableEffect(ui) {
+            onDispose {
+                ui.drawerIndex = androidx.compose.ui.geometry.Rect.Zero
+                ui.drawerScrolled = { false }
+                ui.drawerMenu = null
+                ui.drawerEditing = false
+            }
         }
     }
     LaunchedEffect(visible, search, ui.panel) {
@@ -209,6 +207,7 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
     val pins = if (ui.tablet && !ui.workOnly) ui.home.mirror.pins.collectAsStateWithLifecycle().value else emptyList()
     val horizontal = (metrics.left / metrics.unit).coerceIn(0f, 28f).dp
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val searchInsets = WindowInsets.navigationBars.union(drawerImeInsets())
     val back = LocalGlassBackdrop.current
     val panel = rememberLayerBackdrop(onDrawUnderlay = { back?.let { drawLayer(it.graphicsLayer) } })
     val scrim = if (automatic) background.copy(alpha = .18f) else background.copy(alpha = opacity)
@@ -225,7 +224,7 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
                 SideEffect { ui.drawerScrolled = { true } }
                 val results = if (query.isEmpty()) suggested else filtered
                 LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
-                    modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(bottom = 74.dp)
+                    modifier = Modifier.fillMaxSize().systemBarsPadding().windowInsetsPadding(searchInsets).padding(bottom = 74.dp)
                         .drawerFade(grid, fadeEnd = true),
                     contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 58.dp, bottom = 12.dp),
                     verticalArrangement = if (query.isEmpty()) Arrangement.Bottom else Arrangement.spacedBy(10.dp)) {
@@ -311,7 +310,7 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
                 }
             }
             if (!searching) DrawerBottomGradient(barHeight, background)
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding()
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(searchInsets)
                 .padding(horizontal = 28.dp, vertical = 8.dp)) {
                 if (colorsEnabled) DrawerFilters(selectedColor, ink, { color, center ->
                     revealOrigin = center

@@ -244,7 +244,7 @@ fun CategoryEditor(
         WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     ) else Modifier.background(colors.surface).systemBarsPadding()
     Column(Modifier.fillMaxSize().then(surface).clickable(interactionSource = null, indication = null) {}
-        .imePadding()) {
+        .windowInsetsPadding(if (fromDrawer) drawerImeInsets() else WindowInsets.ime)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(56.dp), contentAlignment = Alignment.Center) {
             Icon(MiuixIcons.Symbol.Close1.toImageVector(), stringResource(R.string.cancel),
                 Modifier.align(Alignment.CenterStart).size(48.dp).pressScale(close).padding(12.dp), tint = ink)

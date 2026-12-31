@@ -76,6 +76,13 @@ private val filterTints = listOf(
 internal val drawerFilterHeight = 56.dp
 internal val drawerSearchHeight = 44.dp
 
+// _KeyboardInsetDriverState leaves 16 dp above the keyboard instead of the
+// usual 8 dp above navigation. Only add the difference to a visible IME.
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun drawerImeInsets(): WindowInsets =
+    if (WindowInsets.isImeVisible) WindowInsets.ime.add(WindowInsets(bottom = 8.dp)) else WindowInsets.ime
+
 @Composable
 internal fun BoxScope.DrawerBottomGradient(barHeight: Dp, background: Color) {
     val end = background.copy(alpha = .30f)

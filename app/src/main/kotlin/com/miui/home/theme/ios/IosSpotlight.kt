@@ -1,7 +1,6 @@
 package com.miui.home.theme.ios
 
 import android.view.MotionEvent
-import android.view.Window
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -98,6 +97,8 @@ import com.miui.home.ui.AppIcon
 import com.miui.home.ui.IconLabel
 import com.miui.home.ui.Interactions
 import com.miui.home.ui.Panel
+import com.miui.home.ui.SearchWindowAdjustment
+import com.miui.home.ui.setImeAdjustment
 import com.miui.home.ui.pressScale
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.ui.GlasmioToolbarDefaults
@@ -310,7 +311,7 @@ private fun Modifier.searchPortal(
 
 @Composable
 internal fun rememberIosSearchMotion(ui: Interactions): IosSearchMotion {
-    IosSearchWindow(ui)
+    SearchWindowAdjustment(ui.activity.window, WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
     val motion = remember(ui) { IosSearchMotion() }
     DisposableEffect(ui, motion) {
         ui.homeSearch = motion
@@ -398,30 +399,6 @@ internal fun rememberIosApps(ui: Interactions, state: HomeState, catalog: Catalo
         value = withContext(Dispatchers.IO) { ui.home.getSharedPreferences("app_usage", 0).all }
     }
     return remember(apps, usage) { apps.sortedByDescending { usage[it.key.key] as? Long ?: 0L } }
-}
-
-private fun Window.setImeAdjustment(adjust: Int) {
-    val mode = (attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or adjust
-    // Window.setSoftInputMode(0) clears the override but leaves the old flags in LayoutParams.
-    if (mode == WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED) {
-        attributes.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
-    }
-    setSoftInputMode(mode)
-}
-
-@Composable
-private fun IosSearchWindow(ui: Interactions) {
-    val window = ui.activity.window
-    val focused = LocalWindowInfo.current.isWindowFocused
-    DisposableEffect(window) {
-        val previous = window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
-        onDispose { window.setImeAdjustment(previous) }
-    }
-    // ActivityThread can restore the DecorView's adjustment on forward navigation,
-    // even when Window.attributes still reports the mode requested at creation.
-    LaunchedEffect(window, focused) {
-        if (focused) window.setImeAdjustment(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

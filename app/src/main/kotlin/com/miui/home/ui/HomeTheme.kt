@@ -2,6 +2,7 @@ package com.miui.home.ui
 
 import android.app.Activity
 import androidx.activity.ComponentActivity
+import android.view.Window
 import android.view.WindowManager
 import android.app.WallpaperColors
 import android.app.WallpaperManager
@@ -187,6 +188,29 @@ internal fun ComponentActivity.enableWallpaperEdges() {
     window.navigationBarColor = android.graphics.Color.TRANSPARENT
     window.isStatusBarContrastEnforced = false
     window.isNavigationBarContrastEnforced = false
+}
+
+internal fun Window.setImeAdjustment(adjust: Int) {
+    val mode = (attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or adjust
+    // Window.setSoftInputMode(0) clears the override but leaves the old flags in LayoutParams.
+    if (mode == WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED) {
+        attributes.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+    }
+    setSoftInputMode(mode)
+}
+
+@Composable
+internal fun SearchWindowAdjustment(window: Window, adjustment: Int) {
+    val focused = LocalWindowInfo.current.isWindowFocused
+    DisposableEffect(window) {
+        val previous = window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+        onDispose { window.setImeAdjustment(previous) }
+    }
+    // ActivityThread can restore the DecorView's adjustment on forward navigation,
+    // even when Window.attributes still reports the mode requested at creation.
+    LaunchedEffect(window, focused, adjustment) {
+        if (focused) window.setImeAdjustment(adjustment)
+    }
 }
 
 @Composable
