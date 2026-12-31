@@ -56,11 +56,6 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private const val SWITCH_PA_KEY = "switch_personal_assistant"
-private const val PA_MIUI = "personal_assistant_miui"
-private const val PA_GOOGLE = "personal_assistant_google"
-private const val PA_NONE = "personal_assistant_none"
-
 class MiuiHomeSettingActivity : SettingsScreen(R.string.home)
 class AboutActivity : SettingsScreen(R.string.about)
 class IconCustomizeActivity : SettingsScreen(R.string.icon_style)
@@ -314,9 +309,12 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
                 val assistantOn = state.enabled(Preference.ASSISTANT)
                 PreferenceRow(stringResource(R.string.personal_assistant),
                     stringResource(if (assistantOn) R.string.on else R.string.off)) {
-                    val target = if (BuildConfig.FLAVOR == "system") assistantSettings() else null
-                    if (target != null) launchSettings(target)
-                    else home.set(Preference.ASSISTANT, (!assistantOn).toString())
+                    val target = if (BuildConfig.FLAVOR == "system" && !internationalBuild) assistantSettings() else null
+                    when {
+                        target != null -> launchSettings(target)
+                        BuildConfig.FLAVOR == "system" -> route(LauncherPersonalAssistantSettingActivity::class.java)
+                        else -> home.set(Preference.ASSISTANT, (!assistantOn).toString())
+                    }
                 }
                 Choice(state, Preference.DOWN, R.string.down)
                 PreferenceRow(stringResource(R.string.search_settings),
