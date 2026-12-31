@@ -163,8 +163,8 @@ internal class OverviewMotion(private val app: HomeApplication) {
         // still controls only the workspace. Reveal them on the hold edge.
         val ios = app.state.value?.iosHome == true
         val preview = drag ?: OverviewDrag(ios = ios).also {
-            pullScene = MotionScene.Gesture.start()
             stopHomeAnimation()
+            pullScene = MotionScene.Gesture.start()
             app.transitions.gestures?.prepareOverview()
             drag = it
         }

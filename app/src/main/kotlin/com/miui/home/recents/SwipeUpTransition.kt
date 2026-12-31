@@ -283,6 +283,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
     ) : HomeTransitions.ReturnGesture {
         lateinit var runner: Runner
         private val remote get() = runner.token != 0L
+        // A launch controller remains resumable after a swipe takes over its opening animation.
+        private var swipedLaunch = false
         private var controller: RecentsController? = null
         private var lastMergeId = -1
         private var finishing = false
@@ -603,6 +605,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             islandOpenTarget = null
             fromIslandOpen = false
             resuming = false
+            swipedLaunch = false
             fromTask = false
             if (next == null) {
                 destination = Destination.HOME
@@ -1081,6 +1084,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             downX = nextX
             started = SystemClock.uptimeMillis()
             destination = null
+            swipedLaunch = remote && runner.source != null
             resuming = false
             return true
         }
@@ -1117,14 +1121,14 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             }
             if (anchor?.widget != null) return false
             // EXIT_TO_HOME cannot stay on the reopened task via finish(false); let Launcher startActivity merge it.
-            if (remote) return false
+            if (remote && !swipedLaunch) return false
             return reopen()
         }
 
         override fun reopenWidget(id: Long): Boolean {
             if (released || finishing || destination != Destination.HOME || !animating ||
                 anchor?.widget?.itemId != id || statusTarget != null) return false
-            if (remote) return false
+            if (remote && !swipedLaunch) return false
             return reopen()
         }
 
@@ -1271,7 +1275,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             }
             val scenario = when {
                 goal == Destination.OVERVIEW -> MotionScene.AppToOverview
-                home && (remote || backHookHandoff) -> MotionScene.CloseToHome
+                home && (remote && !swipedLaunch || backHookHandoff) -> MotionScene.CloseToHome
                 home -> MotionScene.SwipeHome
                 fromTask -> MotionScene.OpenTask
                 !resuming -> MotionScene.Gesture
