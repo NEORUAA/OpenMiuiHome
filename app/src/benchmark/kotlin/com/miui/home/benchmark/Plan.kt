@@ -3,7 +3,7 @@ package com.miui.home.benchmark
 import com.miui.home.model.FolderStyle
 import com.miui.home.model.Preference
 
-internal const val PROTOCOL = "home-v1"
+internal const val PROTOCOL = "home-v2"
 internal const val SEED = 0x4F4D4831
 internal val slots = ('a'..'d').map { "io.github.neoruaa.fixture.$it" }
 internal const val CANVAS = "io.github.neoruaa.fixture.CanvasActivity"

@@ -123,6 +123,7 @@ internal fun analyze(data: Fixtures, sample: JSONObject, script: JSONArray, repe
         "P05" -> 6
         "N04" -> 2 * spec.cycles
         "F02" -> minOf(2, spec.folders)
+        "F05" -> 2 * spec.cycles
         "W01" -> spec.groups * 2 * spec.cycles
         "W02" -> 2 * spec.cycles
         "R02" -> 2 * spec.cycles
@@ -136,6 +137,7 @@ internal fun analyze(data: Fixtures, sample: JSONObject, script: JSONArray, repe
         "P01", "P02", "P03", "P04", "W06" -> pages
         "P05", "N04" -> switchesApplied
         "F01", "F02", "F03", "F05" -> folders
+        "F04", "X05" -> minOf(folders, launches, returns, pages)
         "W01", "W02" -> stackChanges
         "E01" -> edits
         "R01", "R05", "R07", "R08" -> cards

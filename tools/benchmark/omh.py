@@ -196,7 +196,7 @@ class Device:
         if not trace.stat().st_size:
             raise RuntimeError("Empty trace")
         save(output / "report.json", {
-            "id": token, "suite": "observe", "protocol": "home-v1", "apk": apk,
+            "id": token, "suite": "observe", "protocol": "home-v2", "apk": apk,
             "status": "complete", "condition": "manual", "durationSeconds": args.duration,
             "results": [{
                 "route": args.only, "key": args.only + ".manual", "theme": args.theme,

@@ -2,8 +2,11 @@ package com.miui.home.benchmark
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import com.miui.home.ui.Interactions
 import com.miui.home.model.Preference
+import com.miui.home.theme.ios.IosFolderLayout
+import com.miui.home.ui.FolderLayout
+import com.miui.home.ui.Interactions
+import com.miui.home.ui.folderCellBounds
 import org.json.JSONArray
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -93,6 +96,15 @@ internal class Trajectory(private val data: Fixtures, private val ui: Interactio
         tap(tapAt)
     }
     private fun launch(slot: Int = 0) = tap(bounds(('A' + slot).toString()).center)
+    private fun firstFolderApp(): Offset {
+        if (geometry.ios) return IosFolderLayout(geometry).cellBounds(0, rtl).center
+        val folder = data.anchors.getValue("F${data.center}.1")
+        val center = geometry.top + (folder.cell.y + folder.spanY * .5f) * geometry.rowHeight
+        val layout = FolderLayout(geometry, geometry.unit, center, spec.members, keyboard = 0)
+        val left = (width - layout.gridWidth) * .5f
+        val grid = Rect(left, layout.gridTop, left + layout.gridWidth, layout.gridTop + layout.gridHeight)
+        return folderCellBounds(grid, 0, layout.columns, layout.stride, geometry.icon, 0f, rtl, layout.iconInset).center
+    }
     private fun closeFolder() = tap(point(.5f, .06f))
     private fun revealDrawer() = touch(point(.5f, .76f), 256 to point(.5f, .27f))
     private fun route(cycle: Int) {
@@ -138,7 +150,7 @@ internal class Trajectory(private val data: Fixtures, private val ui: Interactio
             "F04", "X05" -> {
                 folder()
                 waitFor(800)
-                tap(point(.17f, .29f))
+                tap(firstFolderApp())
                 waitFor(960)
                 up()
                 waitFor(spec.next)
