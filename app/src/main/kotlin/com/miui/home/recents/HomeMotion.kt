@@ -1,6 +1,7 @@
 package com.miui.home.recents
 
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -110,6 +111,7 @@ class HomeMotion {
         var amount by mutableFloatStateOf(0f)
         var task by mutableStateOf(false)
         var surfaceIcon by mutableStateOf(false)
+        var transferredIcon by mutableStateOf<Bitmap?>(null)
         var pkg by mutableStateOf<String?>(null)
         var pose by mutableStateOf<WindowPose?>(null)
         var returning by mutableStateOf<ReturnIcon?>(null)
@@ -330,7 +332,7 @@ class HomeMotion {
     }
 
     internal fun window(token: Any, taskId: Int, pkg: String?, pose: WindowPose, amount: Float, task: Boolean = false,
-        surfaceIcon: Boolean = false, target: HomeTransitions.IconTarget? = null) {
+        surfaceIcon: Boolean = false, target: HomeTransitions.IconTarget? = null, transferredIcon: Bitmap? = null) {
         if (driver === token) advance(System.nanoTime())
         val layer = layer(token)
         layer.taskId = taskId
@@ -343,6 +345,7 @@ class HomeMotion {
         layer.amount = amount.coerceIn(0f, 1f)
         layer.task = task
         layer.surfaceIcon = surfaceIcon
+        layer.transferredIcon = transferredIcon
     }
 
     /** The old icon now lives inside the scaled, blurred workspace. Keep its screen-space velocity. */
@@ -528,7 +531,7 @@ class HomeMotion {
                 val loaded by produceState(apps.cachedIcon(entry, time), entry) {
                     if (value == null) value = apps.icon(entry, time)
                 }
-                val image = loaded
+                val image = layer.transferredIcon ?: loaded
                 if (image != null) {
                     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
                     val dest = remember { RectF() }

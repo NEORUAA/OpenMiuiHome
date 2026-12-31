@@ -1377,6 +1377,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 if (rotatingIcon == null) rotatingIcon = IconSurface.create(app, pkg, home, bounds, tx, anchor)
                 return false
             }
+            if (flight?.iconTransferred == true) releaseFlight(tx)
             val animation = flight ?: if (ios && anchor?.widget == null) {
                 val existingMesh = genie
                 val key = motionKey
@@ -1433,14 +1434,28 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val key = motionKey
             val history = history
             val startNanos = System.nanoTime()
+            val handoff = !ios && goal == Destination.HOME && item?.widget == null && !backHookHandoff
+            var transferredIcon: android.graphics.Bitmap? = null
             fun record(sample: WindowSample) {
                 val seconds = (System.nanoTime() - startNanos) / 1_000_000_000f / speed
                 val blur = spring.shade(seconds, source)
                 history.accept(sample.copy(blur = blur))
-                // Size can settle before the position spring overshoots. Keep
-                // one owner until the final SF callback, including its badge.
-                app.transitions.motion.window(key, id, pkg, sample.pose, blur,
-                    surfaceIcon = true, target = item)
+                // Once the app is invisible, keep the shrinking icon in the launcher's
+                // buffer instead of leaving it alone in a transparent HWC client target.
+                if (handoff && transferredIcon == null && animation.running && windowOpacity(sample.pose.alpha) == 0f) {
+                    val view = app.launcherWindow?.get()?.decorView
+                    if (view?.isAttachedToWindow == true && view.windowVisibility == View.VISIBLE) {
+                        val retire = SurfaceControl.Transaction()
+                        val detached = animation.transferIcon(retire)
+                        if (detached == null) retire.close() else {
+                            transferredIcon = detached.image
+                            applyOnDraw(retire, listOf(detached))
+                        }
+                    }
+                }
+                val pose = if (transferredIcon == null) sample.pose else item?.translated(sample.pose) ?: sample.pose
+                app.transitions.motion.window(key, id, pkg, pose, blur,
+                    surfaceIcon = transferredIcon == null, target = item, transferredIcon = transferredIcon)
             }
             return runCatching {
                 for (wall in wallpapers) if (wall.isValid) tx.setVisibility(wall, true).setAlpha(wall, 1f)

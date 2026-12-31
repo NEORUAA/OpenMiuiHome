@@ -145,6 +145,8 @@ internal class SurfaceAnimation private constructor(
     private val scroll = floatArrayOf(-1f, 0f, -1f, 0f)
     private var animationId = 0
     private var iconAnimated = false
+    var iconTransferred = false
+        private set
     private var overlayIcon = false
     private var iconElevated = false
     private var overlayTx: SurfaceControl.Transaction? = null
@@ -186,7 +188,7 @@ internal class SurfaceAnimation private constructor(
         ios: Boolean = false,
         relativeY: Float = 0.5f,
     ) {
-        check(!released)
+        check(!released && !iconTransferred)
         animationId = ++nextId
         this.overlayIcon = overlayIcon && !opening
         iconAnimated = !this.overlayIcon
@@ -281,14 +283,28 @@ internal class SurfaceAnimation private constructor(
     }
 
     fun moveWithIcon(tx: SurfaceControl.Transaction, offset: Offset): Boolean {
-        if (!running || !window.isValid || !icon.isValid) return false
+        if (!running || !window.isValid || !iconTransferred && !icon.isValid) return false
         if (scroll[1] == offset.x && scroll[3] == offset.y) return false
         scroll[1] = offset.x
         scroll[3] = offset.y
         api.adjust.invoke(tx, window, scroll, ADJUST_OFFSET, animationId)
         if (iconAnimated) api.adjust.invoke(tx, icon, scroll, ADJUST_OFFSET, animationId)
-        else lastFrame?.pose?.let { placeOverlayIcon(tx, it, scroll[1], scroll[3]) }
+        else if (overlayIcon) lastFrame?.pose?.let { placeOverlayIcon(tx, it, scroll[1], scroll[3]) }
         return true
+    }
+
+    // The window continues delivering Folme poses after it has become transparent.
+    // Only retire the icon channel. Its handle now belongs to the draw transaction.
+    fun transferIcon(tx: SurfaceControl.Transaction): IconSurface? {
+        if (!running || !iconAnimated || !icon.isValid) return null
+        runCatching { api.stop.invoke(tx, icon, animationId) }.onFailure {
+            Log.w(TAG, "Cannot transfer compositor icon", it)
+            return null
+        }
+        iconAnimated = false
+        iconTransferred = true
+        layer.detach(tx)
+        return layer
     }
 
     fun stop(tx: SurfaceControl.Transaction) {
@@ -322,7 +338,7 @@ internal class SurfaceAnimation private constructor(
     }
 
     fun drag(tx: SurfaceControl.Transaction, pose: WindowPose) {
-        if (released || !icon.isValid) return
+        if (released || iconTransferred || !icon.isValid) return
         val visible = pose.alpha < .4f
         tx.setVisibility(icon, visible)
         if (!visible) return
@@ -350,6 +366,7 @@ internal class SurfaceAnimation private constructor(
         overlayTx = null
         overlayIcon = false
         iconElevated = false
+        if (iconTransferred) return null
         layer.detach(tx)
         return layer
     }
@@ -363,11 +380,11 @@ internal class SurfaceAnimation private constructor(
         iconElevated = false
         if (tx != null) {
             stop(tx)
-            layer.release(tx)
+            if (!iconTransferred) layer.release(tx)
         } else {
             SurfaceControl.Transaction().use {
                 stop(it)
-                layer.release(it)
+                if (!iconTransferred) layer.release(it)
                 it.apply()
             }
         }
@@ -402,7 +419,9 @@ internal class SurfaceAnimation private constructor(
 }
 
 /** The Home leash shares the task's transition root. Fixed rotation is below it. */
-internal class IconSurface private constructor(val icon: SurfaceControl, val width: Int, val height: Int) {
+internal class IconSurface private constructor(val icon: SurfaceControl, val image: Bitmap) {
+    val width = image.width
+    val height = image.height
     private val geometry by lazy { WindowSurface(Rect(0, 0, width, height)) }
 
     fun rotate(tx: SurfaceControl.Transaction, pose: WindowPose, turn: WindowRotation) {
@@ -466,7 +485,7 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val wid
                     layer = icon
                     transaction.setBuffer(icon, it).setCrop(icon, Rect(0, 0, width, height))
                         .setLayer(icon, Int.MAX_VALUE)
-                    IconSurface(icon, width, height)
+                    IconSurface(icon, hardware)
                 }
             }.onFailure {
                 layer?.release()
