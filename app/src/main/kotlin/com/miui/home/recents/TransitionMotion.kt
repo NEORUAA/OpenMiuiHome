@@ -806,8 +806,14 @@ internal class RecentLayout(
         return (exp(depth * perspective) - baseline) * width * magnification(depth)
     }
 
-    private fun deckHalfExtent(scale: Float) =
-        (cardWidth * .5f + 2.8f * IOS_DECK_SHADOW_RADIUS_DP * unit) * scale
+    private fun deckHalfExtent(scale: Float): Float {
+        val shadow = when {
+            iosDeck -> 2.8f * IOS_DECK_SHADOW_RADIUS_DP
+            stack -> 18f
+            else -> 0f
+        }
+        return (cardWidth * .5f + shadow * unit) * scale
+    }
 
     /** SBDeckSwitcherModifier tests the scaled frame plus the shadow before the Home offset. */
     fun deckCardVisible(shift: Float, scale: Float, opacity: Float): Boolean =

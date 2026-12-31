@@ -38,6 +38,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -524,6 +525,9 @@ private fun ComponentActivity.OverviewContent(
             )
         }
         val grid = if (vertical || pad != null) rememberLazyGridState() else null
+        if (grid != null && !visible && drag == null) {
+            LaunchedEffect(grid) { grid.stopScroll() }
+        }
         if (grid != null) LaunchedEffect(keyboardFocus?.taskId) {
             val index = entries.indexOfFirst { it.id == keyboardFocus?.taskId }
             if (index >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == index }) grid.animateScrollToItem(index)
@@ -532,6 +536,7 @@ private fun ComponentActivity.OverviewContent(
             val cardWidth = with(density) { pad.cardWidth.toDp() }
             LazyHorizontalGrid(
                 rows = GridCells.Fixed(pad.rows), modifier = cards, state = grid, reverseLayout = true,
+                userScrollEnabled = visible && !cleaning,
                 contentPadding = with(density) {
                     PaddingValues(start = pad.start.toDp(), end = pad.end.toDp(),
                         top = pad.top.toDp(), bottom = pad.bottom.toDp())
@@ -553,6 +558,7 @@ private fun ComponentActivity.OverviewContent(
             val gap = with(density) { layout.gap.toDp() }
             val rowGap = with(density) { layout.rowGap.toDp() }
             LazyVerticalGrid(GridCells.Fixed(layout.columns), modifier = cards, state = grid,
+                userScrollEnabled = visible && !cleaning,
                 contentPadding = PaddingValues(
                     start = gap,
                     end = gap,
@@ -587,7 +593,8 @@ private fun ComponentActivity.OverviewContent(
             }
             val initialPage = when {
                 !embedded -> standalonePage
-                visible || iosPhone && drag == null -> host.initialPage
+                // Changing this key on exit resets the carousel to the newest task mid-fade.
+                visible || drag == null -> host.initialPage
                 else -> 0
             }
             RecentCarousel(entries, layout, initialPage, keyboardFocus?.taskId ?: focusTask, drag, visible && !cleaning,
@@ -835,18 +842,25 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         if (leaving) return@pointerInput
         var rawOffset = 0f
         var lastMove = 0L
+        // VelocityTracker retains the last moving samples while the finger is stationary.
+        fun releaseSpeed(): Float {
+            if (SystemClock.uptimeMillis() - lastMove > 60L) return 0f
+            val speed = velocity.calculateVelocity()
+            return if (verticalGrid) speed.x else speed.y
+        }
         if (verticalGrid) {
             detectHorizontalDragGestures(
                 onDragStart = { startDrag() },
                 onDragCancel = { restore() },
                 onDragEnd = {
-                    val speed = velocity.calculateVelocity().x
+                    val speed = releaseSpeed()
                     if (abs(displacement) > 60.dp.toPx() && !locked) {
                         glideOut(if (displacement < 0) -size.width.toFloat() else size.width.toFloat(), speed)
                     } else restore(speed)
                 }
             ) { change, amount ->
                 change.consume()
+                lastMove = change.uptimeMillis
                 updateDisplacement(if (locked) amount * .24f else amount, 60.dp.toPx())
                 velocity.addPosition(change.uptimeMillis, Offset(displacement, 0f))
             }
@@ -858,8 +872,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             },
             onDragCancel = { restore() },
             onDragEnd = {
-                val held = iosCard && SystemClock.uptimeMillis() - lastMove > 60L
-                val speed = if (held) 0f else velocity.calculateVelocity().y
+                val speed = releaseSpeed()
                 val remove = if (iosCard) {
                     iosDeckDismisses(-displacement, -speed, killDistance, layout.unit * layout.scale)
                 } else displacement < -68.dp.toPx()
@@ -872,9 +885,9 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             }
         ) { change, amount ->
             change.consume()
+            lastMove = change.uptimeMillis
             if (iosCard) {
                 rawOffset += amount
-                lastMove = change.uptimeMillis
                 val offset = when {
                     rawOffset > 0f -> iosRubberBand(rawOffset, layout.cardHeight)
                     locked -> -iosRubberBand(-rawOffset, layout.cardHeight)

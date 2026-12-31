@@ -887,6 +887,15 @@ class WorkspaceTest {
         assertEquals(243f, left(stack, 1f, 1f), 1f)
         assertEquals(279f, left(horizontal, 0f, 0f), 1f)
         assertEquals(992f, left(horizontal, 0f, 1f), 1f)
+        // The exit scale can pull a preloaded card across either edge of the viewport.
+        for (layout in listOf(stack, horizontal)) {
+            val edge = (layout.width + layout.cardWidth) / 2f
+            assertTrue(layout.deckCardVisible(edge - 1f, 1f, 1f))
+            val preload = edge + 40f + if (layout.stack) 18f * layout.unit else 0f
+            assertFalse(layout.deckCardVisible(preload, 1f, 1f))
+            assertFalse(layout.deckCardVisible(-preload, 1f, 1f))
+            assertTrue(layout.deckCardVisible(preload * .92f, .92f, 1f))
+        }
         assertEquals(665f, horizontal.centerY - (horizontal.cardHeight + horizontal.header) / 2, 1f)
         assertEquals(0, vertical.firstPage(false, 6))
         assertEquals(54f, vertical.gap, 1f)

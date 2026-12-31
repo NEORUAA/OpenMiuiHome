@@ -71,7 +71,7 @@ internal fun RecentCarousel(
         mutableFloatStateOf(layout.pageForIndex(initialPage.coerceIn(0, entries.lastIndex), entries.size))
     }
     val swipe = if (layout.iosDeck) host.deckHome else null
-    val returningHome = layout.iosDeck && !interactive && drag == null && swipe == null
+    val returningHome = !interactive && drag == null && swipe == null && host.exitingToHome
     if (returningHome) {
         LaunchedEffect(Unit) { animation?.cancel() }
     }
@@ -134,7 +134,7 @@ internal fun RecentCarousel(
         val cardWidth = maxWidth * layout.scale
         // Keep one full off-screen card on both sides so a drag never exposes
         // a new snapshot before its image has been fetched.
-        val range by remember(entries.size, layout, initialPage, interactive, leaving, drag, swipe) {
+        val range by remember(entries.size, layout, initialPage, interactive, returningHome, leaving, drag, swipe) {
             derivedStateOf {
                 val first = (page.toInt() - 2).coerceAtLeast(0)
                 val neighbors = interactive || returningHome || swipe != null || leaving.isNotEmpty() || (drag?.neighborOpacity ?: 0f) > .1f
@@ -163,7 +163,8 @@ internal fun RecentCarousel(
             }
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                val interrupted = layout.iosDeck && animation?.isActive == true
+                // Stop at the touched position, before the pointer crosses horizontal slop.
+                val interrupted = animation?.isActive == true
                 if (interrupted) animation?.cancel()
                 val tracker = VelocityTracker()
                 tracker.addPosition(down.uptimeMillis, down.position)
@@ -279,8 +280,7 @@ internal fun RecentCarousel(
                             translationY = layout.centerY - layout.height / 2 -
                                 if (layout.iosDeck) layout.header * scaleY / 2f else 0f
                             alpha = layout.cardAlpha(index, depth) * (enterAlpha?.value ?: 1f)
-                            // The preload window also holds cards beyond the trailing edge. Moving
-                            // that whole window toward Home would pull those snapshots into view.
+                            // Scaling or translating the group can reveal an offscreen preload.
                             if (returningHome && !layout.deckCardVisible(shift, scaleX, alpha)) {
                                 alpha = 0f
                                 return@graphicsLayer
