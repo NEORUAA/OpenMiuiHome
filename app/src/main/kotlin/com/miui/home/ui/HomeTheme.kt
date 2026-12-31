@@ -122,8 +122,10 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
             LocalDrawerBarInk provides drawerInk,
         ) {
             if (wallpaper) {
-                val homeState by context.home.state.collectAsStateWithLifecycle()
-                val iosActive = homeState?.iosHome == true && context !is SecondaryDisplayLauncher
+                val homeState = context.home.state.collectAsStateWithLifecycle()
+                val iosActive by remember(context, homeState) {
+                    derivedStateOf { homeState.value?.iosHome == true && context !is SecondaryDisplayLauncher }
+                }
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
                 val wallpaperImage = wallpaperSample(fullSize = true)
                 val image = wallpaperImage?.bitmap

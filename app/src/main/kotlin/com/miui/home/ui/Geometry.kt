@@ -483,7 +483,13 @@ internal fun rememberGeometry(
         val catalog by context.home.catalog.collectAsStateWithLifecycle()
         rememberVisibleChildren(state, catalog, HOTSEAT).size
     } else 0
-    return remember(size, density, unit, status, navigation, lineHidden, navButtons, pinned, state.workspace.grid, state.preferences,
+    // A stack selection is persisted in preferences on every swipe. Only
+    // geometry inputs should replace the grid and restart its dependent effects.
+    val prefs = state.preferences
+    return remember(size, density, unit, status, navigation, lineHidden, navButtons, pinned,
+        state.workspace.grid, state.mode, state.iosHome, prefs[Preference.SCALE], prefs[Preference.NO_WORD],
+        prefs[Preference.SEARCH], prefs[Preference.DOCK_ASSISTANT], prefs[Preference.DOCK_SEARCH],
+        prefs[Preference.IOS_DOCK_LIBRARY], prefs[Preference.IOS_LARGE_ICONS],
         secondary, relays, mirror, tablet, recentDock, split, rtl) {
         val half = split != null && size.width > size.height
         val pad = if (tablet) TabletDisplay(context.resources.displayMetrics, context.display.mode) else null
