@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.core.animation.doOnEnd
 import com.miui.home.model.AppEntry
+import com.miui.home.theme.ios.LibraryIcon
 import com.miui.home.model.Catalog
 import com.miui.home.model.Workspace
 
@@ -103,6 +104,7 @@ class HomeMotion {
     private class Layer(val token: Any) {
         var taskId = -1
         var itemId by mutableStateOf<Long?>(null)
+        var libraryIcon by mutableStateOf<LibraryIcon?>(null)
         var entry by mutableStateOf<AppEntry?>(null)
         var widget by mutableStateOf<WidgetSnapshot?>(null)
         var amount by mutableFloatStateOf(0f)
@@ -115,6 +117,7 @@ class HomeMotion {
 
     private val layers = mutableStateListOf<Layer>()
     private var driver: Any? = null
+    private var autoDriverToken: Any? = null
     private var scene = WorkspaceSpring(0f, false)
     private var frameTime = 0L
     private var speed = 1f
@@ -168,14 +171,32 @@ class HomeMotion {
     }
     val taskExpansion by derivedStateOf { layers.lastOrNull { it.task }?.amount ?: 0f }
     val openingTask by derivedStateOf { layers.lastOrNull { it.task }?.taskId }
+    internal fun liveTaskPose(id: Int): WindowPose? = layers.lastOrNull { it.taskId == id }?.pose
     val animating get() = layers.isNotEmpty() || sceneBlur != 0f || scale != 1f
 
-    // A folder can take its icons back before the workspace has finished springing home.
+    // Drive workspace scale/blur smoothly via Choreographer even when a display-thread renderer
+    // (IosGenieTransition) does not push per-frame pose writes onto the Compose main thread.
     private val settleFrames = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (driver !== this) return
             advance(maxOf(frameTime, frameTimeNanos))
             if (scene.settled) driver = null else Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+    private val autoFrames = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (driver !== this) return
+            advance(maxOf(frameTime, frameTimeNanos))
+            if (!scene.settled) Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    internal fun driveWorkspace(token: Any) {
+        if (driver === settleFrames) Choreographer.getInstance().removeFrameCallback(settleFrames)
+        autoDriverToken = token
+        if (driver !== autoFrames) {
+            driver = autoFrames
+            Choreographer.getInstance().postFrameCallback(autoFrames)
         }
     }
 
@@ -282,12 +303,16 @@ class HomeMotion {
     }
 
     internal fun begin(token: Any, source: WindowSample, away: Boolean, durationScale: Float,
-        fromTask: Boolean = false, overview: Boolean = false) {
+        fromTask: Boolean = false, overview: Boolean = false, ios: Boolean = false) {
         if (away) cancelBackHookHandoff()
         val now = System.nanoTime()
         if (driver === settleFrames) Choreographer.getInstance().removeFrameCallback(settleFrames)
+        if (driver === autoFrames) {
+            Choreographer.getInstance().removeFrameCallback(autoFrames)
+            autoDriverToken = null
+        }
         if (driver == null) {
-            scene = WorkspaceSpring(source.blur, fromTask)
+            scene = WorkspaceSpring(source.blur, fromTask, ios)
             frameTime = now
         }
         advance(now)
@@ -310,6 +335,7 @@ class HomeMotion {
         val layer = layer(token)
         layer.taskId = taskId
         layer.itemId = target?.itemId
+        layer.libraryIcon = target?.libraryIcon
         layer.entry = target?.entry
         layer.widget = if (pkg == null || task) null else target?.widget
         layer.pkg = pkg
@@ -321,12 +347,12 @@ class HomeMotion {
 
     /** The old icon now lives inside the scaled, blurred workspace. Keep its screen-space velocity. */
     internal fun finishIcon(token: Any, sample: WindowSample, icon: WindowPose, screen: Rect,
-        target: HomeTransitions.IconTarget?, durationScale: Float) {
+        target: HomeTransitions.IconTarget?, durationScale: Float, ios: Boolean = false) {
         val layer = layers.firstOrNull { it.token === token } ?: return
         if (layer.pkg == null || layer.task) return clear(token)
         val cx = screen.exactCenterX()
         val cy = screen.exactCenterY()
-        val motion = TransitionMotion(false, (icon.y - screen.top) / screen.height())
+        val motion = TransitionMotion(false, (icon.y - screen.top) / screen.height(), ios = ios)
         val animation = ValueAnimator.ofFloat(0f, motion.duration)
         val returning = ReturnIcon(cx, cy, target, animation)
         val local = sample.scaledAround(cx, cy, 1f / scale, -scene.scaleVelocity / (scale * scale * speed))
@@ -348,8 +374,11 @@ class HomeMotion {
     }
 
     fun coversIcon(packageName: String?, itemId: Long) = layers.any { layer ->
-        layer.pkg != null && (layer.itemId?.let { it == itemId } ?: (layer.pkg == packageName))
+        layer.pkg != null && layer.libraryIcon == null &&
+            (layer.itemId?.let { it == itemId } ?: (layer.pkg == packageName))
     }
+
+    internal fun coversLibraryIcon(icon: LibraryIcon) = layers.any { it.libraryIcon === icon && it.pkg != null }
 
     internal fun coversWidget(itemId: Long) = layers.any {
         it.itemId == itemId && it.widget?.image != null && it.widget?.partialLayer == null
@@ -384,18 +413,27 @@ class HomeMotion {
             it.cancel()
         }
         layers.remove(layer)
-        if (driver === token) {
+        if (driver === token || driver === autoFrames && autoDriverToken === token) {
+            if (driver === autoFrames) Choreographer.getInstance().removeFrameCallback(autoFrames)
             driver = null
+            autoDriverToken = null
             sceneBlur = 0f
             scale = 1f
         }
     }
 
     internal fun finishReturn(token: Any) {
-        if (driver === token && !scene.settled) {
+        val ownsAuto = driver === autoFrames && (autoDriverToken === token || autoDriverToken == null)
+        if ((driver === token || ownsAuto) && !scene.settled) {
+            if (ownsAuto) Choreographer.getInstance().removeFrameCallback(autoFrames)
+            autoDriverToken = null
             scene.aim(away = false)
             driver = settleFrames
             Choreographer.getInstance().postFrameCallback(settleFrames)
+        } else if (ownsAuto) {
+            Choreographer.getInstance().removeFrameCallback(autoFrames)
+            driver = null
+            autoDriverToken = null
         }
         clear(token)
     }
@@ -409,6 +447,12 @@ class HomeMotion {
         if (driver === settleFrames) {
             Choreographer.getInstance().removeFrameCallback(settleFrames)
             driver = null
+            sceneBlur = 0f
+            scale = 1f
+        } else if (driver === autoFrames) {
+            Choreographer.getInstance().removeFrameCallback(autoFrames)
+            driver = null
+            autoDriverToken = null
             sceneBlur = 0f
             scale = 1f
         }
@@ -448,7 +492,7 @@ class HomeMotion {
             }
             key(layer.token) {
                 val item = remember(workspace, layer.itemId) { workspace.items.firstOrNull { it.id == layer.itemId } }
-                val entry = remember(catalog, item, layer.pkg) {
+                val entry = layer.entry ?: remember(catalog, item, layer.pkg) {
                     item?.let(catalog::resolve) ?: layer.pkg?.let(catalog::first)
                 }
                 Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {

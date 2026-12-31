@@ -1551,4 +1551,319 @@ class WorkspaceTest {
         assertNull(com.miui.home.recents.parseReturnHomeHandoff(true, 42, 6L, 5L, 5000, 0, 5000, 10000, 100, 100))
         assertNull(com.miui.home.recents.parseReturnHomeHandoff(true, 42, 6L, 5L, 0, 0, 10000, 10000, 0, 100))
     }
+
+    @Test
+    fun bigFolderBadgesShowPerAppAndFoldZoneAggregate() {
+        fun children(count: Int) = (1..count).map { index ->
+            Item(
+                id = 99L + index,
+                title = "App $index",
+                intent = "com.example.app$index",
+                type = ItemType.APP,
+                cell = Cell(-1, index - 1, 0, 1L),
+            )
+        }
+        val resolve: (Item) -> Pair<String, Long>? = { item -> item.intent?.let { it to item.profile } }
+        val badges = mapOf(
+            com.miui.home.launcher.badgeKey("com.example.app1", 0L) to 2,
+            com.miui.home.launcher.badgeKey("com.example.app3", 0L) to 5,
+            com.miui.home.launcher.badgeKey("com.example.app4", 0L) to 1,
+            com.miui.home.launcher.badgeKey("com.example.app7", 0L) to 3,
+            com.miui.home.launcher.badgeKey("com.example.app9", 0L) to 4,
+            com.miui.home.launcher.badgeKey("com.example.app11", 0L) to 6,
+        )
+
+        // 1x1 small folder keeps whole-folder aggregate badge.
+        val smallItems = children(6)
+        val smallSlots = FolderSlots(ItemType.FOLDER, 180f, 180f, smallItems.size, 3f)
+        assertEquals(0, smallSlots.exposedCount())
+        assertNull(smallSlots.foldZoneBounds())
+        val smallBadges = com.miui.home.ui.folderBadges(smallSlots, smallItems, smallItems, badges, resolve = resolve)
+        assertEquals(8, smallBadges.whole)
+        assertTrue(smallBadges.exposed.isEmpty())
+        assertEquals(0, smallBadges.foldZone)
+
+        // 2x2 large folder with 4 items exposes all 4 apps directly without a fold zone.
+        val large4 = children(4)
+        val large4Slots = FolderSlots(ItemType.LARGE_FOLDER, 500f, 500f, large4.size, 3f)
+        assertEquals(4, large4Slots.exposedCount())
+        assertNull(large4Slots.foldZoneBounds())
+        val large4Badges = com.miui.home.ui.folderBadges(large4Slots, large4, large4, badges, resolve = resolve)
+        assertEquals(0, large4Badges.whole)
+        assertEquals(mapOf(100L to 2, 102L to 5, 103L to 1), large4Badges.exposed)
+        assertEquals(0, large4Badges.foldZone)
+
+        // 2x2 large folder with 7 items exposes 3 icons and aggregates items 4..7 in the fold zone.
+        val large7 = children(7)
+        val large7Slots = FolderSlots(ItemType.LARGE_FOLDER, 500f, 500f, large7.size, 3f)
+        assertEquals(3, large7Slots.exposedCount())
+        val large7Fold = large7Slots.foldZoneBounds()
+        assertNotNull(large7Fold)
+        assertEquals(large7Slots.groupSize, large7Fold!!.width, 0.01f)
+        assertEquals(large7Slots.groupSize, large7Fold.height, 0.01f)
+        val large7Badges = com.miui.home.ui.folderBadges(large7Slots, large7, large7, badges, resolve = resolve)
+        assertEquals(0, large7Badges.whole)
+        assertEquals(mapOf(100L to 2, 102L to 5), large7Badges.exposed)
+        assertEquals(4, large7Badges.foldZone) // app4(1) + app7(3)
+
+        // 3x3 dense folder with 9 items exposes all 9 apps directly (Douyin-style badge on slot 7).
+        val dense9 = children(9)
+        val dense9Slots = FolderSlots(ItemType.DENSE_FOLDER, 500f, 500f, dense9.size, 3f)
+        assertEquals(9, dense9Slots.exposedCount())
+        val dense9Badges = com.miui.home.ui.folderBadges(dense9Slots, dense9, dense9, badges, resolve = resolve)
+        assertEquals(0, dense9Badges.whole)
+        assertEquals(mapOf(100L to 2, 102L to 5, 103L to 1, 106L to 3, 108L to 4), dense9Badges.exposed)
+        assertEquals(0, dense9Badges.foldZone)
+
+        // 3x3 dense folder with 12 items exposes 8 icons and aggregates apps 9..12 in the fold zone.
+        val dense12 = children(12)
+        val dense12Slots = FolderSlots(ItemType.DENSE_FOLDER, 500f, 500f, dense12.size, 3f)
+        assertEquals(8, dense12Slots.exposedCount())
+        assertNotNull(dense12Slots.foldZoneBounds())
+        val dense12Badges = com.miui.home.ui.folderBadges(dense12Slots, dense12, dense12, badges, resolve = resolve)
+        assertEquals(0, dense12Badges.whole)
+        assertEquals(mapOf(100L to 2, 102L to 5, 103L to 1, 106L to 3), dense12Badges.exposed)
+        assertEquals(10, dense12Badges.foldZone) // app9(4) + app11(6)
+
+        // 2x1 wide folder (3 slots) with 4 items exposes 2 icons and aggregates items 3..4 in the fold zone.
+        val wide4 = children(4)
+        val wide4Slots = FolderSlots(FolderStyle.Wide.type, 500f, 240f, wide4.size, 3f)
+        assertEquals(2, wide4Slots.exposedCount())
+        val wide4Badges = com.miui.home.ui.folderBadges(wide4Slots, wide4, wide4, badges, resolve = resolve)
+        assertEquals(0, wide4Badges.whole)
+        assertEquals(mapOf(100L to 2), wide4Badges.exposed)
+        assertEquals(6, wide4Badges.foldZone) // app3(5) + app4(1)
+
+        // iOS mode keeps whole-folder badge on big folders.
+        val iosBadges = com.miui.home.ui.folderBadges(dense12Slots, dense12, dense12, badges, perApp = false, resolve = resolve)
+        assertEquals(21, iosBadges.whole)
+        assertTrue(iosBadges.exposed.isEmpty())
+        assertEquals(0, iosBadges.foldZone)
+    }
+
+    @Test
+    fun folderBadgeBubbleScaleMatchesOneEighthOfReferenceFolder() {
+        val state = HomeState(Workspace(Grid(4, 6), listOf(1L), emptyList(), 1L))
+        val metrics = Geometry(androidx.compose.ui.unit.IntSize(1224, 2912), 3.25f, 110, 64, state, unit = 3.25f)
+        val sample = metrics.desktopBounds(Item(0L, "", type = ItemType.LARGE_FOLDER, spanX = 2, spanY = 2), label = false)
+        val expected = (minOf(sample.width, sample.height) / 8f) / (20f * metrics.unit)
+        assertEquals(expected, metrics.folderBadgeBubbleScale, 0.0001f)
+        assertTrue(metrics.folderBadgeBubbleScale in 0.5f..1.2f)
+
+        val tabletMetrics = Geometry(
+            androidx.compose.ui.unit.IntSize(2880, 1800), 2.5f, 80, 48, state, unit = 2.5f, padIcon = 128f,
+        )
+        assertTrue(tabletMetrics.tablet)
+        val tabletSample = tabletMetrics.desktopBounds(
+            Item(0L, "", type = ItemType.WIDGET, spanX = 1, spanY = 1), label = false,
+        )
+        val tabletExpected = (minOf(tabletSample.width, tabletSample.height) / 8f) / (20f * tabletMetrics.unit)
+        assertEquals(tabletExpected, tabletMetrics.folderBadgeBubbleScale, 0.0001f)
+        assertTrue(tabletMetrics.folderBadgeBubbleScale > 0f)
+    }
+
+    @Test
+    fun repairMissingIdsAssignsSequentialPositiveIds() {
+        val items = listOf(
+            Item(0L, "Zero", cell = Cell(1, 0, 0)),
+            Item(5L, "Valid", cell = Cell(1, 1, 0)),
+            Item(-2L, "Negative", cell = Cell(1, 2, 0)),
+        )
+        val repaired = HomeDatabase.repairMissingIds(items)
+        assertEquals(listOf(6L, 5L, 7L), repaired.map { it.id })
+        assertSame(repaired, HomeDatabase.repairMissingIds(repaired))
+
+        val allNegative = listOf(
+            Item(-5L, "NegA", cell = Cell(1, 0, 0)),
+            Item(-1L, "NegB", cell = Cell(1, 1, 0)),
+        )
+        assertEquals(listOf(1L, 2L), HomeDatabase.repairMissingIds(allNegative).map { it.id })
+    }
+
+    @Test
+    fun navLongPressDurationMatchesOfficialThresholds() {
+        assertEquals(800L, com.miui.home.recents.navLongPressDurationMs("VoiceAssistantScreenRecognizer"))
+        assertEquals(300L, com.miui.home.recents.navLongPressDurationMs("VoiceAssistant"))
+        assertEquals(300L, com.miui.home.recents.navLongPressDurationMs("VoiceAssistantVoiceInput"))
+        assertEquals(300L, com.miui.home.recents.navLongPressDurationMs(null))
+    }
+
+    @Test
+    fun gestureDelayBoundsMatchStockHeightsAndRotations() {
+        // HyperOS 4 (8.01.03.1675) GestureTouchableRegion::update_region_inner heights.
+        assertEquals(87f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = false), 0.01f)
+        assertEquals(75f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = false, tablet = true), 0.01f)
+        assertEquals(60f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = false, splitScreen = true), 0.01f)
+        assertEquals(63f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = true, landscape = false), 0.01f)
+        assertEquals(39f, com.miui.home.recents.bottomGestureHeightPx(3f, lineHidden = true, landscape = true), 0.01f)
+
+        // Portrait (rotation 0): full-width bottom strip in natural display coordinates.
+        val rot0 = com.miui.home.recents.gestureDelayBounds(1200, 2670, android.view.Surface.ROTATION_0, 87f)!!
+        assertEquals(listOf(0f, 2583f, 1200f, 2670f), rot0.toList())
+
+        // Landscape 90° CCW (rotation 1): user's bottom maps to natural left edge [0..h, 0..naturalH].
+        val rot90 = com.miui.home.recents.gestureDelayBounds(2670, 1200, android.view.Surface.ROTATION_90, 87f)!!
+        assertEquals(listOf(0f, 0f, 87f, 2670f), rot90.toList())
+
+        // Upside-down (rotation 2): user's bottom maps to natural top edge [0..naturalW, 0..h].
+        val rot180 = com.miui.home.recents.gestureDelayBounds(1200, 2670, android.view.Surface.ROTATION_180, 87f)!!
+        assertEquals(listOf(0f, 0f, 1200f, 87f), rot180.toList())
+
+        // Landscape 270° (rotation 3): user's bottom maps to natural right edge [naturalW-h..naturalW, 0..naturalH].
+        val rot270 = com.miui.home.recents.gestureDelayBounds(2670, 1200, android.view.Surface.ROTATION_270, 39f)!!
+        assertEquals(listOf(1161f, 0f, 1200f, 2670f), rot270.toList())
+
+        // Landscape-native tablet (2880x1800 at rotation 0, rotated to portrait 1800x2880 at rotation 90).
+        val padRot0 = com.miui.home.recents.gestureDelayBounds(2880, 1800, android.view.Surface.ROTATION_0, 62.5f)!!
+        assertEquals(listOf(0f, 1737.5f, 2880f, 1800f), padRot0.toList())
+        val padRot90 = com.miui.home.recents.gestureDelayBounds(1800, 2880, android.view.Surface.ROTATION_90, 62.5f)!!
+        assertEquals(listOf(0f, 0f, 62.5f, 1800f), padRot90.toList())
+
+        // Degenerate bounds return null.
+        assertNull(com.miui.home.recents.gestureDelayBounds(0, 2670, android.view.Surface.ROTATION_0, 87f))
+        assertNull(com.miui.home.recents.gestureDelayBounds(1200, 2670, android.view.Surface.ROTATION_0, 0f))
+    }
+
+    @Test
+    fun edgeStubLayoutAndVisibilityMatchHyperOs4Rules() {
+        assertTrue(com.miui.home.recents.shouldAttachEdgeStubs(gestureNavigation = true, hasEdgeHold = false))
+        assertTrue(com.miui.home.recents.shouldAttachEdgeStubs(gestureNavigation = false, hasEdgeHold = true))
+        assertFalse(com.miui.home.recents.shouldAttachEdgeStubs(gestureNavigation = false, hasEdgeHold = false))
+
+        assertFalse(com.miui.home.recents.edgeStubHidden(false, 0L, emptySet()))
+        assertTrue(com.miui.home.recents.edgeStubHidden(true, 0L, emptySet()))
+        assertTrue(com.miui.home.recents.edgeStubHidden(false, 64L, emptySet()))
+        assertTrue(com.miui.home.recents.edgeStubHidden(false, 0L, setOf("ime")))
+
+        // Standard portrait phone (1224x2912, density=3.25, statusBar=110): 21 dp wide, 2*sb .. h-29dp.
+        val phonePortrait = com.miui.home.recents.edgeStubLayout(1224, 2912, 3.25f, 110)!!
+        assertEquals(68, phonePortrait.width)
+        assertEquals(220, phonePortrait.top)
+        assertEquals(2912 - 94 - 220, phonePortrait.height)
+
+        // Landscape phone (2912x1224): centered 60% of height (20%..80%).
+        val phoneLandscape = com.miui.home.recents.edgeStubLayout(2912, 1224, 3.25f, 110)!!
+        assertEquals(68, phoneLandscape.width)
+        assertEquals(245, phoneLandscape.top)
+        assertEquals(979 - 245, phoneLandscape.height)
+
+        // Foldable width is 24 dp; unfolded large display in landscape uses 2*sb .. h-93dp.
+        val foldPortrait = com.miui.home.recents.edgeStubLayout(1080, 2520, 3f, 96, foldable = true)!!
+        assertEquals(72, foldPortrait.width)
+        val foldLandscape = com.miui.home.recents.edgeStubLayout(2200, 1920, 3f, 96, foldable = true)!!
+        assertEquals(72, foldLandscape.width)
+        assertEquals(192, foldLandscape.top)
+        assertEquals(1920 - 279 - 192, foldLandscape.height)
+
+        // Tablet portrait (h-25dp) and landscape (h-93dp).
+        val tabletPortrait = com.miui.home.recents.edgeStubLayout(1800, 2880, 2.5f, 80, tablet = true)!!
+        assertEquals(53, tabletPortrait.width)
+        assertEquals(160, tabletPortrait.top)
+        assertEquals(2880 - 63 - 160, tabletPortrait.height)
+        val tabletLandscape = com.miui.home.recents.edgeStubLayout(2880, 1800, 2.5f, 80, tablet = true)!!
+        assertEquals(160, tabletLandscape.top)
+        assertEquals(1800 - 233 - 160, tabletLandscape.height)
+
+        assertNull(com.miui.home.recents.edgeStubLayout(0, 2000, 3f, 80))
+    }
+
+    @Test
+    fun sidebarSplitAnimatorAndGeometryMatchStockSpecs() {
+        // Rubber-band follow: anti-symmetric and asymptotically bounded by 20 dp.
+        assertEquals(0f, com.miui.home.recents.sidebarRubberBand(0f, 3f), 0.0001f)
+        val small = com.miui.home.recents.sidebarRubberBand(80f * 3f, 3f)
+        assertEquals(20f * 3f * (1f - kotlin.math.exp(-1.0).toFloat()), small, 0.01f)
+        assertEquals(-small, com.miui.home.recents.sidebarRubberBand(-80f * 3f, 3f), 0.01f)
+        assertTrue(com.miui.home.recents.sidebarRubberBand(10000f, 3f) <= 20f * 3f)
+
+        // Sidebar 3-tile metrics: 9 dp squares + 6 dp gap = 39 dp fits inside 85% of 53 dp (45.05 dp),
+        // and clamps proportionally while morphing through a 30 dp circle (85% = 25.5 dp).
+        val fullTiles = com.miui.home.recents.sidebarTileMetrics(53f * 3f, 1f, 3f)
+        assertEquals(27f, fullTiles.sizePx, 0.01f)
+        assertEquals(18f, fullTiles.gapPx, 0.01f)
+        assertEquals(9f, fullTiles.radiusPx, 0.01f)
+        val tightTiles = com.miui.home.recents.sidebarTileMetrics(30f * 3f, 1f, 3f)
+        assertEquals(30f * 3f * 0.85f, 3f * tightTiles.sizePx + 2f * tightTiles.gapPx, 0.05f)
+
+        // Spring animation: split settles at 24x53 dp (r=8 dp) and reversal returns to 30x30 dp (r=30 dp).
+        val animator = com.miui.home.recents.SidebarSplitAnimator()
+        assertTrue(animator.settled)
+        assertEquals(30f, animator.capsuleWidthDp, 0.01f)
+        assertEquals(30f, animator.capsuleHeightDp, 0.01f)
+        assertEquals(1f, animator.teardropFactor, 0.01f)
+
+        animator.setSplit(true)
+        assertFalse(animator.settled)
+        repeat(10) { animator.advance(1f / 60f) }
+        assertTrue(animator.splitProgress in 0.1f..0.95f)
+        assertTrue(animator.sidebarIconAlpha in 0.2f..0.9f)
+        assertTrue(animator.arrowIconAlpha in 0.1f..0.8f)
+
+        repeat(240) { animator.advance(1f / 60f) }
+        assertTrue(animator.settled)
+        assertEquals(24f, animator.capsuleWidthDp, 0.1f)
+        assertEquals(53f, animator.capsuleHeightDp, 0.1f)
+        assertEquals(8f, animator.capsuleRadiusDp, 0.1f)
+        assertEquals(1f, animator.splitProgress, 0.01f)
+        assertEquals(0f, animator.teardropFactor, 0.01f)
+        assertEquals(0f, animator.bridgeFactor, 0.01f)
+        assertEquals(1f, animator.sidebarIconScale, 0.01f)
+        assertEquals(1f, animator.sidebarIconAlpha, 0.01f)
+        assertEquals(0.2f, animator.arrowIconScale, 0.01f)
+        assertEquals(0f, animator.arrowIconAlpha, 0.01f)
+
+        // Reversal smoothly merges back.
+        animator.setSplit(false)
+        repeat(240) { animator.advance(1f / 60f) }
+        assertTrue(animator.settled)
+        assertEquals(30f, animator.capsuleWidthDp, 0.1f)
+        assertEquals(30f, animator.capsuleHeightDp, 0.1f)
+        assertEquals(30f, animator.capsuleRadiusDp, 0.1f)
+        assertEquals(0f, animator.splitProgress, 0.01f)
+        assertEquals(1f, animator.teardropFactor, 0.01f)
+        assertEquals(1f, animator.bridgeFactor, 0.01f)
+        assertEquals(0.3f, animator.sidebarIconScale, 0.01f)
+        assertEquals(0f, animator.sidebarIconAlpha, 0.01f)
+        assertEquals(1f, animator.arrowIconScale, 0.01f)
+        assertEquals(1f, animator.arrowIconAlpha, 0.01f)
+    }
+
+    @Test
+    fun intentBallStateCoordinatesHandshakeAndHandoffLifecycle() {
+        val state = com.miui.home.recents.IntentBallState()
+        assertFalse(state.hasSession)
+        assertNull(state.confirmReady("stale"))
+        assertNull(state.end(isUp = true))
+
+        // Start session, update finger position before ball_ready, reject mismatched session.
+        val s1 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-1")
+        assertTrue(state.hasSession)
+        assertFalse(state.isReady)
+        state.update(0f, 1520f, 340f, 1520f)
+        assertNull(state.confirmReady("wrong-session"))
+        assertFalse(state.isReady)
+
+        // Matching xiaoai_ball_ready returns latest coords and marks ready.
+        val coords = state.confirmReady(s1)
+        assertEquals(com.miui.home.recents.IntentBallCoords(0f, 1520f, 340f, 1520f), coords)
+        assertTrue(state.isReady)
+        // Coordinates freeze once handed off.
+        state.update(0f, 1600f, 400f, 1600f)
+
+        // ACTION_CANCEL after ballReady is the FLAG_SLIPPERY handoff: must NOT send cancel.
+        assertNull(state.end(isUp = false))
+        assertFalse(state.hasSession)
+        assertFalse(state.isReady)
+
+        // ACTION_UP after ballReady sends home_intentional_ball_up.
+        val s2 = state.begin(1224f, 1400f, 900f, 1400f, sessionId = "sess-2")
+        assertNotNull(state.confirmReady(s2))
+        assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_UP to s2, state.end(isUp = true))
+
+        // Ending (UP or CANCEL) before ballReady sends home_intentional_ball_cancel.
+        val s3 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-3")
+        assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_CANCEL to s3, state.end(isUp = true))
+        val s4 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-4")
+        assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_CANCEL to s4, state.end(isUp = false))
+    }
 }

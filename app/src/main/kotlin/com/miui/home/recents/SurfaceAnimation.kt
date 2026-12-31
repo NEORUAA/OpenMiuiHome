@@ -10,6 +10,18 @@ import android.view.SurfaceControl
 import androidx.compose.ui.geometry.Offset
 import com.miui.home.BuildConfig
 import com.miui.home.HomeApplication
+import com.miui.home.theme.ios.IOS_CLOSE_LAYOUT_DAMPING
+import com.miui.home.theme.ios.IOS_CLOSE_SCALE_DAMPING
+import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
+import com.miui.home.theme.ios.IOS_OPEN_DAMPING
+import com.miui.home.theme.ios.iosCloseLayoutResponse
+import com.miui.home.theme.ios.iosClosePositionDamping
+import com.miui.home.theme.ios.iosClosePositionResponse
+import com.miui.home.theme.ios.iosCloseScaleResponse
+import com.miui.home.theme.ios.iosGenieAmountY
+import com.miui.home.theme.ios.iosGenieRowResponse
+import com.miui.home.theme.ios.iosOpenResponse
+import com.miui.home.ui.ICON_BLOOM_RADIUS
 import com.miui.home.ui.surfaceIcon
 import java.lang.reflect.Proxy
 import java.time.LocalDateTime
@@ -18,6 +30,7 @@ import kotlin.math.roundToInt
 /** HyperOS Folme V3 encodes eight window springs, eight corner axes and thirteen constants. */
 internal fun surfaceParameters(
     start: WindowSample, end: WindowPose, side: Int, opening: Boolean, speed: Float, height: Int = side,
+    ios: Boolean = false, relativeY: Float = 0.5f,
 ): FloatArray {
     val params = FloatArray(170)
     var index = 0
@@ -36,30 +49,53 @@ internal fun surfaceParameters(
         params[index++] = minimum
     }
 
-    val movement = if (opening) 1.1f else .82f
-    val dimension = if (opening) 1.1f else .9f
-    val response = if (opening) .30f else .50f
-    val cornerDamping = if (opening) 1.1f else 1f
-    val cornerResponse = if (opening) .30f else .35f
-    spring(from.x, end.x, velocity.x, movement, response, threshold)
-    spring(from.y, end.y, velocity.y, movement, response, threshold)
-    spring(from.width, end.width, velocity.width, dimension, response, threshold * 4f)
-    spring(from.height, end.height, velocity.height, dimension, response, threshold * 4f)
+    val y = relativeY.toDouble().coerceIn(0.0, 1.0)
+    val movement = if (ios) {
+        if (opening) IOS_OPEN_DAMPING.toFloat() else iosClosePositionDamping(y).toFloat()
+    } else if (opening) 1.1f else .82f
+    val movementResponse = if (ios) {
+        if (opening) iosOpenResponse(y).toFloat() else iosClosePositionResponse(y).toFloat()
+    } else if (opening) .30f else .50f
+    val dimension = if (ios) {
+        if (opening) IOS_OPEN_DAMPING.toFloat() else IOS_CLOSE_SCALE_DAMPING.toFloat()
+    } else if (opening) 1.1f else .9f
+    val dimensionResponse = if (ios) {
+        if (opening) movementResponse else iosCloseScaleResponse(y).toFloat()
+    } else if (opening) .30f else .50f
+    val cornerDamping = if (ios) {
+        if (opening) IOS_OPEN_DAMPING.toFloat() else IOS_CLOSE_LAYOUT_DAMPING.toFloat()
+    } else if (opening) 1.1f else 1f
+    val cornerResponse = if (ios) {
+        if (opening) movementResponse else iosCloseLayoutResponse(y).toFloat()
+    } else if (opening) .30f else .35f
+    val opacityResponse = if (ios) (if (opening) .24f else .42f) else (if (opening) .30f else .45f)
+    // Hardware-accelerated asymmetric Genie corner responses (top vs bottom corners) in SFAnimation V3.
+    val genieY = if (ios) iosGenieAmountY(y, opening) else 0.0
+    val topCornerResp = if (ios) {
+        iosGenieRowResponse(cornerResponse.toDouble(), genieY, 0.0, opening).coerceIn(0.18, 0.44).toFloat()
+    } else cornerResponse
+    val botCornerResp = if (ios) {
+        iosGenieRowResponse(cornerResponse.toDouble(), genieY, 1.0, opening).coerceIn(0.18, 0.44).toFloat()
+    } else cornerResponse
+    spring(from.x, end.x, velocity.x, movement, movementResponse, threshold)
+    spring(from.y, end.y, velocity.y, movement, movementResponse, threshold)
+    spring(from.width, end.width, velocity.width, dimension, dimensionResponse, threshold * 4f)
+    spring(from.height, end.height, velocity.height, dimension, dimensionResponse, threshold * 4f)
     spring(from.ratio, end.ratio, velocity.ratio, cornerDamping, cornerResponse)
-    spring(from.alpha, end.alpha, velocity.alpha, 1f, if (opening) .30f else .45f)
+    spring(from.alpha, end.alpha, velocity.alpha, 1f, opacityResponse)
     spring(from.radius, end.radius, 0f, cornerDamping, cornerResponse, threshold)
     // The primary radius ratio precedes TL, TR, BR, BL in X/Y pairs.
     spring(from.rounding, end.rounding, velocity.rounding, cornerDamping, cornerResponse, .001f)
-    fun corner(from: Float, to: Float, v: Float) {
-        repeat(2) { spring(from, to, v, cornerDamping, cornerResponse, .001f) }
+    fun corner(from: Float, to: Float, v: Float, resp: Float) {
+        repeat(2) { spring(from, to, v, cornerDamping, resp, .001f) }
     }
     val first = from.cornerRatios
     val last = end.cornerRatios
     val speedAtCorner = velocity.cornerRatios
-    corner(first.topLeft, last.topLeft, speedAtCorner.topLeft)
-    corner(first.topRight, last.topRight, speedAtCorner.topRight)
-    corner(first.bottomRight, last.bottomRight, speedAtCorner.bottomRight)
-    corner(first.bottomLeft, last.bottomLeft, speedAtCorner.bottomLeft)
+    corner(first.topLeft, last.topLeft, speedAtCorner.topLeft, topCornerResp)
+    corner(first.topRight, last.topRight, speedAtCorner.topRight, topCornerResp)
+    corner(first.bottomRight, last.bottomRight, speedAtCorner.bottomRight, botCornerResp)
+    corner(first.bottomLeft, last.bottomLeft, speedAtCorner.bottomLeft, botCornerResp)
 
     fun constant(value: Float) {
         params[index++] = -1f
@@ -147,6 +183,8 @@ internal class SurfaceAnimation private constructor(
         frame: (WindowSample) -> Unit,
         overlayIcon: Boolean = false,
         complete: () -> Unit,
+        ios: Boolean = false,
+        relativeY: Float = 0.5f,
     ) {
         check(!released)
         animationId = ++nextId
@@ -160,7 +198,7 @@ internal class SurfaceAnimation private constructor(
         lastFrame = initial
         onFrame = frame
         onEnd = complete
-        val parameters = surfaceParameters(initial, target, width, opening, speed, height)
+        val parameters = surfaceParameters(initial, target, width, opening, speed, height, ios, relativeY)
         transaction.setVisibility(window, true)
         if (this.overlayIcon) {
             if (overlayTx == null) overlayTx = SurfaceControl.Transaction()
@@ -178,6 +216,7 @@ internal class SurfaceAnimation private constructor(
                 transaction.setLayer(icon, Int.MAX_VALUE)
                 iconElevated = false
             }
+            place(transaction, initial.pose)
             transaction.setVisibility(icon, true).setAlpha(icon, 1f)
         }
         if (BuildConfig.DEBUG) {
@@ -287,24 +326,51 @@ internal class SurfaceAnimation private constructor(
         val visible = pose.alpha < .4f
         tx.setVisibility(icon, visible)
         if (!visible) return
-        val scale = maxOf(pose.width / width, pose.height / height)
-        val left = ((width - pose.width / scale) * .5f).roundToInt()
-        val top = ((height - pose.height / scale) * .5f).roundToInt()
-        crop.set(left, top, width - left, height - top)
+        place(tx, pose)
+    }
+
+    private fun place(tx: SurfaceControl.Transaction, pose: WindowPose) {
+        val scale = maxOf(pose.width / width, pose.height / height).coerceAtLeast(.01f)
+        val left = ((width - pose.width / scale) * .5f).roundToInt().coerceIn(0, (width - 1).coerceAtLeast(0))
+        val top = ((height - pose.height / scale) * .5f).roundToInt().coerceIn(0, (height - 1).coerceAtLeast(0))
+        val right = (width - left).coerceAtLeast(left + 1).coerceAtMost(width)
+        val bottom = (height - top).coerceAtLeast(top + 1).coerceAtMost(height)
+        crop.set(left, top, right, bottom)
         tx.setScale(icon, scale, scale).setCrop(icon, crop).setAlpha(icon, 1f)
             .setPosition(icon, pose.x - width * scale / 2f, pose.y - height * scale / 2f)
         corners.apply(tx, icon, pose, scale)
     }
 
-    fun release(tx: SurfaceControl.Transaction) {
-        if (released) return
+    /** Queue stop and detachment in [tx], keeping the native handle alive until commit or fallback. */
+    fun detach(tx: SurfaceControl.Transaction): IconSurface? {
+        if (released) return null
         released = true
         stop(tx)
         overlayTx?.close()
         overlayTx = null
         overlayIcon = false
         iconElevated = false
-        layer.release(tx)
+        layer.detach(tx)
+        return layer
+    }
+
+    fun release(tx: SurfaceControl.Transaction?) {
+        if (released) return
+        released = true
+        overlayTx?.close()
+        overlayTx = null
+        overlayIcon = false
+        iconElevated = false
+        if (tx != null) {
+            stop(tx)
+            layer.release(tx)
+        } else {
+            SurfaceControl.Transaction().use {
+                stop(it)
+                layer.release(it)
+                it.apply()
+            }
+        }
     }
 
     companion object {
@@ -347,9 +413,26 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val wid
         geometry.place(tx, icon, local.copy(alpha = 1f), centered = true)
     }
 
+    fun detach(tx: SurfaceControl.Transaction) {
+        if (icon.isValid) tx.setVisibility(icon, false).setAlpha(icon, 0f).reparent(icon, null)
+    }
+
+    fun close() {
+        if (icon.isValid) icon.release()
+    }
+
     fun release(tx: SurfaceControl.Transaction?) {
-        if (icon.isValid) tx?.setVisibility(icon, false)?.reparent(icon, null)
-        icon.release()
+        if (icon.isValid) {
+            if (tx != null) {
+                detach(tx)
+            } else {
+                SurfaceControl.Transaction().use {
+                    detach(it)
+                    it.apply()
+                }
+            }
+        }
+        close()
     }
 
     companion object {
@@ -369,7 +452,9 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val wid
             var layer: SurfaceControl? = null
             return runCatching {
                 val scaled = if (widget == null) {
-                    surfaceIcon(bitmap, side, app.widgetMaterials.material.value.glass)
+                    val ios = app.state.value?.iosHome == true
+                    val corner = if (ios) IOS_ICON_CORNER_RATIO else ICON_BLOOM_RADIUS
+                    surfaceIcon(bitmap, side, !ios && app.widgetMaterials.material.value.glass, corner)
                 } else bitmap
                 val hardware = if (scaled.config == Bitmap.Config.HARDWARE) scaled
                     else scaled.copy(Bitmap.Config.HARDWARE, false) ?: return null
@@ -379,7 +464,8 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val wid
                         .setBufferSize(width, height).setFormat(PixelFormat.RGBA_8888)
                         .setHidden(true).setParent(parent).build()
                     layer = icon
-                    transaction.setBuffer(icon, it).setLayer(icon, Int.MAX_VALUE)
+                    transaction.setBuffer(icon, it).setCrop(icon, Rect(0, 0, width, height))
+                        .setLayer(icon, Int.MAX_VALUE)
                     IconSurface(icon, width, height)
                 }
             }.onFailure {
