@@ -288,6 +288,7 @@ private fun ComponentActivity.OverviewContent(
     val cleanProgress = remember { Animatable(0f) }
     var selected by remember { mutableStateOf<SelectedTask?>(null) }
     var focusTask by remember { mutableStateOf<Int?>(null) }
+    val carouselAnimation = remember { mutableStateOf<Job?>(null) }
     var pairing by remember { mutableStateOf<RecentTask?>(null) }
     val blurred = state.entries(Preference.BLURRED)
     val scope = rememberCoroutineScope()
@@ -323,6 +324,9 @@ private fun ComponentActivity.OverviewContent(
         return removed.isNotEmpty()
     }
     fun open(entry: RecentTask, bounds: Rect? = null) {
+        // _TaskWidgetState._stopHorizontalScrollForLaunch freezes the tapped frame.
+        carouselAnimation.value?.cancel()
+        carouselAnimation.value = null
         home.recentsKeyboard.cancel()
         if (splitStage != null && entry.panes.isEmpty() && entry.id >= 0) {
             if (entry.dockable && home.splitScreen.start(entry.id, first = splitStage.position == 0)) {
@@ -597,7 +601,7 @@ private fun ComponentActivity.OverviewContent(
                 visible || drag == null -> host.initialPage
                 else -> 0
             }
-            RecentCarousel(entries, layout, initialPage, keyboardFocus?.taskId ?: focusTask, drag, visible && !cleaning,
+            RecentCarousel(entries, layout, initialPage, keyboardFocus?.taskId ?: focusTask, drag, visible && !cleaning, carouselAnimation,
                 home, embedded && selected == null, corners.radius, leaving, durationScale, cards, progress, lifts, drawTask)
         }
         if (!state.iosHome && selected == null && (visible || hideStatus && !tablet)) {

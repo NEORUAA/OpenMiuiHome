@@ -45,6 +45,7 @@ internal fun RecentCarousel(
     focusTask: Int?,
     drag: OverviewDrag?,
     interactive: Boolean,
+    carouselAnimation: MutableState<Job?>,
     home: HomeApplication,
     allowDeckHome: Boolean,
     radius: Float,
@@ -66,7 +67,7 @@ internal fun RecentCarousel(
     val scope = rememberCoroutineScope()
     val host = home.overviewMotion
     val windows = home.transitions.motion
-    var animation by remember { mutableStateOf<Job?>(null) }
+    var animation by carouselAnimation
     var page by remember(initialPage, layout) {
         mutableFloatStateOf(layout.pageForIndex(initialPage.coerceIn(0, entries.lastIndex), entries.size))
     }
@@ -164,13 +165,14 @@ internal fun RecentCarousel(
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 // Stop at the touched position, before the pointer crosses horizontal slop.
-                val interrupted = animation?.isActive == true
-                if (interrupted) animation?.cancel()
+                val interrupted = animation?.takeIf { it.isActive }
+                interrupted?.cancel()
                 val tracker = VelocityTracker()
                 tracker.addPosition(down.uptimeMillis, down.position)
                 val first = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
                 if (first == null) {
-                    if (interrupted && animation?.isActive != true) settle(0f, 0f)
+                    // A child click can claim UP before the carousel sees it.
+                    if (interrupted != null && animation === interrupted) settle(0f, 0f)
                     return@awaitEachGesture
                 }
                 animation?.cancel()
