@@ -30,8 +30,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -173,12 +171,7 @@ internal fun StylePreviews(
 private fun Miniature(
     key: String, option: String, backOnRight: Boolean, modifier: Modifier, legacyWaterfall: Boolean = false,
 ) {
-    val locale = LocalConfiguration.current.locales[0]
-    val use24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
-    val previewTime = remember(locale, use24Hour) {
-        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, if (use24Hour) "Hm" else "hm")
-        java.time.LocalTime.of(14, 32).format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
-    }
+    val previewTime = stringResource(R.string.style_preview_time)
     val gradient = remember { Brush.verticalGradient(listOf(Color(0xFF4170FF), Color(0xFF5ABAFF))) }
     val paint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
