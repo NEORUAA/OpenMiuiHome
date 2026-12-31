@@ -518,6 +518,11 @@ class HomeMotion {
     fun IconOverlay(catalog: Catalog, size: Dp) {
         for (layer in layers) {
             if (layer.surfaceIcon || layer.returning != null) continue
+            val transferred = layer.transferredIcon
+            if (transferred != null) {
+                key(layer.token) { FlightImage(layer, transferred, size) }
+                continue
+            }
             val widget = layer.widget
             if (widget != null) {
                 key(layer.token) { WidgetOverlay(layer, widget) }
@@ -531,44 +536,46 @@ class HomeMotion {
                 val loaded by produceState(apps.cachedIcon(entry, time), entry) {
                     if (value == null) value = apps.icon(entry, time)
                 }
-                val image = layer.transferredIcon ?: loaded
-                if (image != null) {
-                    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
-                    val dest = remember { RectF() }
-                    Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
-                        Canvas(Modifier.size(size).graphicsLayer {
-                            val pose = layer.pose
-                            if (pose == null || this.size.width <= 0 || pose.alpha >= 1f) {
-                                alpha = 0f
-                            } else {
-                                alpha = 1f
-                                translationX = pose.x - this.size.width * .5f
-                                translationY = pose.y - this.size.height * .5f
-                                rotationZ = pose.rotation
-                                scaleX = pose.width / this.size.width
-                                scaleY = pose.height / this.size.height
-                            }
-                        }) {
-                            val pose = layer.pose
-                            if (pose != null && pose.alpha < 1f && pose.width >= 1f && pose.height >= 1f) {
-                                val bounds = Size(pose.width, pose.height)
-                                val mask = continuousPath(bounds, pose.radius)
-                                val srcW = image.width.toFloat().coerceAtLeast(1f)
-                                val srcH = image.height.toFloat().coerceAtLeast(1f)
-                                // Center-crop to match SurfaceAnimation.drag without edge-color smearing.
-                                val cover = maxOf(bounds.width / srcW, bounds.height / srcH)
-                                val drawW = srcW * cover
-                                val drawH = srcH * cover
-                                val left = (bounds.width - drawW) * .5f
-                                val top = (bounds.height - drawH) * .5f
-                                dest.set(left, top, left + drawW, top + drawH)
-                                scale(this.size.width / bounds.width, this.size.height / bounds.height, Offset.Zero) {
-                                    clipPath(mask) {
-                                        drawIntoCanvas { canvas ->
-                                            canvas.nativeCanvas.drawBitmap(image, null, dest, paint)
-                                        }
-                                    }
-                                }
+                loaded?.let { FlightImage(layer, it, size) }
+            }
+        }
+    }
+
+    @Composable
+    private fun FlightImage(layer: Layer, image: Bitmap, size: Dp) {
+        val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+        val dest = remember { RectF() }
+        Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
+            Canvas(Modifier.size(size).graphicsLayer {
+                val pose = layer.pose
+                if (pose == null || this.size.width <= 0 || pose.alpha >= 1f) {
+                    alpha = 0f
+                } else {
+                    alpha = 1f
+                    translationX = pose.x - this.size.width * .5f
+                    translationY = pose.y - this.size.height * .5f
+                    rotationZ = pose.rotation
+                    scaleX = pose.width / this.size.width
+                    scaleY = pose.height / this.size.height
+                }
+            }) {
+                val pose = layer.pose
+                if (pose != null && pose.alpha < 1f && pose.width >= 1f && pose.height >= 1f) {
+                    val bounds = Size(pose.width, pose.height)
+                    val mask = continuousPath(bounds, pose.radius)
+                    val srcW = image.width.toFloat().coerceAtLeast(1f)
+                    val srcH = image.height.toFloat().coerceAtLeast(1f)
+                    // Center-crop to match SurfaceAnimation.drag without edge-color smearing.
+                    val cover = maxOf(bounds.width / srcW, bounds.height / srcH)
+                    val drawW = srcW * cover
+                    val drawH = srcH * cover
+                    val left = (bounds.width - drawW) * .5f
+                    val top = (bounds.height - drawH) * .5f
+                    dest.set(left, top, left + drawW, top + drawH)
+                    scale(this.size.width / bounds.width, this.size.height / bounds.height, Offset.Zero) {
+                        clipPath(mask) {
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawBitmap(image, null, dest, paint)
                             }
                         }
                     }

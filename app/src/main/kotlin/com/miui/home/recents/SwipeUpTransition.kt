@@ -1377,7 +1377,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 if (rotatingIcon == null) rotatingIcon = IconSurface.create(app, pkg, home, bounds, tx, anchor)
                 return false
             }
-            if (flight?.iconTransferred == true) releaseFlight(tx)
+            if (flight?.transferredImage != null) releaseFlight(tx)
             val animation = flight ?: if (ios && anchor?.widget == null) {
                 val existingMesh = genie
                 val key = motionKey
@@ -1434,25 +1434,22 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val key = motionKey
             val history = history
             val startNanos = System.nanoTime()
-            val handoff = !ios && goal == Destination.HOME && item?.widget == null && !backHookHandoff
-            var transferredIcon: android.graphics.Bitmap? = null
             fun record(sample: WindowSample) {
                 val seconds = (System.nanoTime() - startNanos) / 1_000_000_000f / speed
                 val blur = spring.shade(seconds, source)
                 history.accept(sample.copy(blur = blur))
-                // Once the app is invisible, keep the shrinking icon in the launcher's
-                // buffer instead of leaving it alone in a transparent HWC client target.
-                if (handoff && transferredIcon == null && animation.running && windowOpacity(sample.pose.alpha) == 0f) {
+                // Leaving a moving icon or widget alone on the transparent client target can
+                // accumulate old frames. Hand it to Home on the same draw that detaches it.
+                if (goal == Destination.HOME && animation.running && animation.transferredImage == null &&
+                    windowOpacity(sample.pose.alpha) == 0f) {
                     val view = app.launcherWindow?.get()?.decorView
                     if (view?.isAttachedToWindow == true && view.windowVisibility == View.VISIBLE) {
                         val retire = SurfaceControl.Transaction()
                         val detached = animation.transferIcon(retire)
-                        if (detached == null) retire.close() else {
-                            transferredIcon = detached.image
-                            applyOnDraw(retire, listOf(detached))
-                        }
+                        if (detached == null) retire.close() else applyOnDraw(retire, listOf(detached))
                     }
                 }
+                val transferredIcon = animation.transferredImage
                 val pose = if (transferredIcon == null) sample.pose else item?.translated(sample.pose) ?: sample.pose
                 app.transitions.motion.window(key, id, pkg, pose, blur,
                     surfaceIcon = transferredIcon == null, target = item, transferredIcon = transferredIcon)

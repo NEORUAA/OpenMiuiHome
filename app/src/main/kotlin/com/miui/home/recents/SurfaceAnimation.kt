@@ -145,8 +145,8 @@ internal class SurfaceAnimation private constructor(
     private val scroll = floatArrayOf(-1f, 0f, -1f, 0f)
     private var animationId = 0
     private var iconAnimated = false
-    var iconTransferred = false
-        private set
+    private var iconTransferred = false
+    val transferredImage get() = if (iconTransferred) layer.image else null
     private var overlayIcon = false
     private var iconElevated = false
     private var overlayTx: SurfaceControl.Transaction? = null
@@ -283,7 +283,7 @@ internal class SurfaceAnimation private constructor(
     }
 
     fun moveWithIcon(tx: SurfaceControl.Transaction, offset: Offset): Boolean {
-        if (!running || !window.isValid || !iconTransferred && !icon.isValid) return false
+        if (!running || !window.isValid || (!iconTransferred && !icon.isValid)) return false
         if (scroll[1] == offset.x && scroll[3] == offset.y) return false
         scroll[1] = offset.x
         scroll[3] = offset.y
@@ -296,11 +296,16 @@ internal class SurfaceAnimation private constructor(
     // The window continues delivering Folme poses after it has become transparent.
     // Only retire the icon channel. Its handle now belongs to the draw transaction.
     fun transferIcon(tx: SurfaceControl.Transaction): IconSurface? {
-        if (!running || !iconAnimated || !icon.isValid) return null
-        runCatching { api.stop.invoke(tx, icon, animationId) }.onFailure {
-            Log.w(TAG, "Cannot transfer compositor icon", it)
-            return null
+        if (!running || iconTransferred || !icon.isValid) return null
+        if (iconAnimated) {
+            runCatching { api.stop.invoke(tx, icon, animationId) }.onFailure {
+                Log.w(TAG, "Cannot transfer compositor icon", it)
+                return null
+            }
         }
+        overlayTx?.close()
+        overlayTx = null
+        overlayIcon = false
         iconAnimated = false
         iconTransferred = true
         layer.detach(tx)
