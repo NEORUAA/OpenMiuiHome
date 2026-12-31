@@ -123,6 +123,53 @@ class WorkspaceTest {
     }
 
     @Test
+    fun staleStockRowsDoNotReserveFolderCellsOrCreateOverflowPages() {
+        val stale = item(1, 0).copy(type = 0x20013, spanX = 2)
+        val left = item(3, 0).copy(type = ItemType.TALL_FOLDER, spanY = 2)
+        val right = left.copy(id = 4, cell = Cell(1, 1, 0))
+        val wide = item(5, 0, 2).copy(type = ItemType.WIDE_FOLDER, spanX = 2)
+        val members = listOf(item(6, 0), item(7, 1)).map { it.copy(cell = it.cell.copy(container = left.id)) }
+        val valid = listOf(left, right, wide) + members
+        val stock = Workspace(Grid(2, 3), items = listOf(stale, stale.copy(id = 2, cell = wide.cell)) + valid)
+        val imported = stock.removeFolderPlaceholders().arrange()
+        assertEquals(valid, imported.items)
+        assertEquals(listOf(1L), imported.screens)
+        assertConsistent(imported)
+
+        val legacy = stock.arrange()
+        assertEquals(2, legacy.screens.size)
+        val edited = legacy.copy(items = legacy.items.map { if (it.id == left.id) it.copy(title = "Renamed") else it })
+        val repaired = edited.removeFolderPlaceholders(stock).trimPages()
+        assertEquals(imported.screens, repaired.screens)
+        assertEquals(valid.map { it.cell }, repaired.items.map { it.cell })
+        assertEquals("Renamed", repaired.items.first().title)
+        assertEquals(members, repaired.children(left.id))
+        assertSame(repaired, repaired.removeFolderPlaceholders(stock))
+        assertConsistent(repaired)
+    }
+
+    @Test
+    fun folderRepairRespectsManualMovesAndUnrelatedItems() {
+        val stale = item(1, 0).copy(type = 0x20013, spanX = 2)
+        val small = item(2, 0).copy(type = ItemType.FOLDER)
+        val tall = item(3, 1).copy(type = ItemType.TALL_FOLDER, spanY = 2)
+        val widget = item(4, 0, 2).copy(type = ItemType.MAML, widgetId = 42, spanX = 2)
+        val valid = listOf(small, tall, widget, item(5, 0, 1))
+        val stock = Workspace(Grid(2, 3), items = listOf(stale) + valid)
+        val legacy = stock.arrange()
+        val recovered = legacy.removeFolderPlaceholders(stock).trimPages()
+        assertEquals(valid.toSet(), recovered.items.toSet())
+        assertConsistent(recovered)
+
+        val moved = small.copy(cell = Cell(2, 1, 1))
+        val edited = legacy.copy(items = legacy.items.map { if (it.id == small.id) moved else it })
+        assertEquals((valid - small + moved).toSet(), edited.removeFolderPlaceholders(stock).items.toSet())
+        val blocked = legacy.copy(items = legacy.items - stale + stale.copy(cell = Cell(2, 0, 2)) + item(8, 0))
+        assertEquals(blocked.items.filterNot { it.id == stale.id }, blocked.removeFolderPlaceholders(stock).items)
+        assertEquals(legacy.items.filterNot { it.id == stale.id }, legacy.removeFolderPlaceholders().items)
+    }
+
+    @Test
     fun stockFoldersKeepTheirRowMetadataAndOrder() {
         assertEquals(3, layoutPosition("-4", 7))
         assertEquals(0, layoutPosition("-4", 4))
