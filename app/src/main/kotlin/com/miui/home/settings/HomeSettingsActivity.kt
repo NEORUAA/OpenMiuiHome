@@ -134,16 +134,8 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
             return
         }
         val drawerOnly = titleId == R.string.mode && intent.getBooleanExtra("is_drawer_setting", false)
-        var nextMode by rememberSaveable { mutableStateOf<String?>(null) }
-        fun exitSettings() {
-            if (titleId == R.string.mode) nextMode?.takeIf { it != state.mode }?.let { mode ->
-                if (mode != "elderlyMan" || !requestSimpleMode()) home.set(Preference.MODE, mode)
-            }
-            finish()
-        }
-        BackHandler(enabled = titleId == R.string.mode) { exitSettings() }
         val drawerPage = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == RESULT_OK) exitSettings()
+            if (result.resultCode == RESULT_OK) finish()
         }
         var category by remember { mutableStateOf<DrawerCategory?>(null) }
         var removeShortcut by remember { mutableStateOf<AppEntry?>(null) }
@@ -185,7 +177,7 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
             tablet && iconColors != null -> R.string.icon_background_color
             else -> titleId
         }
-        SettingsScaffold(stringResource(heading), ::exitSettings,
+        SettingsScaffold(stringResource(heading), ::finish,
             tablet = tablet, wideMargins = wideMargins,
             showBack = !tablet || titleId != R.string.home && iconColors == null,
             expandTitle = titleId == R.string.recents_style || titleId == R.string.search_settings,
@@ -223,9 +215,9 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
         }) {
             when (titleId) {
                 R.string.home -> homeSettings(state, ::openPrivacy)
-                R.string.mode -> modeSettings(state, drawerOnly, nextMode ?: state.mode,
-                    open = { action -> drawerPage.launch(Intent("$packageName.action.$action").setPackage(packageName)) },
-                    select = { nextMode = it })
+                R.string.mode -> modeSettings(state, drawerOnly) { action ->
+                    drawerPage.launch(Intent("$packageName.action.$action").setPackage(packageName))
+                }
                 R.string.search_settings -> item { SearchStyle(state) }
                 R.string.home_switch_personal_assistant -> personalAssistantSettings(state)
                 R.string.icon_style -> {
@@ -383,14 +375,15 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
     }
 
     private fun LazyListScope.modeSettings(
-        state: HomeState, drawerOnly: Boolean, selected: String, open: (String) -> Unit, select: (String) -> Unit,
+        state: HomeState, drawerOnly: Boolean, open: (String) -> Unit,
     ) {
         if (!drawerOnly) item {
             val modes = Preference.choices.getValue(Preference.MODE)
-            StylePreviews(Preference.MODE, if (tablet) modes.take(2) else modes, selected,
-                tablet = tablet, onSelect = select)
+            StylePreviews(Preference.MODE, if (tablet) modes.take(2) else modes, state.mode, tablet = tablet) { mode ->
+                if (mode != "elderlyMan" || !requestSimpleMode()) home.set(Preference.MODE, mode)
+            }
         }
-        if (drawerOnly || selected == "drawer") settingsCard {
+        if (drawerOnly || state.drawer) settingsCard {
             SwitchPreference(
                 title = stringResource(R.string.drawer_suggest),
                 summary = stringResource(R.string.drawer_suggest_summary),
