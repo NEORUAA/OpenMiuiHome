@@ -32,7 +32,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.LayoutCoordinates
 import com.miui.home.R
 import com.miui.home.home
@@ -97,7 +97,8 @@ class Interactions internal constructor(
 ) {
     val home = activity.home
     internal val tablet = activity.isLauncherTablet()
-    val bounds = mutableMapOf<Long, Rect>()
+    var drawerMenuBounds: Rect? = null
+        private set
     internal val coordinates = mutableMapOf<Long, LayoutCoordinates>()
     internal val labels = mutableMapOf<Long, LayoutCoordinates>()
     internal val folderPreviews = mutableMapOf<Long, Map<Long, Rect>>()
@@ -229,7 +230,7 @@ class Interactions internal constructor(
             if (!current.isEmpty) return current
         }
         val zone = folderZone?.takeIf { it.folder == folderId }
-        return zone?.iconBounds(id, geometry.icon) ?: bounds[id]
+        return zone?.iconBounds(id, geometry.icon) ?: drawerMenuBounds?.takeIf { id == -1L }
     }
 
     fun bounds(id: Long): AndroidRect? = currentBounds(id)?.let {
@@ -471,7 +472,7 @@ class Interactions internal constructor(
             return
         }
         val item = source.entry.item(-1L)
-        bounds[item.id] = source.bounds
+        drawerMenuBounds = source.bounds
         menuAnchor = item
         menu = item
     }
@@ -532,11 +533,11 @@ class Interactions internal constructor(
             return DropTarget(hovered, null)
         }
         val hit = if (hovered.container == HOTSEAT) {
-            space.items.firstOrNull { it.inDock && it.id != item.id && bounds[it.id]?.contains(point) == true }
+            space.items.firstOrNull { it.inDock && it.id != item.id && currentBounds(it.id)?.contains(point) == true }
         } else space.items.firstOrNull { it.id != item.id && it.covers(hovered) }
         // Use the original grid slot for hit testing while other icons make room.
         if (hit != null) {
-            val rect = if (hit.inDock) bounds[hit.id] else geometry.slotBounds(hit, editing)
+            val rect = if (hit.inDock) currentBounds(hit.id) else geometry.slotBounds(hit, editing)
             val inside = rect != null && rect.contains(point)
             if (item.isShortcut && inside && hit.isFolder) return DropTarget(Cell(-1, Int.MAX_VALUE, 0, hit.id), hit.id)
             if (item.isShortcut && hit.isShortcut && !(hit.inDock && item.inDock) && inside &&
@@ -714,16 +715,14 @@ fun Modifier.itemBounds(state: Interactions, item: Item, label: Boolean = false)
     val latest = remember(state, item.id, label) { arrayOfNulls<LayoutCoordinates>(1) }
     DisposableEffect(state, item.id, label) {
         onDispose {
-            if (latest[0] != null && target[item.id] === latest[0]) {
-                target.remove(item.id)
-                if (!label) state.bounds.remove(item.id)
-            }
+            if (target[item.id] === latest[0]) target.remove(item.id)
         }
     }
-    return onGloballyPositioned {
+    // Parent scrolling and scale change root bounds every frame. The coordinates
+    // already track both transforms, so resolve them only for input and handoffs.
+    return onPlaced {
         latest[0] = it
         target[item.id] = it
-        if (!label) state.bounds[item.id] = it.boundsInRoot()
     }
 }
 

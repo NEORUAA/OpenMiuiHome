@@ -246,7 +246,7 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
     val children = rememberVisibleChildren(state, catalog, folder.id)
     val source = remember(folder.id, metrics.size) {
         val slot = if (ui.editing) null else ui.workspaceBounds(folder)
-        (slot ?: ui.bounds[folder.id])?.takeIf { !it.isEmpty && it.center.x in 0f..metrics.size.width.toFloat() }
+        (slot ?: ui.currentBounds(folder.id))?.takeIf { !it.isEmpty && it.center.x in 0f..metrics.size.width.toFloat() }
     }
     val workspace = ui.home.transitions.motion
     val originScroll = remember(folder.id, source) { workspace.scrollPixels }

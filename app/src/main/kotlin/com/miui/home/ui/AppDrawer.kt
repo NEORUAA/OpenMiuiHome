@@ -470,7 +470,7 @@ private fun DrawerIcon(
     val height = (ui.geometry.rowHeight / ui.geometry.unit).dp
     val label = if (iconOnly) 0.dp else 19.dp
     Column(Modifier.fillMaxWidth().height(height).graphicsLayer {
-        val open = ui.menuAnchor?.id == -1L && ui.bounds[-1L] == target.bounds
+        val open = ui.menuAnchor?.id == -1L && ui.drawerMenuBounds == target.bounds
         alpha = if (open) 0f else 1f
     }.then(action).padding(top = ((height - icon - label) / 2).coerceAtLeast(0.dp)),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
