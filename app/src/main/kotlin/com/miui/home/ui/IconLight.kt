@@ -18,7 +18,7 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Dp
-import com.miui.home.theme.ios.iosFusedIconShader
+import com.miui.home.theme.ios.LocalIosIconPrograms
 
 /** The icon fill and the compositor snapshot use the same antialiased outline.
  * Badges and labels are separate layers and never contribute to the light mask.
@@ -33,14 +33,14 @@ internal fun IconImage(
     bloom: Boolean,
     iosHighlight: Boolean = false,
 ) {
+    val programs = if (iosHighlight && !bloom) LocalIosIconPrograms.current else null
     Spacer(modifier.drawWithCache {
         val corner = minOf(radius.toPx(), size.minDimension * .5f)
-        val fused = if (iosHighlight && !bloom) {
-            iosFusedIconShader(bitmap, size, corner, density)
-        } else null
+        val fused = programs?.bind(bitmap, size, corner, density)
         if (fused != null) {
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { shader = fused }
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             onDrawBehind {
+                paint.shader = fused()
                 drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
             }
         } else {

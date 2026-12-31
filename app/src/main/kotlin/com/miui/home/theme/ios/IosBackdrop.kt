@@ -3,8 +3,10 @@ package com.miui.home.theme.ios
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.util.LruCache
 import android.view.WindowManager.LayoutParams
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -148,8 +150,33 @@ internal val iosClearEdge = Highlight.Default.copy(style = HighlightStyle.Defaul
     clear = true, blendMode = if (Build.VERSION.SDK_INT >= 36) BlendMode.SrcOver else BlendMode.Plus,
 ))
 
-internal fun iosFusedIconShader(bitmap: Bitmap, size: Size, corner: Float, density: Float): Shader? =
-    createFusedArtworkHighlightShader(bitmap, size, corner, density, iosClearEdge)
+internal val LocalIosIconPrograms = staticCompositionLocalOf<IosIconPrograms?> { null }
+
+/** A page of icons uses the same optical program. The recording canvas snapshots
+ * the current shader inputs at each draw, so only the artwork varies per icon. */
+internal class IosIconPrograms {
+    private data class Geometry(val size: Size, val corner: Float, val density: Float)
+    private val programs = LruCache<Geometry, RuntimeShader>(8)
+
+    fun bind(bitmap: Bitmap, size: Size, corner: Float, density: Float): (() -> Shader)? {
+        val key = Geometry(size, corner, density)
+        val image = com.miui.home.ui.iconShader(bitmap, size)
+        val program = programs[key] ?: run {
+            val shader = createFusedArtworkHighlightShader(bitmap, size, corner, density, iosClearEdge)
+                ?: return null
+            // Keep the library's own shader if its child contract changes.
+            if (shader !is RuntimeShader || runCatching { shader.setInputShader("artwork", image) }.isFailure) {
+                return { shader }
+            }
+            programs.put(key, shader)
+            shader
+        }
+        return {
+            program.setInputShader("artwork", image)
+            program
+        }
+    }
+}
 
 internal class IosSheetGlass(
     private val backdrop: Backdrop,
@@ -297,6 +324,7 @@ internal fun IosAppDockHost(
     GlasmioTheme(isDark = dark, appearance = appearance) {
         CompositionLocalProvider(
             LocalIosAppearance provides true,
+            LocalIosIconPrograms provides remember { IosIconPrograms() },
             LocalArtworkHighlights provides remember { GlassHighlightCache(16) },
             LocalAppWindow provides true,
         ) {
@@ -403,6 +431,7 @@ internal fun IosWallpaperBackdropHost(
                 }
                 CompositionLocalProvider(
                     LocalIosAppearance provides true,
+                    LocalIosIconPrograms provides remember { IosIconPrograms() },
                     LocalArtworkHighlights provides remember { GlassHighlightCache(16) },
                     LocalIosWallpaper provides wallpaper.takeIf { wallpaperImage != null },
                     LocalIosPillLuminance provides pillLuminance,
