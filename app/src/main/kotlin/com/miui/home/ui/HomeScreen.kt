@@ -293,7 +293,7 @@ private fun WorkspaceSurface(
     val drag = overview.drag
     // A paused launcher can resume with an unfinished exit spring. Only an explicit
     // dismissal to Home owns that tail. Launching a card retires the deck immediately.
-    val retireDeck = metrics.ios && !overview.inline && !overview.exitingToHome && drag == null
+    val retireDeck = !overview.inline && !overview.exitingToHome && drag == null
     val entryResponse = when {
         overview.inline -> IOS_CRITICALLY_DAMPED_RESPONSE.toFloat()
         metrics.tablet -> IOS_GRID_HOME_RESPONSE
@@ -344,7 +344,7 @@ private fun WorkspaceSurface(
             val active = overview.drag
             when {
                 metrics.ios && overview.inline && active != null -> 1f
-                metrics.ios && !overview.inline && !overview.exitingToHome -> overview.homePull
+                !overview.inline && !overview.exitingToHome -> overview.homePull
                 overview.inline && active != null && active.fromHome ->
                     maxOf(overview.homePull, active.settling.coerceIn(0f, 1f))
                 overview.inline && active != null ->
