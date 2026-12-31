@@ -170,7 +170,7 @@ fun AppIcon(
     badge: Int = 0,
     progress: Int? = null,
     dynamic: Boolean = true,
-    badgeAlpha: Float = 1f,
+    badgeAlpha: (() -> Float)? = null,
     highlight: Boolean = item != null,
 ) {
     val context = LocalContext.current
@@ -322,19 +322,12 @@ fun AppIcon(
                 if (covered) snap() else tween(350, easing = messageEasing),
                 label = "Badge restore",
             )
-            if (ios) {
-                IosNotificationBadge(badge, size, Modifier.graphicsLayer {
-                    alpha = badgeAlpha
-                    scaleX = scale
-                    scaleY = scale
-                })
-            } else {
-                Badge(badge, size, Modifier.graphicsLayer {
-                    alpha = badgeAlpha
-                    scaleX = scale
-                    scaleY = scale
-                })
+            val layer = Modifier.graphicsLayer {
+                alpha = badgeAlpha?.invoke() ?: 1f
+                scaleX = scale
+                scaleY = scale
             }
+            if (ios) IosNotificationBadge(badge, size, layer) else Badge(badge, size, layer)
         }
     }
 }

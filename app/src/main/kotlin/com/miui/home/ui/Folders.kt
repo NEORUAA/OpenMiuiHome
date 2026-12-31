@@ -390,16 +390,15 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
                         } else AppIcon(catalog.resolve(previewIcon), side, item = previewIcon)
                     }
                 }
-                val badgeAlpha = if (traveling && (slot == null || swap || slots.small || metrics.ios)) {
-                    motion.artworkMix
-                } else 1f
+                val fadeBadge = traveling && (slot == null || swap || slots.small)
                 AppIcon(entry, side, bounds.graphicsLayer {
                     alpha = when {
                         ui.home.transitions.motion.coversIcon(entry?.packageName, item.id) -> 0f
                         traveling && swap -> motion.artworkMix
                         else -> 1f
                     }
-                }.then(action), item, badge, downloads[entry?.packageName]?.percent, badgeAlpha = badgeAlpha)
+                }.then(action), item, badge, downloads[entry?.packageName]?.percent,
+                    badgeAlpha = if (fadeBadge) ({ motion.artworkMix }) else null)
                 if (ui.editing && !closing) {
                     EditHandle(ui, item, Rect(0f, 0f, metrics.icon, metrics.icon), metrics)
                 }
