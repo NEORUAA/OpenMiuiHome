@@ -131,7 +131,7 @@ fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
             spring(.82f, 39.47842f / (response * response), visibilityThreshold = .002f))
     }
     val held = visible && ui.holdingMenu
-    val lifted = remember { Animatable(if (held) .9f else 1f) }
+    val lifted = remember { Animatable(if (held) shortcutPressedScale else 1f) }
     LaunchedEffect(held) {
         val response = (if (held) .10f else .44f) * state.durationScale
         lifted.animateTo(if (held) 1.1f else 1f, spring(.90f, 39.47842f / (response * response)))

@@ -1,5 +1,7 @@
 package com.miui.home
 
+import androidx.compose.animation.core.TargetBasedAnimation
+import androidx.compose.animation.core.VectorConverter
 import com.miui.home.launcher.InstallProgress
 import com.miui.home.launcher.RelayDevice
 import com.miui.home.launcher.RelayTask
@@ -35,6 +37,10 @@ import com.miui.home.ui.Geometry
 import com.miui.home.ui.UnlockProjection
 import com.miui.home.ui.folderCellBounds
 import com.miui.home.ui.FolderSlots
+import com.miui.home.ui.shortcutPressSpring
+import com.miui.home.ui.shortcutPressedScale
+import com.miui.home.ui.previewPressAlpha
+import com.miui.home.ui.previewPressSpring
 import com.miui.home.ui.stackPose
 import com.miui.home.ui.StackFrame
 import com.miui.home.ui.StackLayout
@@ -1180,6 +1186,18 @@ class WorkspaceTest {
         assertEquals(listOf(95, 238, 555, 699), edges(grid(base.setting(Preference.SCALE, ".52")!!), provider))
         assertEquals(listOf(70, 214, 580, 723), edges(grid(base.setting(Preference.SCALE, ".69")!!), provider))
         assertEquals(listOf(87, 196, 276, 436), edges(grid(base.setting(Preference.SEARCH, "1")!!), standard))
+    }
+
+    @Test
+    fun shortcutAndFolderPressFollowTheSameScaleWhilePreviewTintSettlesSeparately() {
+        val down = TargetBasedAnimation(shortcutPressSpring, Float.VectorConverter, 1f, shortcutPressedScale)
+        val up = TargetBasedAnimation(shortcutPressSpring, Float.VectorConverter, shortcutPressedScale, 1f)
+        val preview = TargetBasedAnimation(previewPressSpring, Float.VectorConverter, 0f, previewPressAlpha)
+        assertEquals(.93409f, down.getValueFromNanos(100_000_000L), .0001f)
+        assertEquals(.96591f, up.getValueFromNanos(100_000_000L), .0001f)
+        assertEquals(.09940f, preview.getValueFromNanos(100_000_000L), .0001f)
+        assertEquals(.9f, down.getValueFromNanos(down.durationNanos), 0f)
+        assertEquals(1f, up.getValueFromNanos(up.durationNanos), 0f)
     }
 
     @Test

@@ -147,6 +147,10 @@ fun HomePage(
         }
         val placement = if (item.isStack) rect.translate(-metrics.cellBounds(item).topLeft) else rect
         val jiggle = if (metrics.ios && !faded && resize == null) Modifier.iosJiggle(item) else Modifier
+        // FolmeScale wraps the entire cell, while the touch mask belongs to the artwork.
+        val pressed = !metrics.ios && !item.isWidget && ui.isPressed(item)
+        val press = if (!metrics.ios && !item.isWidget) shortcutScale(pressed) else null
+        val cellCenter = metrics.cellBounds(item).center.y
         val modifier = Modifier.at(placement, metrics).itemBounds(ui, item).then(jiggle).graphicsLayer {
             val motion = ui.home.transitions.motion
             val covered = if (item.isWidget || item.isAppPair) motion.coversWidget(item.id)
@@ -154,16 +158,17 @@ fun HomePage(
             alpha = if (faded || covered) 0f else 1f
             val stretch = resize?.stretch ?: Offset.Zero
             transformOrigin = if (resize == null) TransformOrigin.Center else TransformOrigin(0f, 0f)
-            scaleX = lift * (1f + stretch.x)
-            scaleY = lift * (1f + stretch.y)
+            val scale = press?.value ?: 1f
+            scaleX = lift * (1f + stretch.x) * scale
+            scaleY = lift * (1f + stretch.y) * scale
+            translationY = (cellCenter - rect.center.y) * (1f - scale)
             if (entrance != null) entrance(item, rect)
-            else ui.activity.userPresent?.project(this, item.id, rect.center.y - metrics.cellBounds(item).center.y)
+            else ui.activity.userPresent?.project(this, item.id, rect.center.y - cellCenter)
         }
             .semantics {
                 contentDescription = title
                 onLongClick { ui.longPress(item); true }
             }
-        val tap = Modifier.shortcutPress(ui, item)
         when {
             item.isFolder -> {
                 val children = rememberVisibleChildren(state, catalog, item.id)
@@ -176,7 +181,8 @@ fun HomePage(
             else -> {
                 val source = if (item.isLargeIcon || item.isAppPair) modifier.captureWidget(ui, item) else modifier
                 val count = if (badgeEnabled && entry != null) badges[badgeKey(entry.packageName, item.profile)] ?: 0 else 0
-                AppIcon(entry, width, source.then(tap), item, count, download?.percent)
+                val tap = if (metrics.ios) source.shortcutPress(ui, item) else source.shortcutTap(ui, item, pressed)
+                AppIcon(entry, width, tap, item, count, download?.percent)
             }
         }
         if (showTitle && !hidden && (!expanded || folderExpansion != null) && resize == null) {
@@ -185,10 +191,15 @@ fun HomePage(
                 IntOffset((rect.center.x - textWidth / 2).roundToInt(), (rect.bottom + metrics.labelGap).roundToInt())
             }.width((textWidth / metrics.density).dp).graphicsLayer {
                 val center = rect.bottom + metrics.labelGap + size.height / 2f
+                if (press != null) {
+                    scaleX = press.value
+                    scaleY = scaleX
+                    translationY = (cellCenter - center) * (1f - scaleY)
+                }
                 if (entrance != null) {
                     transformOrigin = TransformOrigin(.5f, (rect.center.y - rect.bottom - metrics.labelGap) / size.height.coerceAtLeast(1f))
                     entrance(item, rect)
-                } else ui.activity.userPresent?.project(this, item.id, center - metrics.cellBounds(item).center.y)
+                } else ui.activity.userPresent?.project(this, item.id, center - cellCenter)
                 if (expanded && folderExpansion != null) alpha *= 1f - folderExpansion()
                 if (metrics.ios && alpha < 1f) outsets = iosLabelOutsets
             }
@@ -323,18 +334,38 @@ private fun ThemeSurface(
     }
 }
 
+// Both ShortCutCommonMixin and FolderIconGetxController use FolmeScale's default spring.
+internal const val shortcutPressedScale = .90f
+internal val shortcutPressSpring = spring<Float>(.90f, 39.47842f / (.30f * .30f), .003f)
+internal const val previewPressAlpha = .18f
+internal val previewPressSpring = spring<Float>(.95f, 39.47842f / (.35f * .35f), .75f / 256f)
+internal val shortcutPressTint = Color(0x2E000000)
+internal val shortcutPressMask by lazy { ColorFilter.tint(shortcutPressTint, BlendMode.SrcAtop) }
+
+@Composable
+internal fun Interactions.isPressed(item: Item) = remember(this, item.id) {
+    derivedStateOf { pressedId == item.id }
+}.value
+
+@Composable
+private fun shortcutScale(pressed: Boolean, ios: Boolean = false): State<Float> {
+    val target = if (pressed) shortcutPressedScale else 1f
+    return animateFloatAsState(target, if (ios) spring(.86f, 760f) else shortcutPressSpring, label = "Shortcut press")
+}
+
 @Composable
 internal fun Modifier.shortcutPress(ui: Interactions, item: Item): Modifier {
-    val pressed by remember(ui, item.id) { derivedStateOf { ui.pressedId == item.id } }
-    val amount = animateFloatAsState(if (pressed) .90f else 1f, spring(.86f, 760f), label = "Shortcut press")
-    val mask = remember { ColorFilter.tint(Color(0x2E000000), BlendMode.SrcAtop) }
-    return graphicsLayer {
-        scaleX = amount.value
+    val pressed = ui.isPressed(item)
+    return shortcutTap(ui, item, pressed, shortcutScale(pressed, ui.geometry.ios))
+}
+
+private fun Modifier.shortcutTap(ui: Interactions, item: Item, pressed: Boolean, scale: State<Float>? = null): Modifier =
+    graphicsLayer {
+        scaleX = scale?.value ?: 1f
         scaleY = scaleX
         if (pressed) outsets = LayerOutsets(8.dp)
-        colorFilter = if (pressed) mask else null
+        colorFilter = if (pressed) shortcutPressMask else null
     }.clickable(interactionSource = null, indication = null) { ui.open(item) }
-}
 
 @Composable
 fun Modifier.pressScale(onClick: () -> Unit): Modifier {
@@ -424,8 +455,11 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
             val side = (size / metrics.density).dp
             val title = itemTitle(item, entry)
             val jiggle = if (metrics.ios && ui.draggingId != item.id) Modifier.iosJiggle(item) else Modifier
+            val press = if (item.isFolder && !metrics.ios) shortcutScale(ui.isPressed(item)) else null
             val modifier = Modifier.at(rect, metrics).itemBounds(ui, item).then(jiggle)
                 .graphicsLayer {
+                    scaleX = press?.value ?: 1f
+                    scaleY = scaleX
                     val covered = ui.home.transitions.motion.coversIcon(entry?.packageName, item.id)
                     alpha = if (covered || ui.draggingId == item.id || ui.menuAnchor?.id == item.id || expandedFolder == item.id) 0f else 1f
                     ui.activity.userPresent?.project(this, item.id)
