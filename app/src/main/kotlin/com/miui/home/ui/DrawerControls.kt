@@ -76,6 +76,14 @@ private val filterTints = listOf(
 internal val drawerFilterHeight = 56.dp
 internal val drawerSearchHeight = 44.dp
 
+@Composable
+internal fun BoxScope.DrawerBottomGradient(barHeight: Dp, background: Color) {
+    val end = background.copy(alpha = .30f)
+    val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(barHeight + 8.dp + inset)
+        .background(Brush.verticalGradient(0f to end.copy(alpha = 0f), .8f to end, 1f to end)))
+}
+
 // Mask the scrolling content only. Fixed controls and the wallpaper stay outside the layer.
 internal fun Modifier.drawerFade(
     scroll: ScrollableState,

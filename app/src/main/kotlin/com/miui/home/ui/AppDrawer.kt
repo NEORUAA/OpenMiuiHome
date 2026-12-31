@@ -35,7 +35,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -213,7 +212,14 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
     val back = LocalGlassBackdrop.current
     val panel = rememberLayerBackdrop(onDrawUnderlay = { back?.let { drawLayer(it.graphicsLayer) } })
     val scrim = if (automatic) background.copy(alpha = .18f) else background.copy(alpha = opacity)
+    val categoryScroll = remember(categories) { mutableMapOf<Int, LazyGridState>() }
     Box(Modifier.fillMaxSize().background(scrim)) {
+        // Editing replaces the drawer content over the same blurred wallpaper.
+        val groupToEdit = editing
+        if (groupToEdit != null) {
+            CategoryEditor(groupToEdit, groups, catalog, drawerInk = ink) { editing = null }
+            return@Box
+        }
         Box(Modifier.fillMaxSize().layerBackdrop(panel)) {
             if (searching) {
                 SideEffect { ui.drawerScrolled = { true } }
@@ -238,19 +244,19 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
                 }
             } else {
                 HorizontalPager(pager, Modifier.fillMaxSize().statusBarsPadding().padding(top = 78.dp),
-                    userScrollEnabled = editing == null && ui.menu == null && categories.isNotEmpty(),
+                    userScrollEnabled = ui.menu == null && categories.isNotEmpty(),
                     key = { if (it == 0) 0 else categories[it - 1].id }) { index ->
                     val group = categories.getOrNull(index - 1)
                     val content = if (index == 0) filtered else remember(group, apps) {
                         apps.filter { it.categoryKey in group?.members.orEmpty() }
                     }
-                    val list = if (index == 0) grid else rememberLazyGridState()
+                    val list = if (group == null) grid else categoryScroll.getOrPut(group.id) { LazyGridState() }
                     if (index == current) SideEffect { ui.drawerScrolled = { list.canScrollBackward } }
                     val tips = if (index == 0 && selectedColor == 0 && state.enabled(Preference.SHOW_SUGGESTIONS))
                         suggested.take(columns) else emptyList()
                     var choosing by remember { mutableStateOf(false) }
                     Box(Modifier.fillMaxSize()) {
-                        LazyVerticalGrid(GridCells.Fixed(columns), state = list, userScrollEnabled = editing == null,
+                        LazyVerticalGrid(GridCells.Fixed(columns), state = list,
                             modifier = Modifier.fillMaxSize()
                             .drawerFade(list)
                             .graphicsLayer { alpha = if (choosing) .48f else 1f }
@@ -304,12 +310,7 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
                         Modifier.align(Alignment.Center).size(21.dp), tint = ink)
                 }
             }
-            if (!searching) {
-                val end = background.copy(alpha = .30f)
-                Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .height(barHeight + 8.dp + bottomInset)
-                    .background(Brush.verticalGradient(0f to end.copy(alpha = 0f), .8f to end, 1f to end)))
-            }
+            if (!searching) DrawerBottomGradient(barHeight, background)
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding()
                 .padding(horizontal = 28.dp, vertical = 8.dp)) {
                 if (colorsEnabled) DrawerFilters(selectedColor, ink, { color, center ->
@@ -321,9 +322,6 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
                 }
             }
         }
-    }
-    editing?.let { group ->
-        CategoryEditor(group, groups, catalog, fromDrawer = true) { editing = null }
     }
     selected?.let { entry ->
         Sheet(entry.title, { selected = null }) {
