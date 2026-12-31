@@ -181,6 +181,8 @@
     <string name="stack">堆叠排布</string>
     <string name="vertical">纵向排布</string>
     <string name="horizontal">横向排布</string>
+    <string name="legacy_waterfall">使用旧版瀑布流样式</string>
+    <string name="legacy_waterfall_summary">开启后使用 MIUI 10 的交错样式纵向瀑布流</string>
     <string name="show_memory">显示内存信息</string>
     <string name="blur_preview">模糊预览图</string>
     <string name="recent_blur_preview">最近任务模糊预览图</string>

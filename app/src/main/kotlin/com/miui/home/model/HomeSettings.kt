@@ -25,6 +25,7 @@ object Preference {
     const val EFFECT = "screen_transition"
     const val SCALE = "iconCurrentScale"
     const val RECENTS = "recents_layout_style"
+    const val LEGACY_WATERFALL = "legacy_vertical_waterfall"
     const val DRAWER_COLOR = "drawer_color"
     const val DRAWER_ALPHA = "drawer_alpha"
     const val DRAWER_CATEGORIES = "drawer_categories"
@@ -65,7 +66,8 @@ object Preference {
         LOCK to false, FILL to true, DOUBLE_TAP to false, ASSISTANT to true,
         DRAWER_CATEGORIES to true, SHOW_SUGGESTIONS to true, ADD_TO_HOME to true,
         COLOR_FILTER to false, COLOR_ANIMATION to false,
-        BADGES to true, AUTO_SEARCH to false, MEMORY to false, DOCK_ASSISTANT to true, DOCK_SEARCH to true,
+        BADGES to true, AUTO_SEARCH to false, MEMORY to false, LEGACY_WATERFALL to false,
+        DOCK_ASSISTANT to true, DOCK_SEARCH to true,
         IOS_SHOW_SEARCH to true, IOS_LIBRARY_BADGES to false, IOS_ADD_TO_HOME to true,
         IOS_LARGE_ICONS to false, IOS_DOCK_RECENTS to true, IOS_DOCK_LIBRARY to true,
     )

@@ -183,6 +183,8 @@
     <string name="stack">Stack</string>
     <string name="vertical">Vertically</string>
     <string name="horizontal">Horizontally</string>
+    <string name="legacy_waterfall">Use classic waterfall layout</string>
+    <string name="legacy_waterfall_summary">Stagger the columns in vertical Recents like MIUI 10</string>
     <string name="show_memory">Show memory status</string>
     <string name="blur_preview">Blur app previews</string>
     <string name="recent_blur_preview">Blur preview for Recents</string>

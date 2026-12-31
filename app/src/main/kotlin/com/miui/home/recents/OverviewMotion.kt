@@ -102,7 +102,7 @@ internal class OverviewDrag(
         val depth = layout.depth(0f, page, taskCount)
         val multiplier = layout.magnification(depth)
         val width = layout.cardWidth * multiplier
-        val height = layout.cardHeight * multiplier
+        val height = layout.previewHeight(0, taskCount) * multiplier
         val offset = layout.shift(0f, page, depth, taskCount)
         val x = when {
             layout.pad != null -> layout.pad.left(0)
@@ -317,7 +317,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
         }
     }
 
-    fun destination(drag: OverviewDrag, screen: Rect): RectF {
+    fun destination(drag: OverviewDrag, screen: Rect, split: Boolean = false): RectF {
         val view = app.launcherWindow?.get()?.decorView
         val display = view?.display ?: app.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
         val resources = view?.resources ?: app.resources
@@ -336,7 +336,8 @@ internal class OverviewMotion(private val app: HomeApplication) {
         } else null
         val recentsStyle = if (state?.iosHome == true && pad == null) IOS_DECK_STYLE else state?.get(Preference.RECENTS)
         val layout = RecentLayout(recentsStyle, width, height, unit,
-            app.navigationActions.options.value.buttons, pad)
+            app.navigationActions.options.value.buttons, pad,
+            legacyWaterfall = !split && state?.enabled(Preference.LEGACY_WATERFALL) == true)
         return drag.destination(layout, screen, resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
     }
 }

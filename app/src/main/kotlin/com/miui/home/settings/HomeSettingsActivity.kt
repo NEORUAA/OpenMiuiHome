@@ -263,6 +263,14 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
                         }
                     }
                     settingsCard {
+                        if (!tablet && state.get(Preference.RECENTS) == "vertical") {
+                            SwitchPreference(
+                                title = stringResource(R.string.legacy_waterfall),
+                                summary = stringResource(R.string.legacy_waterfall_summary),
+                                checked = state.enabled(Preference.LEGACY_WATERFALL),
+                                onCheckedChange = { home.set(Preference.LEGACY_WATERFALL, it.toString()) },
+                            )
+                        }
                         ToggleSetting(state, Preference.MEMORY, R.string.show_memory, singleLineMargin)
                         ArrowPreference(
                             title = stringResource(R.string.blur_preview),

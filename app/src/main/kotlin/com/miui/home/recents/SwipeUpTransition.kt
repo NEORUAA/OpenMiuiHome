@@ -1227,7 +1227,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                         overviewDrag = it
                         app.overviewMotion.drag = it
                     }
-                    val target = app.overviewMotion.destination(preview, side?.recentsBounds() ?: screen)
+                    val target = app.overviewMotion.destination(preview, side?.recentsBounds() ?: screen, split = side != null)
                     app.overviewMotion.show(preview)
                     target
                 }
@@ -1321,7 +1321,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     val preview = overviewDrag
                     if (preview != null && preview.taskCount > 0) {
                         awaitingTasks = false
-                        to.set(app.overviewMotion.destination(preview, side?.recentsBounds() ?: screen))
+                        to.set(app.overviewMotion.destination(preview, side?.recentsBounds() ?: screen, split = side != null))
                         end = target()
                         lastTarget = end
                     }

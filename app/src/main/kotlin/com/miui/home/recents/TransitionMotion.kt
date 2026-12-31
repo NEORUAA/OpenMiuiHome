@@ -607,6 +607,7 @@ internal class PadTaskGrid(
 internal class RecentLayout(
     style: String?, val width: Float, val height: Float, val unit: Float, buttons: Boolean = false,
     val pad: PadTaskGrid? = null,
+    legacyWaterfall: Boolean = false,
 ) {
     val iosDeck = pad == null && style == IOS_DECK_STYLE
     val iosGrid = pad?.ios != null
@@ -635,6 +636,27 @@ internal class RecentLayout(
     }
     val cardWidth = width * scale
     val cardHeight = height * scale
+
+    // MIUI 10 TaskStackLayoutAlgorithm.computeTaskRect keeps the header intact
+    // and removes the bottom 27% of the first portrait snapshot only.
+    private val firstCrop = if (legacyWaterfall && vertical && height > width) {
+        cardHeight - (cardHeight * .73f).toInt()
+    } else 0f
+
+    fun waterfallInset(count: Int) = if (count > 1) firstCrop else 0f
+
+    fun previewHeight(index: Int, count: Int) =
+        if (index == 0) cardHeight - waterfallInset(count) else cardHeight
+
+    fun laneInset(index: Int, count: Int) =
+        if (index >= columns && index % columns != 0) waterfallInset(count) else 0f
+
+    fun verticalCenterY(index: Int, count: Int): Float {
+        val row = index / columns
+        val advance = if (row > 0) waterfallInset(count) - laneInset(index, count) else 0f
+        return top(count) + row * (cardHeight + header + rowGap) - advance +
+            (previewHeight(index, count) + header) / 2f
+    }
 
     // _resolveCardGap and calcuCardOffsetY are evaluated in the unscaled
     // task list. After the group's scale the gap is 12 launcher dp per slot.

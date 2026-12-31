@@ -396,8 +396,9 @@ private fun ComponentActivity.OverviewContent(
             val grid = if (state.iosHome) IosGridSwitcher(width, height, density.density, statusBar, dockHeight) else null
             PadTaskGrid(width, height, density.density, statusBar, navigationBar, entries.size == 1, grid)
         } else null
-        val layout = remember(style, constraints, density, navigation.buttons, pad) {
-            RecentLayout(style, width, height, density.density, navigation.buttons, pad)
+        val waterfall = !isInMultiWindowMode && state.enabled(Preference.LEGACY_WATERFALL)
+        val layout = remember(style, constraints, density, navigation.buttons, pad, waterfall) {
+            RecentLayout(style, width, height, density.density, navigation.buttons, pad, waterfall)
         }
         val radius = remember(home, LocalConfiguration.current, layout) {
             if (pad != null) pad.radius / layout.scale
@@ -467,7 +468,8 @@ private fun ComponentActivity.OverviewContent(
             scaleX = (baseScale + (1f - baseScale) * amount).coerceAtLeast(.01f)
             scaleY = scaleX
         }
-        val cardHeight = pageHeight * layout.scale
+        val inset = layout.waterfallInset(entries.size)
+        val fillStiffness = RecentLayout.FILL_STIFFNESS / (durationScale * durationScale)
         val lifts = if (layout.iosDeck) remember(layout) { mutableStateMapOf<Int, Float>() } else null
         val onDragProgress: (Int, Float) -> Unit = { id, fraction ->
             draggedCard = when {
@@ -498,6 +500,11 @@ private fun ComponentActivity.OverviewContent(
                 }
                 alpha *= (1f - t).coerceIn(0f, 1f)
             }
+            val targetHeight = layout.previewHeight(index, entries.size)
+            val previewHeight = if (inset == 0f) targetHeight else animateFloatAsState(
+                targetHeight, spring(RecentLayout.FILL_DAMPING, fillStiffness), label = "Waterfall crop",
+            ).value
+            val cardHeight = with(density) { previewHeight.toDp() }
             TaskCard(repository, entry, index, locked, entry.blurred(blurred), cardHeight,
                 if (selected?.task?.id == entry.id) cleaningModifier.graphicsLayer { alpha = 0f } else cleaningModifier,
                 { open(entry, it) }, {
@@ -525,7 +532,7 @@ private fun ComponentActivity.OverviewContent(
         val itemPlacement = remember(durationScale) {
             spring<androidx.compose.ui.unit.IntOffset>(
                 RecentLayout.FILL_DAMPING,
-                RecentLayout.FILL_STIFFNESS / (durationScale * durationScale),
+                fillStiffness,
             )
         }
         val grid = if (vertical || pad != null) rememberLazyGridState() else null
@@ -560,7 +567,9 @@ private fun ComponentActivity.OverviewContent(
             }
         } else if (grid != null) {
             val gap = with(density) { layout.gap.toDp() }
-            val rowGap = with(density) { layout.rowGap.toDp() }
+            // Advance the next row to the short card's bottom. The other lanes
+            // reserve that inset above each card, restoring the normal row stride.
+            val rowGap = with(density) { (layout.rowGap - inset).toDp() }
             LazyVerticalGrid(GridCells.Fixed(layout.columns), modifier = cards, state = grid,
                 userScrollEnabled = visible && !cleaning,
                 contentPadding = PaddingValues(
@@ -572,7 +581,20 @@ private fun ComponentActivity.OverviewContent(
                 horizontalArrangement = Arrangement.spacedBy(gap),
                 verticalArrangement = Arrangement.spacedBy(rowGap)) {
                 itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
-                    val base = Modifier.fillMaxWidth().animateItem(fadeInSpec = itemFadeIn, placementSpec = itemPlacement)
+                    val item = Modifier.fillMaxWidth().animateItem(fadeInSpec = itemFadeIn, placementSpec = itemPlacement)
+                    val base = if (inset == 0f) item else {
+                        // animateItem moves the row. Animate the lane change with the same spring.
+                        val target = layout.laneInset(index, entries.size)
+                        val offset by animateFloatAsState(
+                            target, spring(RecentLayout.FILL_DAMPING, fillStiffness), label = "Waterfall lane",
+                        )
+                        item.layout { measurable, constraints ->
+                            val card = measurable.measure(constraints)
+                            layout(card.width, card.height + target.roundToInt()) {
+                                card.place(0, offset.roundToInt())
+                            }
+                        }
+                    }
                     val moving = if (drag == null && index < 6) {
                         // Stock _TaskWidgetState._enterSpringDescription: damping=0.86, response=0.35s.
                         base.graphicsLayer {
@@ -581,11 +603,9 @@ private fun ComponentActivity.OverviewContent(
                         }
                     } else if (drag == null) base else base.graphicsLayer {
                         val column = index % layout.columns
-                        val row = index / layout.columns
                         val origin = layout.gap + column * (layout.cardWidth + layout.gap) + layout.cardWidth / 2
                         val centerX = if (rtl) layout.width - origin else origin
-                        val itemHeight = layout.cardHeight + layout.header
-                        val centerY = layout.top(entries.size) + row * (itemHeight + layout.rowGap) + itemHeight / 2
+                        val centerY = layout.verticalCenterY(index, entries.size)
                         enterOverview(layout, drag, index, rtl, centerX, centerY)
                     }
                     drawTask(entry, index, moving) { 0f }

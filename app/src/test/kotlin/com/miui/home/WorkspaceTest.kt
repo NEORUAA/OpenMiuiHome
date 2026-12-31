@@ -912,6 +912,25 @@ class WorkspaceTest {
     }
 
     @Test
+    fun legacyWaterfallCropsOnlyTheLeadingPreviewAndAdvancesItsLane() {
+        val layout = RecentLayout("vertical", 1080f, 2400f, 3f, legacyWaterfall = true)
+        val normal = RecentLayout("vertical", 1080f, 2400f, 3f)
+        val short = (layout.cardHeight * .73f).toInt().toFloat()
+        val cut = layout.cardHeight - short
+        assertEquals(short, layout.previewHeight(0, 2), .001f)
+        assertEquals(layout.cardHeight, layout.previewHeight(0, 1), .001f)
+        assertEquals(layout.cardHeight, layout.previewHeight(1, 6), .001f)
+        assertEquals(layout.top(6), layout.verticalCenterY(0, 6) - (short + layout.header) / 2, .001f)
+        for (index in 2..7) {
+            val shift = if (index % 2 == 0) cut else 0f
+            assertEquals(normal.verticalCenterY(index, 8) - shift, layout.verticalCenterY(index, 8), .001f)
+        }
+        assertEquals(0f, normal.waterfallInset(6), 0f)
+        assertEquals(0f, RecentLayout("vertical", 2400f, 1080f, 3f, legacyWaterfall = true).waterfallInset(6), 0f)
+        assertEquals(0f, RecentLayout("horizontal", 1080f, 2400f, 3f, legacyWaterfall = true).waterfallInset(6), 0f)
+    }
+
+    @Test
     fun overviewUsesTheSameCardFramesForHomeAndRunningTaskGestures() {
         val stack = RecentLayout("stack", 1224f, 2912f, 3.1125f)
         val horizontal = RecentLayout("horizontal", stack.width, stack.height, stack.unit)
