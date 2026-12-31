@@ -36,6 +36,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -538,9 +539,17 @@ private fun ComponentActivity.OverviewContent(
             )
         }
         val grid = if (vertical || pad != null) rememberLazyGridState() else null
+        val trial = home.trial
+        if (grid != null && trial != null) {
+            // A new drag can take over a fling without ending the scroll scene.
+            LaunchedEffect(grid, trial) {
+                grid.interactionSource.interactions.collect {
+                    if (it is DragInteraction.Start) trial.stage("grid.drag")
+                }
+            }
+        }
         if (grid?.isScrollInProgress == true) {
             DisposableEffect(grid) {
-                home.trial?.stage("grid.drag")
                 val scene = MotionScene.OverviewScroll.start()
                 onDispose { scene.close() }
             }
