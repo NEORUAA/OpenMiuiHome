@@ -132,8 +132,10 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                 // avoiding miuix's full-screen `panel` double-recording of all Glasmio glass layers.
                 val sampled = if (image == null || iosActive) null else rememberLayerBackdrop { drawWallpaper(image) }
                 val panel = if (iosActive) null else rememberLayerBackdrop { if (image != null) drawWallpaper(image) }
+                val icons = if (iosActive) null else remember { WorkspaceIconPaints() }
                 CompositionLocalProvider(LocalPanelBackdrop provides panel, LocalGlassBackdrop provides sampled,
-                    LocalWorkspaceMaterial provides material, LocalIosAppearance provides iosActive) {
+                    LocalWorkspaceMaterial provides material, LocalIosAppearance provides iosActive,
+                    LocalWorkspaceIconPaints provides icons) {
                     Scaffold(containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0)) {
                         if (iosActive) {
                             IosWallpaperBackdropHost(

@@ -9,8 +9,11 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.util.Log
+import android.util.LruCache
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
@@ -25,6 +28,30 @@ import com.miui.home.theme.ios.LocalIosIconPrograms
  */
 internal const val ICON_BLOOM_RADIUS = 16f / 60f
 
+internal val LocalWorkspaceIconPaints = staticCompositionLocalOf<WorkspaceIconPaints?> { null }
+
+/** Paths are immutable after creation. A workspace owns one lighting program
+ * and supplies the image and physical corner dimensions at recording time. */
+internal class WorkspaceIconPaints {
+    private data class Outline(val size: Size, val corner: Float)
+    private val outlines = LruCache<Outline, android.graphics.Path>(16)
+    private val light by lazy(LazyThreadSafetyMode.NONE) {
+        runCatching { RuntimeShader(ICON_LIGHT) }
+            .onFailure { Log.w("HomeLight", "Cannot shade icon", it) }.getOrNull()
+    }
+
+    fun outline(size: Size, corner: Float): android.graphics.Path {
+        val key = Outline(size, corner)
+        return outlines[key] ?: continuousPath(size, corner).asAndroidPath().also { outlines.put(key, it) }
+    }
+
+    fun shade(image: BitmapShader, size: Size, corner: Float): Shader = light?.apply {
+        setInputShader("image", image)
+        setFloatUniform("halfSize", size.width / 2f, size.height / 2f)
+        setFloatUniform("radius", corner)
+    } ?: image
+}
+
 @Composable
 internal fun IconImage(
     bitmap: Bitmap,
@@ -34,6 +61,7 @@ internal fun IconImage(
     iosHighlight: Boolean = false,
 ) {
     val programs = if (iosHighlight && !bloom) LocalIosIconPrograms.current else null
+    val paints = LocalWorkspaceIconPaints.current ?: if (bloom) remember { WorkspaceIconPaints() } else null
     Spacer(modifier.drawWithCache {
         val corner = minOf(radius.toPx(), size.minDimension * .5f)
         val fused = programs?.bind(bitmap, size, corner, density)
@@ -44,9 +72,11 @@ internal fun IconImage(
                 drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
             }
         } else {
-            val outline = continuousPath(size, corner).asAndroidPath()
-            val fill = iconPaint(bitmap, size, corner, bloom)
+            val outline = paints?.outline(size, corner) ?: continuousPath(size, corner).asAndroidPath()
+            val image = iconShader(bitmap, size)
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             onDrawBehind {
+                fill.shader = if (bloom && paints != null) paints.shade(image, size, corner) else image
                 drawIntoCanvas { it.nativeCanvas.drawPath(outline, fill) }
             }
         }
@@ -72,18 +102,6 @@ internal fun iconShader(bitmap: Bitmap, size: Size? = null) =
         setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
         if (size != null) setLocalMatrix(Matrix().apply { setScale(size.width / bitmap.width, size.height / bitmap.height) })
     }
-
-private fun iconPaint(bitmap: Bitmap, size: Size, corner: Float, bloom: Boolean): Paint {
-    val image = iconShader(bitmap, size)
-    val shader = if (!bloom) image else runCatching {
-        RuntimeShader(ICON_LIGHT).apply {
-            setInputShader("image", image)
-            setFloatUniform("halfSize", size.width / 2f, size.height / 2f)
-            setFloatUniform("radius", corner)
-        }
-    }.onFailure { Log.w("HomeLight", "Cannot shade icon", it) }.getOrDefault(image)
-    return Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
-}
 
 // IconPainter and the MAML bloom mask use the same continuous bevel.
 // The geometry, including the edge width, is expressed in physical pixels.
