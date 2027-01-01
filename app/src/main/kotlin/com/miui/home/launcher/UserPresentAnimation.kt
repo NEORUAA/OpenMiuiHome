@@ -76,7 +76,10 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> prepare()
-                Intent.ACTION_USER_PRESENT -> if (app.visible.value) show() else reset()
+                Intent.ACTION_USER_PRESENT -> {
+                    app.wallpaperMotion.resumeFromKeyguard()
+                    if (app.visible.value) show() else reset()
+                }
             }
         }
     }
@@ -107,6 +110,7 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
     }
 
     fun onPause() {
+        if (!power.isInteractive) app.wallpaperMotion.handOffToKeyguard()
         if (state == State.RESUME_WAIT) {
             main.removeCallbacks(expireResume)
             state = State.PREPARED
@@ -125,7 +129,7 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
     override fun onDisplayChanged(displayId: Int) {
         if (displayId != Display.DEFAULT_DISPLAY) return
         when (launcher.display?.state) {
-            Display.STATE_OFF -> prepare()
+            Display.STATE_OFF, Display.STATE_DOZE, Display.STATE_DOZE_SUSPEND -> prepare()
             Display.STATE_ON -> if (state == State.RESUME_WAIT) show()
         }
     }
@@ -134,6 +138,7 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
     override fun onDisplayRemoved(displayId: Int) = Unit
 
     private fun prepare() {
+        app.wallpaperMotion.handOffToKeyguard()
         if (state != State.PAUSE_WAIT || !normal || app.overview.value || !ValueAnimator.areAnimatorsEnabled()) return
         val metrics = geometry ?: return
         val home = app.state.value ?: return
@@ -154,6 +159,7 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
     }
 
     fun onResume() {
+        app.wallpaperMotion.resumeFromKeyguard()
         main.removeCallbacks(expirePause)
         when (state) {
             State.PAUSE_WAIT -> reset()
@@ -167,6 +173,7 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
     }
 
     fun show() {
+        app.wallpaperMotion.resumeFromKeyguard()
         if (state != State.RESUME_WAIT || !app.resumed || app.systemUiFlags.value and KEYGUARD_OCCLUDED != 0L) return
         if (!normal || app.overview.value || launcher.isInMultiWindowMode) {
             reset()

@@ -19,6 +19,7 @@ import com.miui.home.recents.RecentCardPolicy
 import com.miui.home.recents.smallWindowScale
 import com.miui.home.recents.SpringMotion
 import com.miui.home.recents.WallpaperSpring
+import com.miui.home.recents.wallpaperZoom
 import com.miui.home.recents.WindowCorners
 import com.miui.home.recents.WorkspaceSpring
 import com.miui.home.recents.panelCorners
@@ -851,10 +852,21 @@ class WorkspaceTest {
             }
             return spring
         }
+        assertEquals(.75f, wallpaperZoom(1.05f, 1f), .00001f)
+        assertEquals(.3f, wallpaperZoom(1f, .3f))
+        assertEquals(0f, wallpaperZoom(1.2f, .3f))
         val slow = replay(60)
         val fast = replay(120)
         assertEquals(slow.position, fast.position, .0002f)
         assertEquals(slow.velocity, fast.velocity, .0002f)
+        slow.cancelForKeyguard()
+        slow.advance(.1f)
+        assertTrue(slow.settled)
+        assertEquals(1f, slow.position)
+        assertEquals(0f, slow.velocity)
+        slow.aim(.3f)
+        slow.advance(.1f)
+        assertTrue(slow.position < 1f)
         repeat(240) { fast.advance(1f / 120) }
         assertTrue(fast.settled)
         assertEquals(1f, fast.position)
