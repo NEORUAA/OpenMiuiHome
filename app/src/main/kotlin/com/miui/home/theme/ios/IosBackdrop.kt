@@ -388,7 +388,7 @@ internal fun IosWallpaperBackdropHost(
     wallpaperImage: ImageBitmap?,
     isDark: Boolean,
     wallpaperScale: () -> Float,
-    keyguardOwnsWallpaper: () -> Boolean,
+    systemBackdrop: () -> Boolean,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val appearance = remember {
@@ -420,7 +420,7 @@ internal fun IosWallpaperBackdropHost(
                         .graphicsLayer {
                             // The filter already draws this opaque source. Keep it recorded for
                             // the glass and the Assistant without a second full-screen blend.
-                            alpha = if (keyguardOwnsWallpaper() || wallpaper.covered?.value == true) 0f else 1f
+                            alpha = if (systemBackdrop() || wallpaper.covered?.value == true) 0f else 1f
                         }
                         .layerBackdrop(backdrop, reuseContent = true)
                         .trackBackdropPosition(backdrop),

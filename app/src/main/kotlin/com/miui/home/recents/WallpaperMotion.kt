@@ -29,7 +29,12 @@ internal fun wallpaperZoom(base: Float, position: Float): Float =
 
 class WallpaperMotion(private val app: HomeApplication) {
     private data class Frame(val zoom: Float? = HOME, val scroll: Boolean = false, val x: Float = 0f, val step: Float = 0f)
-    private var baseScale = 1f
+    private var baseScale by mutableFloatStateOf(1f)
+
+    // The full-screen AOD wallpaper is already scaled around the keyguard pivot.
+    // A centered preview cannot replace that surface, even at the same scale.
+    internal val systemBackdrop: Boolean
+        get() = keyguardOwnsWallpaper || baseScale > 1f && zoomMethod != null && app.trial == null
     private val power = app.getSystemService(PowerManager::class.java)!!
     private val keyguard = app.getSystemService(KeyguardManager::class.java)!!
     internal var keyguardOwnsWallpaper by mutableStateOf(false)

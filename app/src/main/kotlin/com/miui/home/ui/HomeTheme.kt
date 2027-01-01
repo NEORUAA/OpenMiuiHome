@@ -144,7 +144,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                                 wallpaperImage = image,
                                 isDark = dark,
                                 wallpaperScale = { context.home.wallpaperMotion.scale },
-                                keyguardOwnsWallpaper = { context.home.wallpaperMotion.keyguardOwnsWallpaper },
+                                systemBackdrop = { context.home.wallpaperMotion.systemBackdrop },
                             ) {
                                 content()
                             }
@@ -152,7 +152,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                             if (sampled != null && image != null) {
                                 Spacer(Modifier.fillMaxSize().layerBackdrop(sampled))
                             }
-                            if (image != null && contrast?.blurred != true) {
+                            if (image != null && contrast?.blurred != true && !context.home.wallpaperMotion.systemBackdrop) {
                                 // A static MIUI image can be newer than the system wallpaper surface.
                                 // Keep the same image through the compositor handoff.
                                 val motion = context.home.transitions.motion
@@ -169,7 +169,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                                 Spacer(Modifier.fillMaxSize().graphicsLayer {
                                     // Blur can consume the first frame before the animation
                                     // coroutine starts. Its wallpaper must already be opaque.
-                                    alpha = if (wallpaperMotion.keyguardOwnsWallpaper) 0f else if (cover) 1f else coverage
+                                    alpha = if (cover) 1f else coverage
                                     scaleX = if (alpha > 0f) wallpaperMotion.scale else 1f
                                     scaleY = scaleX
                                 }.drawBehind { drawWallpaper(image) })
