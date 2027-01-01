@@ -44,7 +44,6 @@ import com.miui.home.recents.WindowPose
 import com.miui.home.recents.WindowRotation
 import com.miui.home.recents.WindowSample
 import com.miui.home.recents.dockSide
-import com.miui.home.recents.entersOverview
 import com.miui.home.recents.GestureTail
 import com.miui.home.recents.HomeHoldMotion
 import com.miui.home.recents.leavesHomeHold
@@ -879,9 +878,6 @@ class WorkspaceTest {
         assertNull(dockSide(611f, 210f, 1224f, 2912f, null))
         assertNull(dockSide(105f, 1977f, 1224f, 2912f, DockSide.SPLIT))
         assertEquals(DockSide.MINI, dockSide(730f, 476f, 1224f, 2912f, DockSide.MINI))
-        assertTrue(entersOverview(160f, 0f, 348L, true, fromHome = true))
-        assertFalse(entersOverview(205f, 0f, 171L, false))
-        assertFalse(entersOverview(180f, -515f, 742L, true))
         assertEquals(2, dragPageTarget(1, 1.19f, 620f, 1, 4))
         assertEquals(1, dragPageTarget(1, 1.19f, -600f, 1, 4))
         assertEquals(3, dragPageTarget(2, 2.76f, 310f, 1, 4))
@@ -1487,17 +1483,28 @@ class WorkspaceTest {
     fun homeHoldReleaseUsesTheFollowGapAndTheBottomSafeArea() {
         val tail = GestureTail()
         tail.reset(0)
+        // Stock AppDrag enters overview even before the tail has settled when
+        // a quick 720 px pull ends with 35 px of deceleration over 64 ms.
+        for (t in 8..208 step 8) {
+            val up = if (t <= 144) t * 5f else 720f + (t - 144) * 35f / 64f
+            tail.move(t.toLong(), 0f, 2899f - up, 2912)
+        }
+        tail.advance(208)
+        assertFalse(tail.settled())
+        assertTrue(tail.releaseToOverview(755f, 250f, -tail.velocity().y / 3.1125f, 0f, false))
+        assertFalse(tail.releaseToOverview(755f, 250f, 1650f, 0f, false))
+        tail.reset(0)
         tail.move(400, 0f, 1982f, 2912)
         tail.advance(896)
         // A 48 px reversal is below the gap even when its last sample is fast.
         tail.updatePivot(0f, 2030f, 2912)
-        assertTrue(tail.releaseHomeHold(856f, 250f, -5402f, 0f, false))
+        assertTrue(tail.releaseToOverview(856f, 250f, -5402f, 0f, false))
         tail.updatePivot(0f, 2284f, 2912)
-        assertFalse(tail.releaseHomeHold(602f, 250f, -1065f, 0f, false))
+        assertFalse(tail.releaseToOverview(602f, 250f, -1065f, 0f, false))
         tail.advance(1256)
-        assertTrue(tail.releaseHomeHold(602f, 250f, 0f, 0f, false))
-        assertFalse(tail.releaseHomeHold(249f, 250f, 0f, 0f, false))
-        assertTrue(tail.releaseHomeHold(250f, 250f, 0f, 0f, false))
+        assertTrue(tail.releaseToOverview(602f, 250f, 0f, 0f, false))
+        assertFalse(tail.releaseToOverview(249f, 250f, 0f, 0f, false))
+        assertTrue(tail.releaseToOverview(250f, 250f, 0f, 0f, false))
 
         // Reproduce a recorded hold right at the boundary. UP must not
         // advance a second time or replace the sampled gap with velocity.
@@ -1510,9 +1517,9 @@ class WorkspaceTest {
         }
         tail.updatePivot(0f, 2146f, 2912)
         assertEquals(24.3f, tail.verticalGap, .2f)
-        assertTrue(tail.releaseHomeHold(740f, 250f, -860f, 0f, false))
+        assertTrue(tail.releaseToOverview(740f, 250f, -860f, 0f, false))
         tail.updatePivot(0f, 2154f, 2912)
-        assertFalse(tail.releaseHomeHold(732f, 250f, -860f, 0f, false))
+        assertFalse(tail.releaseToOverview(732f, 250f, -860f, 0f, false))
     }
 
     @Test

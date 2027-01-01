@@ -1,6 +1,8 @@
 package com.miui.home.recents
 
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_DAMPING
 import com.miui.home.theme.ios.IOS_BACKDROP_BLUR_RESPONSE
 import com.miui.home.theme.ios.IOS_CLOSE_LAYOUT_DAMPING
@@ -904,17 +906,23 @@ internal class RecentFling(
  * and coordinate by the same display density.
  */
 internal class GestureTail {
+    // Match GestureTouchEventTracker's quadratic fit over the last 100 ms
+    // of MOVE samples. A stationary UP is not another movement sample.
+    private val tracker = VelocityTracker()
+    fun velocity() = tracker.calculateVelocity()
+
     private var pivotX = 0f
     private var pivotY = 0f
     private var x = 0f
     private var y = 0f
-    private var response = 0f
     var nextSample = 0L
         private set
     // Internally Y grows upward. checkAxisGap uses positive screen Y.
     val verticalGap get() = y - pivotY
+    val pullingDown get() = verticalGap > GAP
 
     fun reset(time: Long) {
+        tracker.resetTracking()
         pivotX = 0f
         pivotY = 0f
         x = 0f
@@ -922,8 +930,9 @@ internal class GestureTail {
         nextSample = time + 16L
     }
 
-    fun move(time: Long, dx: Float, screenY: Float, height: Int) {
-        advance(time - 1)
+    fun move(time: Long, dx: Float, screenY: Float, height: Int, follow: Boolean = true) {
+        if (follow) advance(time - 1)
+        tracker.addPosition(time, Offset(dx, screenY))
         updatePivot(dx, screenY, height)
     }
 
@@ -931,7 +940,6 @@ internal class GestureTail {
         pivotX = dx * .5f
         val remaining = (screenY / height.coerceAtLeast(1)).coerceIn(0f, 1f)
         pivotY = 444f * (1f - remaining * remaining * remaining)
-        response = 3f * 444f * remaining * remaining / height.coerceAtLeast(1)
     }
 
     fun advance(time: Long) {
@@ -950,34 +958,14 @@ internal class GestureTail {
 
     /** _actionUpHomeHold uses the signed pivot-to-tail gap for a downward
      * flick. A short reversal can have a high velocity and still be normal. */
-    fun releaseHomeHold(distance: Float, safeArea: Float, upSpeed: Float, sideSpeed: Float, tablet: Boolean): Boolean {
-        if (distance < safeArea || verticalGap > GAP) return false
+    fun releaseToOverview(distance: Float, safeArea: Float, upSpeed: Float, sideSpeed: Float, tablet: Boolean): Boolean {
+        if (distance < safeArea || pullingDown) return false
         val fastUp = verticalGap < -GAP && upSpeed > abs(sideSpeed) * (if (tablet) .3f else .8f) &&
             upSpeed * upSpeed + sideSpeed * sideSpeed > 500f * 500f
         return !fastUp
     }
 
-    // With batched input a timer can run ahead of the next MOVE. At a
-    // steady speed the follower trails the cubic pivot by three samples.
-    fun trackingFast(speed: Float) = speed * response * 3f * 16f >= GAP
-
     private companion object {
         const val GAP = 25f
     }
-}
-
-internal fun entersOverview(distanceDp: Float, velocityDpPerSecond: Float, elapsedMs: Long, paused: Boolean,
-    fromHome: Boolean = false): Boolean {
-    if (distanceDp < 56f || velocityDpPerSecond < -360f) return false
-    if (paused) return true
-    if (distanceDp < 80f || elapsedMs < (if (fromHome) 240 else 115)) return false
-    // Batched receivers occasionally get UP without a recent velocity sample.
-    // A fast flick must not turn into a hold when that estimate falls to zero.
-    val averageSpeed = distanceDp * 1000f / elapsedMs
-    if (elapsedMs < 300 && averageSpeed > 650f) return false
-    val speed = when {
-        velocityDpPerSecond <= 1f || velocityDpPerSecond > averageSpeed * 2f -> averageSpeed
-        else -> velocityDpPerSecond * .65f + averageSpeed * .35f
-    }
-    return speed <= 500f || elapsedMs >= 560
 }

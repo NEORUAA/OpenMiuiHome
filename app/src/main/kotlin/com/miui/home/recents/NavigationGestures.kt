@@ -319,13 +319,11 @@ class NavigationGestures(
     private var committed = false
     private var holding = false
     private var holdFeedbackSent = false
-    private var overviewConfirmed = false
     private val tail = GestureTail()
     private val padSwipe by lazy { if (service.isLauncherTablet()) TabletSwipe() else null }
     private var dockGesture: AppDock? = null
     private var taskStart = 0f
     private var safeArea = 250f
-    private var speed = 0f
     private var displayWidth = 0
     private var displayHeight = 0
     private var displayRotation = Surface.ROTATION_0
@@ -407,9 +405,6 @@ class NavigationGestures(
     private fun signalOverview() {
         if (holdFeedbackSent) return
         holdFeedbackSent = true
-        // A final velocity sample on UP must not undo an app hold. Only the
-        // stock workspace gesture supports retreating from a hold.
-        overviewConfirmed = holding && (!draggingHome || service.home.state.value?.iosHome == true)
         service.home.haptics.play(HomeHaptics.Effect.RECENTS)
     }
 
@@ -427,7 +422,7 @@ class NavigationGestures(
             // startTailCatcher samples both edges of a home hold. While an
             // app owns the drag, it stays in hold mode until release.
             if (holding) {
-                if (!draggingHome || overviewConfirmed) return
+                if (!draggingHome) return
                 if (leavesHomeHold(displayHeight - lastY, lastX - downX)) {
                     holding = false
                     holdFeedbackSent = false
@@ -436,10 +431,18 @@ class NavigationGestures(
                 return
             }
             if (downY - lastY < safeArea) return
-            val moving = now - lastMotion < 32L
-            if (!tail.settled() || moving && (!draggingHome && speed >= density || tail.trackingFast(speed))) {
+            if (!tail.settled()) {
                 main.postAtTime(this, tail.nextSample)
                 return
+            }
+            // isTailCatcherHold checks the velocity vector only on the app path.
+            if (!draggingHome && now - lastMotion < 40L) {
+                val movement = tail.velocity()
+                val magnitude = hypot(movement.x, movement.y)
+                if (magnitude >= 1000f * density) {
+                    main.postAtTime(this, tail.nextSample)
+                    return
+                }
             }
             holding = true
             if (draggingHome) {
@@ -1335,7 +1338,6 @@ class NavigationGestures(
             lastX = downX
             lastY = downY
             lastMotion = event.downTime
-            speed = 0f
             safeArea = 300f
             velocity = VelocityTracker.obtain()
             committed = true
@@ -1399,7 +1401,6 @@ class NavigationGestures(
                     service.resources.configuration.smallestScreenWidthDp >= 600 -> 300f
                     else -> 250f
                 }
-                speed = 0f
                 velocity = VelocityTracker.obtain().also { it.addMovement(event) }
                 gestureOwner = bottomOwner()
                 if (gestureOwner == null) startLinePress(event.eventTime)
@@ -1547,19 +1548,14 @@ class NavigationGestures(
                 draggingHome = !started && service.home.desktopFocused && !service.home.overview.value
             }
             if (edge == Edge.BOTTOM && trackingSwipe) {
-                if (draggingHome && holding) {
-                    // Once held, the 16 ms callback owns the follower. MOVE
-                    // only supplies a new pivot and UP reads the last gap.
-                    tail.updatePivot(dx, y, displayHeight)
-                } else {
-                    for (i in 0 until event.historySize) {
-                        tail.move(event.getHistoricalEventTime(i), event.getHistoricalX(i) - downX,
-                            event.getHistoricalY(i), displayHeight)
-                    }
-                    tail.move(event.eventTime, dx, y, displayHeight)
+                // During HomeHold only the timer advances the tail. Keep all
+                // historical positions for the same velocity fit in either state.
+                val follow = !(draggingHome && holding)
+                for (i in 0 until event.historySize) {
+                    tail.move(event.getHistoricalEventTime(i), event.getHistoricalX(i) - downX,
+                        event.getHistoricalY(i), displayHeight, follow)
                 }
-                val elapsed = event.eventTime - lastMotion
-                if (elapsed > 0L) speed = abs(lastY - y) / elapsed
+                tail.move(event.eventTime, dx, y, displayHeight, follow)
                 lastX = x
                 lastY = y
                 lastMotion = event.eventTime
@@ -1597,24 +1593,24 @@ class NavigationGestures(
                 val elapsed = event.eventTime - event.downTime
                 val idle = event.eventTime - lastMotion
                 if (trackingSwipe && !(draggingHome && holding)) tail.advance(event.eventTime)
-                val paused = up >= safeArea && (holding || abs(lastY - y) <= slop && tail.settled())
-                velocity?.computeCurrentVelocity(1000)
-                val speed = if (idle >= 40L) 0f else -(velocity?.yVelocity ?: 0f) / density
-                val overview = flags and 128L == 0L && when {
-                    overviewConfirmed -> true
-                    draggingHome && holding -> {
-                        val sideSpeed = if (idle >= 40L) 0f else (velocity?.xVelocity ?: 0f) / density
-                        tail.releaseHomeHold(up, safeArea, speed, sideSpeed,
-                            service.resources.configuration.smallestScreenWidthDp >= 600)
-                    }
-                    else -> paused && entersOverview(up / density, speed, elapsed, idle >= 40L, draggingHome)
-                }
+                // A fling may end without another MOVE. Use its last estimate until
+                // the follower catches up, then release a stationary hold at rest.
+                val stationary = idle >= 40L && (holding || tail.settled())
+                val movement = if (trackingSwipe && !stationary) tail.velocity() else null
+                val speed = -(movement?.y ?: 0f) / density
+                val sideSpeed = (movement?.x ?: 0f) / density
+                // _actionUpHomeDrag returns Home. AppDrag can enter overview
+                // directly on a normal release without waiting for the hold callback.
+                val overview = flags and 128L == 0L && trackingSwipe && (!draggingHome || holding) &&
+                    tail.releaseToOverview(up, safeArea, speed, sideSpeed,
+                        service.resources.configuration.smallestScreenWidthDp >= 600)
                 if (overview) signalOverview()
                 if (BuildConfig.DEBUG) Log.d(TAG, "End swipe: elapsed=$elapsed idle=$idle up=${up.toInt()} " +
-                    "speed=${speed.toInt()} pause=$paused overview=$overview fromHome=$draggingHome " +
+                    "speed=${speed.toInt()} overview=$overview fromHome=$draggingHome " +
                     "hold=$holding releaseGap=${tail.verticalGap}")
                 val goal = when {
                     overview -> SwipeUpTransition.Destination.OVERVIEW
+                    trackingSwipe && tail.pullingDown -> SwipeUpTransition.Destination.APP
                     up >= safeArea || up > (if (dockGesture != null) 150f else 38 * density) && speed > 500f ->
                         SwipeUpTransition.Destination.HOME
                     else -> SwipeUpTransition.Destination.APP
@@ -1710,7 +1706,6 @@ class NavigationGestures(
         dockGesture = null
         taskStart = 0f
         holdFeedbackSent = false
-        overviewConfirmed = false
         main.removeCallbacks(hold)
         main.removeCallbacks(triggerShortcut)
         clearDelayRedirect()
