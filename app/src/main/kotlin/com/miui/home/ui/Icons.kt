@@ -290,8 +290,16 @@ fun AppIcon(
             artwork != null && !artwork.masked -> Image(
                 artwork.image.asImageBitmap(), null, face, contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
             )
-            image != null -> IconImage(image, corner, face, !ios && highlight && LocalWorkspaceMaterial.current.glass,
-                iosHighlight = fusedIconHighlight)
+            image != null -> {
+                val bloom = !ios && highlight && LocalWorkspaceMaterial.current.glass
+                // Retain the full-size lit face, leaving badges and press effects live.
+                // Miniatures already share a folder layer and should not allocate one each.
+                val retain = (bloom || fusedIconHighlight) && item != null && (item.onDesktop || item.inDock)
+                val artworkFace = if (retain) face.graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                } else face
+                IconImage(image, corner, artworkFace, bloom, iosHighlight = fusedIconHighlight)
+            }
             else -> Box(
                 face.background(Color.White.copy(alpha = .42f), shape),
                 contentAlignment = Alignment.Center
