@@ -127,7 +127,7 @@ internal fun analyze(data: Fixtures, sample: JSONObject, script: JSONArray, repe
         "W01" -> spec.groups * 2 * spec.cycles
         "W02" -> 2 * spec.cycles
         "R02" -> 2 * spec.cycles
-        "R08", "W06" -> 2
+        "R08", "W06", "X07" -> 2
         "X06" -> if (spec.phase > 0) 1 else 2
         "R04" -> spec.tasks - (spec.tasks + 7) / 8
         "A07" -> 2
@@ -138,6 +138,8 @@ internal fun analyze(data: Fixtures, sample: JSONObject, script: JSONArray, repe
         "P05", "N04" -> switchesApplied
         "F01", "F02", "F03", "F05" -> folders
         "F04", "X05" -> minOf(folders, launches, returns, pages)
+        "X04" -> minOf(launches, returns, pages)
+        "X07" -> if (cards >= repeats && pans >= repeats) minOf(launches, returns) else 0
         "W01", "W02" -> stackChanges
         "E01" -> edits
         "R01", "R05", "R07", "R08" -> cards
