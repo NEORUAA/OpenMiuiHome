@@ -28,13 +28,29 @@ import com.miui.home.home
 import com.miui.home.model.AppEntry
 import com.miui.home.model.Preference
 import com.miui.home.model.HomeState
+import com.miui.home.model.isLauncherTablet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 data class RecentPane(val task: RecentTask, val bounds: Rect)
 
-internal class TaskPreview(val bitmap: Bitmap, val rotation: Int?)
+internal class TaskPreview(
+    val bitmap: Bitmap,
+    val rotation: Int?,
+    val taskMode: Int? = null,
+    val freeform: Boolean = false,
+)
+
+// ThumbnailCropper._scaleForSmallWindow targets half the card area, fitting both axes.
+internal fun smallWindowScale(width: Int, height: Int, sourceWidth: Int, sourceHeight: Int): Float {
+    if (sourceWidth <= 0 || sourceHeight <= 0) return 0f
+    val x = width.toFloat() / sourceWidth
+    val y = height.toFloat() / sourceHeight
+    val upper = .9f * minOf(x, y)
+    val lower = minOf(upper, .4f * maxOf(x, y))
+    return sqrt(.5f * x * y).coerceIn(lower, upper)
+}
 
 private fun taskLockKey(pkg: String, user: Int) = if (user == 0) pkg else "$pkg@$user"
 
@@ -48,6 +64,7 @@ data class RecentTask(
     val topComponent: ComponentName = component,
     val panes: List<RecentPane> = emptyList(),
     val dockable: Boolean = true,
+    val windowingMode: Int? = null,
 ) {
     val packageName get() = component.packageName
     val lockKey get() = taskLockKey(packageName, userId)
@@ -79,6 +96,11 @@ internal fun freeformOptions(context: Context): ActivityOptions {
 
 /** Filters applied by the launcher's RecentModel after the system supplies its task list. */
 internal object RecentCardPolicy {
+    fun hideFreeform(mode: Int?, stack: Boolean, split: Boolean) = stack && !split && mode == 5
+
+    // TaskThumbnailWidget.isFreeFormModeFor uses the captured mode, except for split tasks.
+    fun smallWindowPreview(taskMode: Int?, snapshotMode: Int?) = taskMode != 6 && (snapshotMode ?: taskMode) == 5
+
     private val skipped = setOf(
         "com.miui.home.com.miui.home.launcher.Launcher",
         "com.android.systemui.tv.pip.PipOnboardingActivity",
@@ -230,6 +252,9 @@ class TaskRepository(private val context: Context) {
     private val snapshots = object : LruCache<Int, TaskPreview>(64 * 1024) {
         override fun sizeOf(key: Int, value: TaskPreview) = (value.bitmap.allocationByteCount / 1024).coerceAtLeast(1)
     }
+    private val snapshotMode by lazy {
+        runCatching { Class.forName("android.window.TaskSnapshot").getMethod("getWindowingMode") }.getOrNull()
+    }
     private val snapshotRotation by lazy {
         runCatching { Class.forName("android.window.TaskSnapshot").getMethod("getRotation") }.getOrNull()
     }
@@ -269,7 +294,9 @@ class TaskRepository(private val context: Context) {
         val trial = context.home.trial
         if (trial != null && !trial.liveTasks) return@withContext trial.tasks
         val catalog = context.home.catalog.value
-        val simple = context.home.state.value?.simple == true
+        val state = context.home.state.value
+        val simple = state?.simple == true
+        val stack = state != null && !state.iosHome && state.get(Preference.RECENTS) == "stack" && !context.isLauncherTablet()
         val tablet = context.resources.configuration.smallestScreenWidthDp >= 600
         val users = context.getSystemService<UserManager>()
         val quiet = users?.userProfiles.orEmpty().filter { user ->
@@ -281,6 +308,8 @@ class TaskRepository(private val context: Context) {
         SiblingLocks.retain(recent)
         val locked = mutableMapOf<Int, Set<String>>()
         fun card(task: TaskInfo, split: Boolean): RecentTask? {
+            val mode = task.taskWindowingMode()
+            if (RecentCardPolicy.hideFreeform(mode, stack, split)) return null
             val base = task.baseIntent
             val component = task.baseActivity ?: base.component ?: task.topActivity ?: return null
             val pkg = component.packageName
@@ -316,7 +345,7 @@ class TaskRepository(private val context: Context) {
             val cardLocked = SiblingLocks.locked(task.recentId, taskLockKey(pkg, user), packageLocked)
             return RecentTask(task.recentId, component, label, app, user,
                 cardLocked, task.topActivity ?: component,
-                dockable = supportsSplit?.getBoolean(task) != false)
+                dockable = supportsSplit?.getBoolean(task) != false, windowingMode = mode)
         }
         val tasks = recent.mapNotNull { group ->
             // A split remains present while any pane is eligible. Do not turn a
@@ -355,7 +384,8 @@ class TaskRepository(private val context: Context) {
         }.map { RecentGroup(listOf(it)) }
     }
 
-    internal fun cachedSnapshot(task: RecentTask): TaskPreview? = if (task.panes.isEmpty()) snapshots[task.id] else null
+    internal fun cachedSnapshot(task: RecentTask): TaskPreview? =
+        if (task.panes.isEmpty()) snapshots[task.id]?.takeIf { it.taskMode == task.windowingMode } else null
 
     internal suspend fun snapshot(task: RecentTask, captureRunning: Boolean = false): TaskPreview? {
         context.home.trial?.takeUnless { it.liveTasks }?.let { trial ->
@@ -363,8 +393,8 @@ class TaskRepository(private val context: Context) {
                 TaskPreview(trial.preview(task.id), 0).also { snapshots.put(task.id, it) }
             }
         }
-        if (task.panes.isEmpty()) return snapshot(task.id, captureRunning)
-        val panes = task.panes.map { pane -> pane to snapshot(pane.task.id, captureRunning && pane.task.id == task.id)?.bitmap }
+        if (task.panes.isEmpty()) return readSnapshot(task, captureRunning)
+        val panes = task.panes.map { pane -> pane to readSnapshot(pane.task, captureRunning && pane.task.id == task.id)?.bitmap }
         if (panes.all { it.second == null }) return null
         return withContext(reader) {
             val bounds = Rect()
@@ -387,26 +417,34 @@ class TaskRepository(private val context: Context) {
         }
     }
 
-    private suspend fun snapshot(id: Int, captureRunning: Boolean): TaskPreview? = withContext(reader) {
+    private suspend fun readSnapshot(task: RecentTask, captureRunning: Boolean): TaskPreview? = withContext(reader) {
+        val id = task.id
         if (!privileged || id < 0) return@withContext null
-        if (!captureRunning) snapshots[id]?.let { return@withContext it }
+        if (!captureRunning) cachedSnapshot(task)?.let { return@withContext it }
         runCatching {
+            // A visible small window may still have its previous fullscreen snapshot.
+            // Capture once per visit without replacing the system cache for that task.
+            fun capture(target: Any): Any? {
+                if (!captureRunning && task.windowingMode != 5) return null
+                return runCatching {
+                    target.javaClass.getMethod("takeTaskSnapshot", Integer.TYPE, java.lang.Boolean.TYPE)
+                        .invoke(target, id, captureRunning)
+                }.getOrNull()
+            }
             val snapshot = if (Build.VERSION.SDK_INT >= 37) {
                 val type = Class.forName("android.window.TaskSnapshotManager")
-                val instance = type.getMethod("getInstance").invoke(null)
+                val instance = type.getMethod("getInstance").invoke(null) ?: return@withContext null
                 // The running app has no background snapshot yet. Let WM capture
                 // its task before the Shell animation relinquishes the leash.
-                val current = if (captureRunning) {
-                    type.getMethod("takeTaskSnapshot", Integer.TYPE, java.lang.Boolean.TYPE).invoke(instance, id, true)
-                } else null
-                current ?: type.getMethod("getTaskSnapshot", Integer.TYPE, Integer.TYPE).invoke(instance, id, 3)
+                capture(instance) ?: type.getMethod("getTaskSnapshot", Integer.TYPE, Integer.TYPE).invoke(instance, id, 3)
             } else {
                 val target = service ?: return@withContext null
                 val method = target.javaClass.methods.firstOrNull { it.name == "getTaskSnapshot" }
                     ?: return@withContext null
-                if (method.parameterCount == 3) method.invoke(target, id, false, false)
+                capture(target) ?: if (method.parameterCount == 3) method.invoke(target, id, false, false)
                 else method.invoke(target, id, false)
             } ?: return@withContext null
+            val mode = runCatching { snapshotMode?.invoke(snapshot) as? Int }.getOrNull()
             val rotation = runCatching { snapshotRotation?.invoke(snapshot) as? Int }.getOrNull()
             val bitmap = if (Build.VERSION.SDK_INT >= 37) {
                 try {
@@ -423,7 +461,10 @@ class TaskRepository(private val context: Context) {
             }
             // Scale at draw time. createScaledBitmap on a hardware bitmap
             // schedules a synchronous GPU readback on the UI RenderThread.
-            bitmap?.let { TaskPreview(it, rotation) }?.also { snapshots.put(id, it) }
+            bitmap?.let {
+                val freeform = RecentCardPolicy.smallWindowPreview(task.windowingMode, mode)
+                TaskPreview(it, rotation, task.windowingMode, freeform)
+            }?.also { snapshots.put(id, it) }
         }.onFailure { android.util.Log.w("HomeOverview", "Cannot read task snapshot", it) }.getOrNull()
     }
 

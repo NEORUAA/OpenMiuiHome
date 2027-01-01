@@ -1,6 +1,7 @@
 package com.miui.home.recents
 
 import android.app.ActivityManager
+import android.app.TaskInfo
 import android.content.pm.ActivityInfo
 import android.content.res.Resources
 import android.graphics.Point
@@ -218,11 +219,14 @@ internal class SurfaceCorners {
 }
 
 private val windowingMode by lazy {
-    runCatching { ActivityManager.RunningTaskInfo::class.java.getMethod("getWindowingMode") }.getOrNull()
+    runCatching { TaskInfo::class.java.getMethod("getWindowingMode") }.getOrNull()
 }
 
+internal fun TaskInfo.taskWindowingMode(): Int? =
+    runCatching { windowingMode?.invoke(this) as? Int }.getOrNull()
+
 internal fun ActivityManager.RunningTaskInfo.isFullscreenTask(): Boolean =
-    runCatching { windowingMode?.invoke(this) as? Int }.getOrNull()?.let { it == 1 } ?: true
+    taskWindowingMode()?.let { it == 1 } ?: true
 
 // The transition root keeps its starting orientation until Shell finishes.
 // On entry the task buffer is already turned inside a portrait leash. On

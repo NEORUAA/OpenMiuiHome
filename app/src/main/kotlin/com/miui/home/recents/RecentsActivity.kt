@@ -315,7 +315,7 @@ private fun ComponentActivity.OverviewContent(
         if (dialog != null || !embedded) IosHomeGestureBar(dialog ?: window)
     }
 
-    LaunchedEffect(generation, catalog, source, splitStage?.taskId) {
+    LaunchedEffect(generation, catalog, source, splitStage?.taskId, style) {
         val entries = repository.tasks(source)
         tasks = if (source == null || entries.firstOrNull()?.contains(source) == true) entries
             else entries.sortedByDescending { it.contains(source) }
@@ -796,8 +796,8 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
     val motion = home.overviewMotion
     val running = task.contains(motion.drag?.taskId)
     val capture = running && motion.inline
-    var preview by remember(repository, task.id, task.panes) { mutableStateOf(repository.cachedSnapshot(task)) }
-    LaunchedEffect(repository, task.id, task.panes, running, capture) {
+    var preview by remember(repository, task.id, task.panes, task.windowingMode) { mutableStateOf(repository.cachedSnapshot(task)) }
+    LaunchedEffect(repository, task.id, task.panes, task.windowingMode, running, capture) {
         if (capture || !running && preview == null) {
             repository.snapshot(task, captureRunning = capture)?.let { preview = it }
         }
@@ -1327,7 +1327,7 @@ half4 main(float2 p) {
 // before cropping. Keep the hardware bitmap intact across orientation changes.
 private fun TaskPreview.shader(size: Size, displayRotation: Int, upright: Boolean = false): BitmapShader {
     val landscape = size.width > size.height
-    val turn = if (upright || rotation == null || landscape == (bitmap.width > bitmap.height)) 0 else {
+    val turn = if (freeform || upright || rotation == null || landscape == (bitmap.width > bitmap.height)) 0 else {
         val delta = (rotation - displayRotation) and 3
         when (delta) {
             1 -> 90
@@ -1356,7 +1356,20 @@ private fun TaskPreview.shader(size: Size, displayRotation: Int, upright: Boolea
 internal fun TaskPreviewImage(frame: TaskPreview, title: String?, blurred: Boolean, upright: Boolean = false) {
     val rotation = LocalOverviewRotation.current?.rootRotation ?: LocalView.current.display?.rotation ?: 0
     val content = Modifier.fillMaxSize().semantics { if (title != null) contentDescription = title }
-    Spacer(content.homeBlur(if (blurred) 34.dp else 0.dp).drawWithCache {
+    val image = if (frame.freeform) {
+        content.layout { measurable, constraints ->
+            val width = constraints.maxWidth
+            val height = constraints.maxHeight
+            val bitmap = frame.bitmap
+            val scale = smallWindowScale(width, height, bitmap.width, bitmap.height)
+            val child = measurable.measure(Constraints.fixed(
+                (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+                (bitmap.height * scale).roundToInt().coerceAtLeast(1),
+            ))
+            layout(width, height) { child.place((width - child.width) / 2, (height - child.height) / 2) }
+        }.clip(WindowCorners(with(LocalDensity.current) { 18.dp.toPx() }).shape())
+    } else content
+    Spacer(image.homeBlur(if (blurred) 34.dp else 0.dp).drawWithCache {
         val fill = ShaderBrush(frame.shader(size, rotation, upright))
         onDrawBehind { drawRect(fill) }
     })
@@ -1370,7 +1383,7 @@ internal fun TaskImage(task: RecentTask, frame: TaskPreview?, blurred: Boolean, 
     val surface = if (frame != null) modifier.semantics { contentDescription = task.title } else modifier
     fun dim() = if (deckIndex != null) iosDeckDimming(deckIndex, depth()) * (overview?.deckHome?.stacked ?: 1f)
         else .5f * ((-depth() - .23f) * 2.5f).coerceIn(0f, 1f)
-    if (frame != null && !blurred) {
+    if (frame != null && !blurred && !frame.freeform) {
         val rotation = LocalOverviewRotation.current?.rootRotation ?: LocalView.current.display?.rotation ?: 0
         val shader = remember { RuntimeShader(TASK_SNAPSHOT) }
         Spacer(surface.drawWithCache {
@@ -1390,9 +1403,10 @@ internal fun TaskImage(task: RecentTask, frame: TaskPreview?, blurred: Boolean, 
         drawContent()
         val amount = dim()
         if (amount > 0f) drawRect(Color.Black.copy(alpha = amount))
-    }.background(background), contentAlignment = Alignment.Center) {
+    }.background(if (frame?.freeform == true) Color(0x33FFFFFF) else background), contentAlignment = Alignment.Center) {
         if (frame != null) {
-            TaskPreviewImage(frame, null, blurred = true, upright = corners.upright)
+            TaskPreviewImage(frame, null, blurred, upright = corners.upright)
+            if (!blurred) return@Box
             // Stock task_view_blur_icon.png is 109x114 px at 3x (~36.3x38 dp).
             val shield = Modifier.size(36.33.dp, 38.dp)
             Illustration("recents/task_view_blur_icon.png", shield) {

@@ -16,6 +16,7 @@ import com.miui.home.recents.RecentLayout
 import com.miui.home.recents.stackOriginShift
 import com.miui.home.recents.PadTaskGrid
 import com.miui.home.recents.RecentCardPolicy
+import com.miui.home.recents.smallWindowScale
 import com.miui.home.recents.SpringMotion
 import com.miui.home.recents.WallpaperSpring
 import com.miui.home.recents.WindowCorners
@@ -1091,6 +1092,15 @@ class WorkspaceTest {
         val search = "com.android.quicksearchbox.SearchActivity"
         val homeSettings = "com.miui.home.settings.MiuiHomeSettingActivity"
         with(RecentCardPolicy) {
+            assertTrue(hideFreeform(5, stack = true, split = false))
+            assertFalse(hideFreeform(5, stack = false, split = false))
+            assertFalse(hideFreeform(5, stack = true, split = true))
+            assertFalse(hideFreeform(1, stack = true, split = false))
+            assertTrue(smallWindowPreview(1, 5))
+            assertFalse(smallWindowPreview(6, 5))
+            assertFalse(smallWindowPreview(5, 1))
+            assertEquals(.707107f, smallWindowScale(400, 800, 400, 800), .00001f)
+            assertEquals(.36f, smallWindowScale(400, 800, 1000, 250), .00001f)
             assertFalse(acceptsActivity(search, null, tablet = false, simple = false, split = false))
             assertTrue(acceptsActivity(search, null, tablet = true, simple = false, split = false))
             assertTrue(acceptsActivity(search, null, tablet = false, simple = false, split = true))
