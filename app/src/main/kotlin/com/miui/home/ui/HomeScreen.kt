@@ -735,7 +735,8 @@ private fun WorkspaceSurface(
     // Keep SharedGlassBackdrop for App Library's 8 moving Pods while exposing directBackdrop
     // for single-consumer animated modal scenes (folder / spotlight).
     val filteredWallpaper = if (metrics.ios) rememberIosScene(opaque = covered, static = true, sharedRaster = true) else null
-    val wallpaperEffect: @Composable () -> Unit = {
+    val wallpaperEffect: @Composable () -> Unit = effect@{
+        if (activity.primary && ui.home.wallpaperMotion.keyguardOwnsWallpaper) return@effect
         if (metrics.ios && iosWallpaper != null) {
             // Sample one opaque, already zoomed wallpaper. Mixing two different crop rectangles
             // during the first few blur frames gives high-contrast edges a second outline.

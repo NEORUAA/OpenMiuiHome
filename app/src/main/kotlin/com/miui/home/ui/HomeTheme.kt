@@ -144,6 +144,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                                 wallpaperImage = image,
                                 isDark = dark,
                                 wallpaperScale = { context.home.wallpaperMotion.scale },
+                                keyguardOwnsWallpaper = { context.home.wallpaperMotion.keyguardOwnsWallpaper },
                             ) {
                                 content()
                             }
@@ -168,7 +169,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                                 Spacer(Modifier.fillMaxSize().graphicsLayer {
                                     // Blur can consume the first frame before the animation
                                     // coroutine starts. Its wallpaper must already be opaque.
-                                    alpha = if (cover) 1f else coverage
+                                    alpha = if (wallpaperMotion.keyguardOwnsWallpaper) 0f else if (cover) 1f else coverage
                                     scaleX = if (alpha > 0f) wallpaperMotion.scale else 1f
                                     scaleY = scaleX
                                 }.drawBehind { drawWallpaper(image) })
