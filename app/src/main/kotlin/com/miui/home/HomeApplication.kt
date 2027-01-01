@@ -19,6 +19,9 @@ import android.os.UserHandle
 import android.os.UserManager
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.getSystemService
 import com.miui.home.launcher.badge.BadgeStore
 import com.miui.home.launcher.PinnedShortcuts
@@ -54,6 +57,7 @@ import com.miui.home.widget.LauncherWidgetHost
 import com.miui.home.widget.QuickSearchWidgets
 import com.miui.home.widget.WidgetMaterials
 import com.miui.home.widget.ServiceDelivery
+import com.miui.home.widget.SystemMaml
 import com.miui.home.widget.ThemeStore
 import com.miui.home.widget.launcherFlags
 import com.miui.home.widget.mamlConfig
@@ -98,7 +102,19 @@ class HomeApplication : Application() {
     internal val desktopWindows by lazy { com.miui.home.recents.DesktopWindows(this) }
     internal var appDock: com.miui.home.ui.AppDock? = null
     val apps by lazy { AppCatalog(this) }
-    internal val maml by lazy { com.miui.home.widget.SystemMaml.find(this) }
+    // Resolve the shared engine off the main thread. A transient lookup failure
+    // can be retried when Home returns without replacing any attached host.
+    internal var mamlRuntime by mutableStateOf(newMamlLookup())
+        private set
+
+    private fun newMamlLookup() = lazy { SystemMaml.find(this) }
+
+    internal fun retryMissingMaml() {
+        if (BuildConfig.FLAVOR == "system" && mamlRuntime.isInitialized() && mamlRuntime.value == null) {
+            mamlRuntime = newMamlLookup()
+        }
+    }
+
     internal val toggles by lazy { ToggleShortcuts(this) }
     internal val folderPredictions by lazy { FolderPredictions(this) }
     val pinnedShortcuts by lazy { PinnedShortcuts(this) }

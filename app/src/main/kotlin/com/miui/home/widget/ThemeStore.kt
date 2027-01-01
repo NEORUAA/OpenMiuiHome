@@ -213,7 +213,7 @@ internal class ThemeStore(private val app: HomeApplication) {
     }
 
     private fun renew(item: Item, intent: Intent, product: String): Boolean {
-        val runtime = app.maml ?: return false
+        val runtime = app.mamlRuntime.value ?: return false
         val target = requireNotNull(cached(item, intent, product).parentFile)
         val pending = File(target.parentFile, "renew-${UUID.randomUUID()}")
         try {

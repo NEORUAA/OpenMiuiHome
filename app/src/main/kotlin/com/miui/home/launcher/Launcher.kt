@@ -114,6 +114,7 @@ open class Launcher : ComponentActivity() {
         if (primary) {
             launcherPreferences.registerOnSharedPreferenceChangeListener(gridListener)
             search.state(1)
+            home.retryMissingMaml()
             widgets.start()
             home.launcherWindow = java.lang.ref.WeakReference(window)
             home.visible.value = true

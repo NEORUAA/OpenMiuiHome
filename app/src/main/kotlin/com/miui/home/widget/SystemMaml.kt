@@ -282,17 +282,36 @@ internal class SystemMaml private constructor(
         fun find(context: Context): SystemMaml? {
             if (context.checkSelfPermission(android.Manifest.permission.ACCESS_WIFI_STATE) !=
                 PackageManager.PERMISSION_GRANTED) return null
-            // Some vendor updaters run their own background threads. A failed
-            // process must be able to restart Home with the Kotlin renderer.
-            val crashed = runCatching {
+            val manager = context.getSystemService(ActivityManager::class.java)
+            // Package replacement can crash ActivityThread before Application.onCreate.
+            // Only repeated failures in processes that loaded the engine qualify.
+            val crashLoop = runCatching {
                 val installed = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
-                val previous = context.getSystemService(ActivityManager::class.java)
-                    .getHistoricalProcessExitReasons(context.packageName, 0, 5)
-                    .firstOrNull { it.processName == context.packageName }
-                previous != null && previous.timestamp >= installed && previous.reason in
-                    setOf(ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR)
+                val recent = manager.getHistoricalProcessExitReasons(context.packageName, 0, 5)
+                    .filter { it.processName == context.packageName && it.timestamp >= installed }
+                    .take(2)
+                recent.size == 2 && recent.all {
+                    it.processStateSummary.contentEquals(engineMarker) && it.reason in crashReasons
+                }
             }.getOrDefault(false)
-            if (crashed) return null
+            if (crashLoop) {
+                Log.w(TAG, "Using fallback after repeated failures with the MAML runtime loaded")
+                return null
+            }
+            val engine = loadRuntime(context) ?: return null
+            runCatching { manager.setProcessStateSummary(engineMarker) }
+                .onFailure { Log.w(TAG, "Cannot mark MAML runtime availability", it) }
+            return engine
+        }
+
+        private val engineMarker = "home:maml".encodeToByteArray()
+        private val crashReasons = setOf(
+            ApplicationExitInfo.REASON_CRASH,
+            ApplicationExitInfo.REASON_CRASH_NATIVE,
+            ApplicationExitInfo.REASON_ANR,
+        )
+
+        private fun loadRuntime(context: Context): SystemMaml? {
             runCatching { SystemMaml(context.classLoader, context.applicationContext) }.getOrNull()?.let { return it }
             if (BuildConfig.FLAVOR != "system") return null
             val flags = PackageManager.ApplicationInfoFlags.of(0x00200000L) // MATCH_FACTORY_ONLY
@@ -599,11 +618,13 @@ internal fun SystemMamlWidget(
             scale, radiusPx, preview, clockRevision, revision, config.locales) {
             var host by remember { mutableStateOf<SystemMaml.Host?>(null) }
             var loading by remember { mutableStateOf(true) }
-            LaunchedEffect(Unit) {
+            val engine = context.home.mamlRuntime
+            LaunchedEffect(engine) {
+                loading = true
                 var loaded: SystemMaml.Host? = null
                 try {
                     withContext(loaderDispatcher) {
-                        loaded = context.home.maml?.prepare(context, item, pixels, scale)
+                        loaded = engine.value?.prepare(context, item, pixels, scale)
                     }
                     val ready = loaded ?: return@LaunchedEffect
                     if (ready.photos.isEmpty()) {
