@@ -62,6 +62,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
@@ -547,6 +550,16 @@ private fun ComponentActivity.OverviewContent(
             )
         }
         val grid = if (vertical || pad != null) rememberLazyGridState() else null
+        // Only consumed scroll moves the thumbnail. Include flings, exclude overscroll.
+        val gridCards = if (grid == null) cards else cards.nestedScroll(remember(host) {
+            object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    val preview = host.drag ?: return Offset.Zero
+                    if (host.inline && !preview.fromHome) preview.gridOffset += consumed
+                    return Offset.Zero
+                }
+            }
+        })
         val trial = home.trial
         if (grid != null && trial != null) {
             // A new drag can take over a fling without ending the scroll scene.
@@ -572,7 +585,7 @@ private fun ComponentActivity.OverviewContent(
         if (pad != null && grid != null) {
             val cardWidth = with(density) { pad.cardWidth.toDp() }
             LazyHorizontalGrid(
-                rows = GridCells.Fixed(pad.rows), modifier = cards, state = grid, reverseLayout = true,
+                rows = GridCells.Fixed(pad.rows), modifier = gridCards, state = grid, reverseLayout = true,
                 userScrollEnabled = visible && !cleaning,
                 contentPadding = with(density) {
                     PaddingValues(start = pad.start.toDp(), end = pad.end.toDp(),
@@ -599,7 +612,7 @@ private fun ComponentActivity.OverviewContent(
             // Advance the next row to the short card's bottom. The other lanes
             // reserve that inset above each card, restoring the normal row stride.
             val rowGap = with(density) { (layout.rowGap - inset).toDp() }
-            LazyVerticalGrid(GridCells.Fixed(columns), modifier = cards, state = grid,
+            LazyVerticalGrid(GridCells.Fixed(columns), modifier = gridCards, state = grid,
                 userScrollEnabled = visible && !cleaning,
                 contentPadding = PaddingValues(
                     start = edge,
@@ -1086,6 +1099,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         val image = Modifier.fillMaxWidth().height(height).onPlaced { coordinatesRef[0] = it }.then(shadow).graphicsLayer {
             alpha = when {
                 home.transitions.motion.openingTask == task.id -> 0f
+                running && motion.drag?.gridWindowMoving == true -> 0f
                 iosCard && running -> (((motion.drag?.settling ?: 1f) - .92f) * 12.5f).coerceIn(0f, 1f)
                 else -> 1f
             }

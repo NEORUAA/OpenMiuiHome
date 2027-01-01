@@ -29,6 +29,7 @@ import com.miui.home.HomeHaptics
 import android.view.SurfaceControl
 import android.view.View
 import android.view.animation.LinearInterpolator
+import androidx.compose.ui.geometry.Offset
 import com.miui.home.BuildConfig
 import com.miui.home.home
 import com.miui.home.model.isLauncherTablet
@@ -1352,10 +1353,25 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     target()
                 } else end
                 val base = spring.travel(t, source, destination, speed)
-                val pose = if (home && status == null) anchor?.translated(base, rotation = rotation) ?: base else base
-                if (goal == Destination.OVERVIEW) overviewDrag?.settling = spring.overviewSettle(t, settleVelocity)
-                else if (t < .095f) overviewDrag?.retreat(1f - t / .095f)
+                val preview = overviewDrag?.takeIf { goal == Destination.OVERVIEW }
+                val offset = preview?.gridOffset ?: Offset.Zero
+                val scrolling = offset != Offset.Zero
+                if (preview != null) {
+                    preview.settling = spring.overviewSettle(t, settleVelocity)
+                    if (scrolling && preview.settling >= 1f) {
+                        finishGridEntry(preview)
+                        return@addUpdateListener
+                    }
+                    preview.gridWindowMoving = scrolling
+                } else if (t < .095f) overviewDrag?.retreat(1f - t / .095f)
                 else clearPreview()
+                // Apply grid travel after the spring so the live leash and the snapshot
+                // move by the same distance even at the start of the transition.
+                val pose = when {
+                    home && status == null -> anchor?.translated(base, rotation = rotation) ?: base
+                    scrolling -> base.copy(x = base.x + offset.x, y = base.y + offset.y)
+                    else -> base
+                }
                 apply(pose, spring.shade(t, motionSource))
             }
             animator.addListener(object : AnimatorListenerAdapter() {
@@ -1375,6 +1391,18 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             })
             animator.start()
             if (!released) main.postDelayed(timeout, animator.duration + 500)
+        }
+
+        private fun finishGridEntry(preview: OverviewDrag) {
+            stopAnimator()
+            preview.settling = 1f
+            preview.gridWindowMoving = false
+            // Retire the leash in the same frame that draws the scrolling thumbnail.
+            val tx = SurfaceControl.Transaction()
+            split?.hide(tx) ?: leash?.takeIf { it.isValid }?.let { tx.setAlpha(it, 0f) }
+            applyOnDraw(tx) {
+                if (overviewDrag === preview && destination == Destination.OVERVIEW) complete(Destination.OVERVIEW)
+            }
         }
 
         private fun runSurfaceAnimation(

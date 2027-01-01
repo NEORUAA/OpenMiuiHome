@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import com.miui.home.HomeApplication
 import com.miui.home.model.Preference
 import com.miui.home.model.isLauncherTablet
@@ -62,6 +63,8 @@ internal class OverviewDrag(
     var prepareCards by mutableStateOf(false)
         private set
     var settling by mutableFloatStateOf(0f)
+    var gridOffset = Offset.Zero
+    var gridWindowMoving by mutableStateOf(false)
     var taskCount = initialTasks?.size ?: 0
 
     private var heldAt = -1L
