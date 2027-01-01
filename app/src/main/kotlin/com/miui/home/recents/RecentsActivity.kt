@@ -12,7 +12,6 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RuntimeShader
 import android.graphics.Shader
-import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -35,6 +34,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -359,6 +359,10 @@ private fun ComponentActivity.OverviewContent(
             tasks = repository.tasks(source)
         }
     }
+    fun details(entry: RecentTask) {
+        carouselAnimation.value?.cancel()
+        if (!repository.showDetails(entry)) home.toast(R.string.not_available)
+    }
     BackHandler(enabled = visible) {
         val running = tasks?.firstOrNull { it.contains(source) }
         if (running == null) onFinish() else open(running)
@@ -514,7 +518,7 @@ private fun ComponentActivity.OverviewContent(
             val cardHeight = with(density) { previewHeight.toDp() }
             TaskCard(repository, entry, index, locked, entry.blurred(blurred), cardHeight,
                 if (selected?.task?.id == entry.id) cleaningModifier.graphicsLayer { alpha = 0f } else cleaningModifier,
-                { open(entry, it) }, {
+                { open(entry, it) }, ::details, {
                     focusTask = null
                     selected = it
                 }, { dismiss(entry) },
@@ -752,10 +756,7 @@ private fun ComponentActivity.OverviewContent(
                     TaskAction.WINDOW -> {
                         if (repository.windowed(task)) onFinish() else home.toast(R.string.not_available)
                     }
-                    TaskAction.INFO -> {
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${task.packageName}"))
-                        if (!runCatching { startActivity(intent) }.isSuccess) home.toast(R.string.not_available)
-                    }
+                    TaskAction.INFO -> details(task)
                 }
             }
         }
@@ -764,7 +765,8 @@ private fun ComponentActivity.OverviewContent(
 
 @Composable
 private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentTask, index: Int, locked: Boolean, blurred: Boolean, height: Dp, modifier: Modifier,
-    open: (Rect) -> Unit, options: (SelectedTask) -> Unit, dismiss: suspend () -> Boolean, lock: () -> Unit,
+    open: (Rect) -> Unit, details: (RecentTask) -> Unit, options: (SelectedTask) -> Unit,
+    dismiss: suspend () -> Boolean, lock: () -> Unit,
     depth: () -> Float, layout: RecentLayout, corners: TaskCorners, interactive: Boolean,
     unsupported: Boolean, lifts: MutableMap<Int, Float>?, durationScale: Float,
     neighborHeaderAlpha: () -> Float, onDragProgress: (Int, Float) -> Unit, onLeaving: (Boolean) -> Unit) {
@@ -1009,7 +1011,12 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             tablet -> 5.dp
             else -> 6.dp
         }
-        Row(Modifier.height(headerHeight).padding(start = leading, top = if (iosDeck) headerBottom else 0.dp,
+        fun Modifier.detailsClick(entry: RecentTask): Modifier {
+            if (!interactive || leaving || tracking) return this
+            return clickable(interactionSource = null, indication = null) { details(entry) }
+        }
+        val header = if (task.panes.isEmpty()) Modifier.detailsClick(task) else Modifier
+        Row(header.height(headerHeight).padding(start = leading, top = if (iosDeck) headerBottom else 0.dp,
             bottom = headerBottom).graphicsLayer {
             compositingStrategy = CompositingStrategy.ModulateAlpha
             if (iosCard) {
@@ -1025,7 +1032,9 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         }, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(iconGap)) {
             if (task.panes.isEmpty()) TaskHeaderIcon(task, depth, iconSize, iosCard)
-            else for (pane in task.panes) key(pane.task.id) { TaskHeaderIcon(pane.task, depth, iconSize, iosCard) }
+            else for (pane in task.panes) key(pane.task.id) {
+                Box(Modifier.detailsClick(pane.task)) { TaskHeaderIcon(pane.task, depth, iconSize, iosCard) }
+            }
             val fade = Modifier.graphicsLayer { alpha = layout.titleAlpha(depth(), index) }
             if (task.panes.isEmpty()) Text(
                 task.title,

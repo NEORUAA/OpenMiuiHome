@@ -507,6 +507,14 @@ class TaskRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun showDetails(task: RecentTask): Boolean {
+        if (context.home.trial != null) return false
+        val user = UserHandle.getUserHandleForUid(task.userId * 100000)
+        return runCatching {
+            requireNotNull(launcher).startAppDetailsActivity(task.component, user, null, null)
+        }.isSuccess
+    }
+
     internal suspend fun clearAll(plan: OneKeyClean, selectingSplit: Boolean) {
         if (plan.taskIds.isEmpty() || manager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) return
         // Policy 1 can enumerate all system tasks, even when given a subset of IDs.
