@@ -215,11 +215,18 @@ internal fun IosDesktopGlass(
 ) {
     val shapeBlock = remember(shape) { { shape } }
     val expandedBlock = remember(expanded) { { expanded } }
+    // Fixed shapes (especially every edit badge) can share the same renderer.
+    // Keep the highlight outside the backdrop so it still draws over the contents.
+    val highlights = LocalArtworkHighlights.current
+    val highlight = remember(shape, highlights) {
+        Modifier.drawGlassHighlight(shape, iosClearEdge, highlights)
+    }
     IosDesktopGlass(
-        modifier = modifier,
+        modifier = modifier.then(highlight),
         shape = shapeBlock,
         kind = kind,
         expanded = expandedBlock,
+        dynamicHighlight = false,
         luminance = luminance,
         contentAlignment = contentAlignment,
         clipForeground = clipForeground,
@@ -236,6 +243,7 @@ internal fun IosDesktopGlass(
     shape: () -> Shape,
     kind: IosGlass,
     expanded: () -> Float,
+    dynamicHighlight: Boolean = true,
     luminance: BackdropLuminance? = null,
     contentAlignment: Alignment = Alignment.Center,
     clipForeground: Boolean = true,
@@ -247,7 +255,7 @@ internal fun IosDesktopGlass(
     val dark = GlasmioTheme.colors.isDark
     val appWindow = LocalAppWindow.current
     val faceBuffer = remember { ColorMatrix() }
-    val layer = remember(backdrop, shape, kind, dark, expanded, luminance, appWindow, clipForeground, preblurred) {
+    val layer = remember(backdrop, shape, kind, dark, expanded, dynamicHighlight, luminance, appWindow, clipForeground, preblurred) {
         Modifier.drawBackdrop(
             backdrop = backdrop,
             luminanceState = luminance,
@@ -269,7 +277,7 @@ internal fun IosDesktopGlass(
                 )
             },
             shadow = null,
-            highlight = { iosClearEdge },
+            highlight = if (dynamicHighlight) ({ iosClearEdge }) else null,
             clipForeground = clipForeground,
         )
     }
