@@ -72,6 +72,8 @@ import com.miui.home.ui.tabletWidgetScale
 import com.miui.home.recents.backPull
 import com.miui.home.recents.predictiveBackProgress
 import com.miui.home.recents.shouldCommitBack
+import com.miui.home.recents.BackMotionHistory
+import com.miui.home.recents.BackRelease
 import com.miui.home.widget.MamlExpression
 import com.miui.home.widget.MamlSize
 import com.miui.home.widget.WidgetRetry
@@ -1583,6 +1585,25 @@ class WorkspaceTest {
         assertFalse(shouldCommitBack(145f, 3.25f, 160))
         assertTrue(shouldCommitBack(145f, 3.25f, 60))
         assertTrue(shouldCommitBack(180f, 3.25f, 400))
+        val back = BackMotionHistory()
+        back.reset(0)
+        back.add(156, 380f)
+        back.add(180, 438f)
+        back.add(236, 243f)
+        assertFalse(shouldCommitBack(243f, 3.25f, 236, back.velocity()))
+        back.add(340, 243f)
+        assertTrue(shouldCommitBack(243f, 3.25f, 340, back.velocity()))
+        assertFalse(shouldCommitBack(95f, 3.25f, 60, 1.67f))
+        assertTrue(shouldCommitBack(120f, 3.25f, 50, 2.27f))
+        back.reset(0)
+        back.add(500, 368f)
+        assertEquals(BackRelease.SIDEBAR, back.sidebarRelease(368f, 3.25f, split = true))
+        back.add(558, 508f)
+        assertEquals(BackRelease.BACK, back.sidebarRelease(508f, 3.25f, split = true))
+        back.add(638, 278f)
+        assertEquals(BackRelease.SIDEBAR, back.sidebarRelease(278f, 3.25f, split = false))
+        back.add(657, 233f)
+        assertEquals(BackRelease.CANCEL, back.sidebarRelease(233f, 3.25f, split = false))
         assertEquals(0f, predictiveBackProgress(-15f, 1200f), .0001f)
         assertEquals(.2f, predictiveBackProgress(240f, 1200f), .0001f)
         assertEquals(.25f, predictiveBackProgress(728f, 2912f), .0001f)
@@ -1908,10 +1929,11 @@ class WorkspaceTest {
         assertTrue(com.miui.home.recents.shouldAttachEdgeStubs(gestureNavigation = false, hasEdgeHold = true))
         assertFalse(com.miui.home.recents.shouldAttachEdgeStubs(gestureNavigation = false, hasEdgeHold = false))
 
-        assertFalse(com.miui.home.recents.edgeStubHidden(false, 0L, emptySet()))
-        assertTrue(com.miui.home.recents.edgeStubHidden(true, 0L, emptySet()))
-        assertTrue(com.miui.home.recents.edgeStubHidden(false, 64L, emptySet()))
-        assertTrue(com.miui.home.recents.edgeStubHidden(false, 0L, setOf("ime")))
+        for (flags in listOf(0L, 4L, 2048L, 1L shl 60, 1L shl 61)) {
+            assertFalse(com.miui.home.recents.edgeStubHidden(flags, emptySet()))
+            assertTrue(com.miui.home.recents.edgeStubHidden(flags or 64L, emptySet()))
+            assertTrue(com.miui.home.recents.edgeStubHidden(flags, setOf("ime")))
+        }
 
         // Standard portrait phone (1224x2912, density=3.25, statusBar=110): 21 dp wide, 2*sb .. h-29dp.
         val phonePortrait = com.miui.home.recents.edgeStubLayout(1224, 2912, 3.25f, 110)!!

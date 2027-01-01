@@ -183,8 +183,9 @@ internal class IntentBallState {
 internal fun shouldAttachEdgeStubs(gestureNavigation: Boolean, hasEdgeHold: Boolean): Boolean =
     gestureNavigation || hasEdgeHold
 
-internal fun edgeStubHidden(shadeVisible: Boolean, flags: Long, coveringWindows: Set<String>): Boolean =
-    shadeVisible || flags and 73L != 0L || coveringWindows.isNotEmpty()
+// SystemUI owns bottom swipes while expanded, but remains a back destination.
+internal fun edgeStubHidden(flags: Long, coveringWindows: Set<String>): Boolean =
+    flags and 73L != 0L || coveringWindows.isNotEmpty()
 
 // Matches stock HyperOS 4 (8.01.03.1675) GestureTouchableRegion::update_region_inner:
 // - Width: 24 dp on foldables, 21 dp on standard phones and tablets.
@@ -333,6 +334,8 @@ class NavigationGestures(
     private var pilfered = false
     private var sideEdge = SideEdge.NONE
     private var sideFromStub = false
+    private var sideFromShade = false
+    private val backMotion = BackMotionHistory()
     private var sideDownX = 0f
     private var sideDownY = 0f
     private var sideLastX = 0f
@@ -344,6 +347,7 @@ class NavigationGestures(
     private var sideShortcutActive = false
     private var sidebarEligible = false
     private var sidebarSplit = false
+    private var sidebarSeparated = false
     private var splitAnchorX = 0f
     private var splitAnchorY = 0f
     private var holdZoneEnteredAt = 0L
@@ -570,17 +574,18 @@ class NavigationGestures(
         if (gestureNavigation && !attachMonitor()) attachBottomFallback()
         syncEdgeStubs()
         gestureSettings = service.home.scope.launch(Dispatchers.Main.immediate) {
+            if (edgeStubsAttached) launch { feedback.loadArtwork() }
             launch {
                 service.home.systemUiFlags.map(::systemShadeVisible).distinctUntilChanged().collect { expanded ->
                     // While a system panel is open, its window needs the entire
                     // bottom stream, including DOWN, to track dismissal.
                     syncDelayRegion(expanded)
                     syncEdgeStubVisibility()
+                    if (sideEdge != SideEdge.NONE && expanded != sideFromShade) resetSideEdge()
                     if (expanded) {
                         service.home.appDock?.close()
                         switcher.cancel()
                         reset()
-                        resetSideEdge()
                     }
                 }
             }
@@ -797,7 +802,7 @@ class NavigationGestures(
             foldable = foldableDevice,
             tablet = tablet,
         ) ?: return
-        val hidden = edgeStubHidden(shadeVisible, flags, service.home.coveringWindows.value)
+        val hidden = edgeStubHidden(flags, service.home.coveringWindows.value)
         val visibility = if (hidden) View.GONE else View.VISIBLE
 
         fun ensureStub(existing: View?, right: Boolean): View? {
@@ -831,7 +836,7 @@ class NavigationGestures(
     }
 
     private fun syncEdgeStubVisibility() {
-        val hidden = edgeStubHidden(shadeVisible, flags, service.home.coveringWindows.value)
+        val hidden = edgeStubHidden(flags, service.home.coveringWindows.value)
         val visibility = if (hidden) View.GONE else View.VISIBLE
         leftStub?.takeIf { it.visibility != visibility }?.visibility = visibility
         rightStub?.takeIf { it.visibility != visibility }?.visibility = visibility
@@ -899,18 +904,11 @@ class NavigationGestures(
         val layout = edgeStubLayout(displayWidth, displayHeight, density, statusBarHeightPx(), foldableDevice, tablet)
             ?: return SideEdge.NONE
         if (y < layout.top || y >= layout.top + layout.height) return SideEdge.NONE
-        val candidate = when {
+        return when {
             x < layout.width -> SideEdge.LEFT
             x > displayWidth - layout.width -> SideEdge.RIGHT
             else -> SideEdge.NONE
         }
-        if (candidate == SideEdge.NONE || shadeVisible || keys.isKeyguardLocked || flags and 73L != 0L) {
-            return SideEdge.NONE
-        }
-        if (exclusions.contains(x, y) || appOwnsGesture() || service.home.coveringWindows.value.isNotEmpty()) {
-            return SideEdge.NONE
-        }
-        return candidate
     }
 
     private fun takePointers(): Boolean {
@@ -951,22 +949,27 @@ class NavigationGestures(
             resetSideEdge(immediateFeedback = true)
             val downId = if (fromStub) GestureDelayRegion.eventId(event) else null
             if (downId != null && downId == sideRedirectedId) return false
-            val disabled = service.home.gestureLesson != null || shadeVisible || keys.isKeyguardLocked ||
-                flags and 73L != 0L || service.home.coveringWindows.value.isNotEmpty() ||
+            val panel = shadeVisible
+            val disabled = keys.isKeyguardLocked || edgeStubHidden(flags, service.home.coveringWindows.value) ||
                 !shouldAttachEdgeStubs(gestureNavigation, hasEdgeHold)
-            if (disabled || exclusions.contains(x, y) || appOwnsGesture()) {
+            // Never let the app underneath the panel claim its predictive back stream.
+            val blocked = if (panel) !gestureNavigation else
+                service.home.gestureLesson != null || exclusions.contains(x, y) || appOwnsGesture()
+            if (disabled || blocked) {
                 if (fromStub) redirectSideEvent(downId)
                 return false
             }
             service.home.appDock?.hide()
             switcher.resetHistory()
             if (switcher.tracking) switcher.cancel()
-            if (gestureNavigation && service.home.backHook.acceptEdgeDown(event, fromRight)) {
+            if (!panel && gestureNavigation && service.home.backHook.acceptEdgeDown(event, fromRight)) {
                 if (fromStub) redirectSideEvent(downId)
                 return false
             }
             sideEdge = if (fromRight) SideEdge.RIGHT else SideEdge.LEFT
             sideFromStub = fromStub
+            sideFromShade = panel
+            backMotion.reset(event.eventTime, y)
             sideDownX = x
             sideDownY = y
             sideLastX = x
@@ -976,7 +979,7 @@ class NavigationGestures(
             return fromStub
         }
         if (sideEdge == SideEdge.NONE) return false
-        if (shadeVisible || event.pointerCount != 1 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        if (shadeVisible != sideFromShade || event.pointerCount != 1 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
             // MiInputDispatcher already penetrates GESTURE_LEFT/RIGHT natively on ACTION_CANCEL
             // (vertical drag, 150 ms stationary timeout) and multi-finger/UP release; only redirect
             // explicitly if the stub itself aborts before MiInputDispatcher has penetrated.
@@ -995,6 +998,16 @@ class NavigationGestures(
         val dx = x - sideDownX
         val up = sideDownY - y
         val inward = if (sideEdge == SideEdge.RIGHT) -dx else dx
+
+        if (gestureNavigation) {
+            val direction = if (fromRight) -1f else 1f
+            for (i in 0 until event.historySize) {
+                val rawX = event.getHistoricalX(i) + (x - event.x)
+                backMotion.add(event.getHistoricalEventTime(i), (rawX - sideDownX) * direction,
+                    event.getHistoricalY(i) + (y - event.y))
+            }
+            backMotion.add(event.eventTime, inward, y)
+        }
 
         // Fallback InputMonitor path in three-button navigation: observe passively until hold fires.
         if (!gestureNavigation && !sideFromStub) {
@@ -1074,7 +1087,12 @@ class NavigationGestures(
                 resetSideEdge()
                 return true
             }
-            if (sidebarSplit) {
+            val release = when {
+                sidebarSeparated -> backMotion.sidebarRelease(inward, density, sidebarSplit)
+                shouldCommitBack(inward, density, event.eventTime - event.downTime, backMotion.velocity()) -> BackRelease.BACK
+                else -> BackRelease.CANCEL
+            }
+            if (release == BackRelease.SIDEBAR) {
                 backNavigation?.finish(false)
                 val (anchor, radius) = feedback.projectedSidebarBounds(displayWidth, displayHeight)
                 val session = feedbackSession
@@ -1097,8 +1115,7 @@ class NavigationGestures(
                 return true
             }
             if (gestureNavigation) {
-                val elapsed = event.eventTime - event.downTime
-                val invoke = shouldCommitBack(inward, density, elapsed)
+                val invoke = release == BackRelease.BACK
                 backNavigation?.move(x, y, invoke)
                 if (invoke) back()
             }
@@ -1210,6 +1227,7 @@ class NavigationGestures(
                 sideCommitted = true
             }
             sidebarSplit = true
+            sidebarSeparated = true
             splitAnchorX = sideLastX
             splitAnchorY = sideLastY
             if (gestureNavigation) backNavigation?.move(sideDownX, sideDownY, false)
@@ -1682,10 +1700,12 @@ class NavigationGestures(
         val wasCommitted = sideCommitted
         sidebarEligible = false
         sidebarSplit = false
+        sidebarSeparated = false
         sideShortcutActive = false
         sideCommitted = false
         sideEdge = SideEdge.NONE
         sideFromStub = false
+        sideFromShade = false
         if (wasActive) {
             backNavigation?.finish(false)
             if (!keepFeedback && feedback.parent != null) {
@@ -1754,7 +1774,7 @@ class NavigationGestures(
     }
 
     private fun back() {
-        if (sidebar.hide(back = true)) {
+        if (!sideFromShade && sidebar.hide(back = true)) {
             backNavigation?.finish(false)
             return
         }
