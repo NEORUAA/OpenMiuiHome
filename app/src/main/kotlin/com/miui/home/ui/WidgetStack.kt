@@ -285,6 +285,11 @@ private class StackSwipe(
     private var animation: Job? = null
     private var liftingTo: Long? = null
 
+    fun dispose() {
+        animation?.cancel()
+        collapse?.cancel()
+    }
+
     private fun scheduleCollapse() {
         collapse?.cancel()
         collapse = scope.launch {
@@ -384,6 +389,7 @@ internal fun WidgetStack(
     val swipe = remember(stack.id, ids) {
         StackSwipe(ids, front.id, scope) { id -> ui.home.edit { it.selectStackWidget(stack.id, id) } }
     }
+    DisposableEffect(swipe) { onDispose { swipe.dispose() } }
     val cardWidth = width.value * ui.geometry.density
     val cardHeight = height.value * ui.geometry.density
     val unit = ui.geometry.unit

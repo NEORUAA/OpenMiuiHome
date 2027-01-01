@@ -58,6 +58,7 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
     private var flyIn by mutableStateOf<IosUnlockProjection?>(null)
     private var remaining by mutableFloatStateOf(0f)
     private var animator: ValueAnimator? = null
+    private var finishingTouch = false
     private val expirePause = Runnable { if (state == State.PAUSE_WAIT) state = State.IDLE }
     private val expireResume = Runnable { if (state == State.RESUME_WAIT) reset() }
 
@@ -100,7 +101,9 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
             geometry?.ios != metrics.ios
         geometry = metrics
         page = screenId
-        if ((!normal || changed) && (state != State.IDLE || animator != null)) reset()
+        if (changed || !normal && state != State.IDLE) {
+            if (state != State.IDLE || animator != null) reset()
+        } else if (!normal && animator != null) interrupt()
     }
 
     fun onPause() {
@@ -178,10 +181,11 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
         unlockScene?.close()
         unlockScene = MotionScene.Unlock.start()
         animator = animation
-        animation.duration = flight?.durationMillis ?: camera?.durationMillis ?: 250L
+        val duration = flight?.durationMillis ?: camera?.durationMillis ?: 250L
+        animation.duration = duration
         animation.interpolator = LinearInterpolator()
         animation.addUpdateListener {
-            val seconds = it.currentPlayTime / 1000f
+            val seconds = it.animatedFraction * duration / 1000f
             if (flight != null) flight.update(seconds)
             else remaining = camera?.remaining(seconds)
                 ?: (.5 + .5 * cos(PI * it.animatedFraction)).toFloat()
@@ -209,7 +213,20 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
     }
 
     fun interrupt() {
-        if (animator != null || state != State.IDLE) reset()
+        val active = animator
+        if (active == null) {
+            if (state != State.IDLE) reset()
+            return
+        }
+        if (finishingTouch) return
+        // Compress the remaining projection into the press, keeping the exact
+        // displayed frame at DOWN. A second pointer must not restart the tail.
+        val progress = active.animatedFraction
+        val remainingMs = active.duration * (1f - progress)
+        if (remainingMs <= 120f) return
+        finishingTouch = true
+        active.duration = (120f / (1f - progress)).toLong()
+        active.setCurrentFraction(progress)
     }
 
     private fun reset() {
@@ -220,6 +237,7 @@ internal class UserPresentAnimation(private val launcher: Launcher) : DisplayMan
         state = State.IDLE
         val previous = animator
         animator = null
+        finishingTouch = false
         previous?.cancel()
         projection = null
         flyIn = null
