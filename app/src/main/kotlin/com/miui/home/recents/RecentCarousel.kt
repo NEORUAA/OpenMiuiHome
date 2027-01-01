@@ -161,7 +161,10 @@ internal fun RecentCarousel(
         }
     }
     var previousIds by remember(layout, initialPage) { mutableStateOf(ids) }
-    LaunchedEffect(lastPage, ids, fillSpring) {
+    DisposableEffect(scroll, origin) {
+        onDispose { if (anchored) animation?.cancel() }
+    }
+    LaunchedEffect(lastPage, ids, fillSpring, origin) {
         if (layout.iosDeck && ids.size < previousIds.size) {
             animation?.cancel()
             val removed = previousIds.indexOfFirst { it !in ids }
@@ -189,7 +192,7 @@ internal fun RecentCarousel(
             }
         }
         val area = Modifier.fillMaxSize()
-        val gestures = if (!interactive || swipe != null) area else area.pointerInput(layout, lastPage, rtl) {
+        val gestures = if (!interactive || swipe != null) area else area.pointerInput(layout, lastPage, rtl, origin) {
             fun position(x: Float) = if (rtl) layout.width - x else x
             fun settle(velocity: Float, travel: Float) {
                 val fling = RecentFling(layout, page, velocity, lastPage, travel)

@@ -135,6 +135,8 @@ internal class OverviewMotion(private val app: HomeApplication) {
     private var pullScene: AutoCloseable? = null
     internal var taskRevision by mutableIntStateOf(0)
         private set
+    var entryGeneration by mutableIntStateOf(0)
+        private set
 
     fun tasksChanged() { taskRevision++ }
 
@@ -261,6 +263,7 @@ internal class OverviewMotion(private val app: HomeApplication) {
     }
 
     fun show(source: OverviewDrag? = null) {
+        if (!inline) entryGeneration++
         deckHome = null
         val pull = drag?.takeIf { source == null && it.fromHome }
         val startPull = if (pull != null) homePull else 0f

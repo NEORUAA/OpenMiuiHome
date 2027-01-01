@@ -302,6 +302,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         private var flight: SurfaceAnimation? = null
         private var genie: IosGenieTransition? = null
         private var preCapturedTaskId = -1
+        private var captureGeneration = 0
         @Volatile private var preCapturedBitmap: android.graphics.Bitmap? = null
         private var rotatingIcon: IconSurface? = null
         private val pendingIcons = mutableListOf<IconSurface>()
@@ -387,8 +388,13 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
 
         fun takeCards() {
             if (released || finishing || destination != Destination.OVERVIEW) return
-            stopAnimator()
-            complete(Destination.OVERVIEW)
+            val preview = overviewDrag
+            if (preview != null) {
+                finishOverviewEntry(preview)
+            } else {
+                stopAnimator()
+                complete(Destination.OVERVIEW)
+            }
         }
 
         fun reopenCard(id: Int = taskId): Boolean {
@@ -471,7 +477,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     else {
                         val frame = inherited ?: WindowSample(WindowPose.frame(RectF(screen), corners, 1f), 1f)
                         frame.pose.writeBounds(current)
-                        history.record(frame.pose, frame.blur)
+                        history.accept(frame)
                         destination = Destination.HOME
                         settle()
                     }
@@ -645,7 +651,9 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val target = lastTarget ?: return false
             val frame = genie?.currentSample() ?: history.snapshot() ?: return false
             val tx = SurfaceControl.Transaction()
-            val compositor = flight != null || genie != null
+            // SF reports unadjusted coordinates. Genie and local samples already
+            // include the page translation, which the workspace will apply again.
+            val compositor = flight != null
             stopAnimator(tx)
             // Freeze now. Waiting until the UI draw to stop SF would advance
             // the old window past the frame handed to the workspace.
@@ -1105,8 +1113,9 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val insideCell = px >= rect.left - side * .18f && px <= rect.right + side * .18f &&
                 py >= rect.top - side * .2f && py <= rect.bottom + side * .4f
             val pose = (genie?.currentSample() ?: history.current)?.pose?.let { rotation?.toHome(it) ?: it }
-            val movingIcon = pose != null && pose.alpha < .35f && pose.width <= side * 2.2f &&
-                kotlin.math.abs(px - pose.x) < pose.width * .5f && kotlin.math.abs(py - pose.y) < pose.height * .5f
+            val local = if (flight != null) pose else pose?.let { target.translated(it, inverse = true) }
+            val movingIcon = local != null && local.alpha < .35f && local.width <= side * 2.2f &&
+                kotlin.math.abs(px - local.x) < local.width * .5f && kotlin.math.abs(py - local.y) < local.height * .5f
             return target.takeIf { insideCell || movingIcon }
         }
 
@@ -1142,9 +1151,10 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             if (id < 0 || id == preCapturedTaskId) return
             clearPreCapture()
             preCapturedTaskId = id
+            val capture = captureGeneration
             IosGenieTransition.preCapture(window, screen, id) { bmp ->
                 main.post {
-                    if (released || id != preCapturedTaskId) {
+                    if (released || id != preCapturedTaskId || capture != captureGeneration) {
                         if (bmp != null && !bmp.isRecycled) try { bmp.recycle() } catch (_: Throwable) {}
                     } else {
                         preCapturedBitmap = bmp
@@ -1162,6 +1172,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         }
 
         private fun clearPreCapture() {
+            captureGeneration++
             preCapturedTaskId = -1
             val old = preCapturedBitmap
             preCapturedBitmap = null
@@ -1202,7 +1213,9 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 app.transitions.returning = this
                 if (overviewDrag?.neighborOpacity == 0f) clearPreview()
             }
-            if (!remote || inherited != null) {
+            // move() consumes the inherited frame before UP. A remote launch
+            // taken over by the finger still owes Shell the final gesture state.
+            if (!remote || following != null || inherited != null) {
                 when (goal) {
                     Destination.HOME -> bar.change(GestureBar.HOME)
                     Destination.APP -> bar.change(GestureBar.APP)
@@ -1359,7 +1372,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 if (preview != null) {
                     preview.settling = spring.overviewSettle(t, settleVelocity)
                     if (scrolling && preview.settling >= 1f) {
-                        finishGridEntry(preview)
+                        finishOverviewEntry(preview)
                         return@addUpdateListener
                     }
                     preview.gridWindowMoving = scrolling
@@ -1393,11 +1406,12 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             if (!released) main.postDelayed(timeout, animator.duration + 500)
         }
 
-        private fun finishGridEntry(preview: OverviewDrag) {
+        private fun finishOverviewEntry(preview: OverviewDrag) {
+            if (finishAnimation == null) return
             stopAnimator()
             preview.settling = 1f
             preview.gridWindowMoving = false
-            // Retire the leash in the same frame that draws the scrolling thumbnail.
+            // Retire the leash in the same frame that draws the interactive thumbnail.
             val tx = SurfaceControl.Transaction()
             split?.hide(tx) ?: leash?.takeIf { it.isValid }?.let { tx.setAlpha(it, 0f) }
             applyOnDraw(tx) {
@@ -1434,7 +1448,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 val id = taskId
                 val opening = goal == Destination.APP
                 val onDone: () -> Unit = {
-                    if (genie != null && motionKey === key) {
+                    if (genie != null && motionKey === key && destination == goal) {
                         if (goal == Destination.HOME) {
                             finishReturn(syncWithWorkspace = true)
                         } else {

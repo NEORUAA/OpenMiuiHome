@@ -87,11 +87,12 @@ internal class QuickSwitch(private val service: Service, private val swipe: Swip
     var tracking = false
         private set
 
-    val inFlight get() = animator != null || tracking
+    val inFlight get() = animator != null || tracking || pendingSpeed != null
 
     fun begin(x: Float, dx: Float, displayWidth: Int) {
-        if (animator != null && deck != null) {
+        if (pendingSpeed != null || animator != null && deck != null) {
             stopAnimator()
+            pendingSpeed = null
             tracking = true
             base = position
             move(dx)
@@ -111,7 +112,7 @@ internal class QuickSwitch(private val service: Service, private val swipe: Swip
         lookup = scope.launch(Dispatchers.Main.immediate) {
             val recent = runCatching { withTimeoutOrNull(650) { repository.tasks() } }.getOrNull().orEmpty()
             ensureActive()
-            if (!tracking) return@launch
+            if (!tracking && pendingSpeed == null) return@launch
             val ids = recent.map { it.id }
             history.begin(ids, fromHome, SystemClock.uptimeMillis())
             val cards = recent.associateBy { history.offset(it.id) }
@@ -149,6 +150,8 @@ internal class QuickSwitch(private val service: Service, private val swipe: Swip
         }
         destination += step
         val speed = (velocity / width).coerceIn(-8f, 8f)
+        // A second DOWN may regrab the preview before the binder query returns.
+        tracking = false
         if (lookup?.isActive == true) pendingSpeed = speed else settle(speed)
     }
 

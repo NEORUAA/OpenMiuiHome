@@ -120,6 +120,7 @@ import com.miui.home.theme.ios.iosDeckDismisses
 import com.miui.home.theme.ios.iosDeckHeaderOpacity
 import com.miui.home.theme.ios.iosDeckPagingSpring
 import com.miui.home.theme.ios.iosRubberBand
+import com.miui.home.theme.ios.iosRubberBandTravel
 import com.miui.home.theme.ios.IOS_DECK_HEADER_SNAPSHOT_GAP_DP
 import com.miui.home.theme.ios.IOS_DECK_KILL_STIFFNESS
 import com.miui.home.theme.ios.IOS_DECK_SHADOW_ALPHA
@@ -142,6 +143,7 @@ import com.miui.home.theme.ios.IOS_SWITCHER_DIMMING_ALPHA
 import com.miui.home.theme.ios.LocalIosAppearance
 import com.miui.home.ui.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -280,6 +282,9 @@ private fun ComponentActivity.OverviewContent(
     DisposableEffect(repository) { onDispose { repository.release() } }
     val host = home.overviewMotion
     val embedded = this is Launcher
+    val visit = if (embedded) host.entryGeneration else generation
+    val currentVisit by rememberUpdatedState(visit)
+    fun ownsOverview() = if (embedded) host.inline && host.entryGeneration == visit else currentVisit == visit
     val tablet = remember(home) { home.isLauncherTablet() }
     val splitStage = if (tablet) home.splitScreen.homeStage.collectAsStateWithLifecycle().value else null
     val visible = !embedded || host.inline
@@ -289,10 +294,10 @@ private fun ComponentActivity.OverviewContent(
     if (hideStatus) SuppressStatusBarIcons()
     val catalog by home.catalog.collectAsStateWithLifecycle()
     var tasks by remember { mutableStateOf(drag?.initialTasks) }
-    var leaving by remember { mutableStateOf(emptySet<Int>()) }
-    var cleaning by remember { mutableStateOf(false) }
+    var leaving by remember(visit) { mutableStateOf(emptySet<Int>()) }
+    var cleaning by remember(visit) { mutableStateOf(false) }
     var draggedCard by remember { mutableStateOf<Pair<Int, Float>?>(null) }
-    val cleanProgress = remember { Animatable(0f) }
+    val cleanProgress = remember(visit) { Animatable(0f) }
     var selected by remember { mutableStateOf<SelectedTask?>(null) }
     var focusTask by remember { mutableStateOf<Int?>(null) }
     val carouselAnimation = remember { mutableStateOf<Job?>(null) }
@@ -324,6 +329,7 @@ private fun ComponentActivity.OverviewContent(
         }
         val remaining = if (!removed && task.panes.isNotEmpty()) repository.tasks(source)
             else tasks.orEmpty().filterNot { removed && it.id == task.id }
+        if (!ownsOverview()) return removed
         if (!removed) home.toast(R.string.task_remove_failed)
         tasks = remaining
         if (tablet && removed) host.tasksChanged()
@@ -524,7 +530,7 @@ private fun ComponentActivity.OverviewContent(
                 { open(entry, it) }, ::details, {
                     focusTask = null
                     selected = it
-                }, { dismiss(entry) },
+                }, scope, { dismiss(entry) },
                 { protect(entry) }, depth, layout, corners, visible && !cleaning,
                 splitStage != null && !entry.dockable, lifts, durationScale, neighborFade, onDragProgress) { departing ->
                 leaving = if (departing) leaving + entry.id else leaving - entry.id
@@ -691,9 +697,10 @@ private fun ComponentActivity.OverviewContent(
                                     spring(.87f, 540f / (durationScale * durationScale)),
                                 )
                                 cleanup.await()
-                                if (embedded && !host.inline) return@launch
+                                if (!ownsOverview()) return@launch
                                 // The service queues cleanup and may retain protected or visible tasks.
                                 val remaining = repository.tasks(source)
+                                if (!ownsOverview()) return@launch
                                 tasks = remaining
                                 if (tablet) host.tasksChanged()
                                 // dismissAllTaskViews resumes only the original, still-visible task.
@@ -779,7 +786,7 @@ private fun ComponentActivity.OverviewContent(
 @Composable
 private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentTask, index: Int, locked: Boolean, blurred: Boolean, height: Dp, modifier: Modifier,
     open: (Rect) -> Unit, details: (RecentTask) -> Unit, options: (SelectedTask) -> Unit,
-    dismiss: suspend () -> Boolean, lock: () -> Unit,
+    overviewScope: CoroutineScope, dismiss: suspend () -> Boolean, lock: () -> Unit,
     depth: () -> Float, layout: RecentLayout, corners: TaskCorners, interactive: Boolean,
     unsupported: Boolean, lifts: MutableMap<Int, Float>?, durationScale: Float,
     neighborHeaderAlpha: () -> Float, onDragProgress: (Int, Float) -> Unit, onLeaving: (Boolean) -> Unit) {
@@ -874,7 +881,8 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         leaving = true
         tracking = false
         if (!iosDeck) onLeaving(true)
-        scope.launch {
+        // Scrolling a departing cell out of the lazy grid must not cancel its dismissal.
+        overviewScope.launch {
             val scene = MotionScene.DismissTask.start()
             var removed = false
             try {
@@ -950,7 +958,12 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         } else detectVerticalDragGestures(
             onDragStart = {
                 startDrag()
-                rawOffset = displacement
+                rawOffset = when {
+                    !iosCard -> displacement
+                    displacement > 0f -> iosRubberBandTravel(displacement, layout.cardHeight)
+                    locked -> -iosRubberBandTravel(-displacement, layout.cardHeight)
+                    else -> displacement
+                }
                 lastMove = SystemClock.uptimeMillis()
             },
             onDragCancel = { restore() },

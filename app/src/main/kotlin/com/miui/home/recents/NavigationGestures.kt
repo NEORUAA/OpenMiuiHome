@@ -1505,7 +1505,12 @@ class NavigationGestures(
             val vertical = up > 12 * density && up > abs(dx)
             if (edge == Edge.BOTTOM && vertical && !trackingSwipe && deckSwipe == null && flags and 4L == 0L) {
                 val host = service.home.overviewMotion
-                if (host.inline) deckSwipe = host.beginDeckHome?.invoke(downX)
+                // The deck remains composed behind an expanding task. Give the
+                // live window the first chance to reverse its launch.
+                val transitions = service.home.transitions
+                if (host.inline && !transitions.launching && transitions.pendingLaunch == null) {
+                    deckSwipe = host.beginDeckHome?.invoke(downX)
+                }
             }
             deckSwipe?.let { gesture ->
                 gesture.move(dx, up)

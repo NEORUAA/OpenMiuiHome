@@ -261,15 +261,20 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
         if (active) {
             val clamped = amount.coerceIn(0f, 1f)
             backHookPreview = clamped
-            if (driver == null) scale = 1f - .15f * clamped
+            if (driver == null) {
+                val depth = if (app?.state?.value?.iosHome == true) .12f else .15f
+                scale = 1f - depth * clamped
+            }
             backHookHandler.postDelayed(backHookPreviewTimeout, BACK_HOOK_PREVIEW_TIMEOUT_MS)
             return
         }
         val previous = backHookPreview
         backHookPreview = 0f
         if (previous > 0f && driver == null) {
-            scene = WorkspaceSpring(previous, false)
+            scene = WorkspaceSpring(previous, false, ios = app?.state?.value?.iosHome == true)
             scene.aim(away = false)
+            sceneBlur = previous
+            speed = app?.state?.value?.durationScale ?: 1f
             frameTime = System.nanoTime()
             driver = settleFrames
             Choreographer.getInstance().postFrameCallback(settleFrames)
@@ -384,7 +389,7 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
             layer.pose = next
             returning.history.record(next, sceneBlur)
         }
-        animation.doOnEnd { clear(token) }
+        animation.doOnEnd { if (layer.returning === returning) finishReturn(token) }
         animation.start()
     }
 
