@@ -479,6 +479,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                         frame.pose.writeBounds(current)
                         history.accept(frame)
                         destination = Destination.HOME
+                        if (inherited == null) app.wallpaperMotion.beginGesture()
                         settle()
                     }
                 } else {
@@ -996,6 +997,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             if (following == null) {
                 following = inherited ?: WindowSample(WindowPose.frame(RectF(screen), corners, 1f), 1f)
                 inherited = null
+                if (!remote) app.wallpaperMotion.beginGesture()
                 val first = requireNotNull(following)
                 app.transitions.motion.begin(motionKey, first, true, app.state.value?.durationScale ?: 1f,
                     ios = iosHome, scenario = MotionScene.Gesture)
@@ -1005,7 +1007,9 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 frameTime = now
                 choreographer.postFrameCallback(dragFrame)
             }
-            app.wallpaperMotion.animateTo(WallpaperMotion.APP + .4f * (fraction * 2f).coerceAtMost(1f), following = true)
+            if (iosHome) {
+                app.wallpaperMotion.animateTo(WallpaperMotion.APP + .4f * (fraction * 2f).coerceAtMost(1f), following = true)
+            }
         }
 
         private val choreographer = Choreographer.getInstance()

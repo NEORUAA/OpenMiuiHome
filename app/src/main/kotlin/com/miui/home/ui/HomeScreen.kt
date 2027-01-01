@@ -252,6 +252,12 @@ private fun WorkspaceSurface(
             ui.home.trial?.stage("overview.${ui.home.overviewMotion.inline}")
         }
     }
+    if (activity.primary && folder != null) {
+        DisposableEffect(ui.home) {
+            ui.home.wallpaperMotion.folder(true)
+            onDispose { ui.home.wallpaperMotion.folder(false) }
+        }
+    }
     var presentedFolder by remember { mutableStateOf<Item?>(null) }
     val folderMotion = remember(metrics.ios) { FolderMotion(ios = metrics.ios) }
     LaunchedEffect(folder?.id, folderMotion) {
@@ -707,21 +713,33 @@ private fun WorkspaceSurface(
     // animations only own the additional blur above this resting level.
     val restingBlur = if (activity.primary && wallpaperState.blurred) 76f / metrics.density else 0f
     var nativeBlur by remember { mutableStateOf(sceneBlurSupported) }
-    val sceneBlur = !metrics.ios && nativeBlur && activity.primary && overlay?.active != true && wallpaper != null &&
-        !ui.home.wallpaperMotion.scrolling
-    val folderFilter = sceneBlur && showingFolder != null && !metrics.ios
+    val sceneBlur = !metrics.ios && nativeBlur && activity.primary && overlay?.active != true &&
+        LocalWorkspaceMaterial.current.enabled && !ui.home.wallpaperMotion.keyguardOwnsWallpaper
+    if (sceneBlur && ui.home.trial == null) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            val enabled = passWallpaperThrough(view, true)
+            if (!enabled) nativeBlur = false
+            onDispose { if (enabled) passWallpaperThrough(view, false) }
+        }
+    }
+    val folderFilter = sceneBlur && showingFolder != null
+    val drawerFilter = sceneBlur && automatic && !state.laptop && ui.panel != Panel.SEARCH
     val folderFallback = { if (folderFilter) 0f else folderMotion.backdrop }
     val wallpaperRadius = {
         val menu = if (ui.menuAnchor != null) (if (metrics.ios) 0f else 18f) else 46f
         val folderBlur = (if (metrics.ios) 9f else 60f) * folderFallback()
-        val overlayBlur = maxOf(folderBlur, (if (metrics.ios) stackRadius else 60f) * stackBlur(), menu * menuEffect(),
+        val menuProgress = if (drawerFilter) menuBlur else menuEffect()
+        val overlayBlur = maxOf(folderBlur, (if (metrics.ios) stackRadius else 60f) * stackBlur(), menu * menuProgress,
             30f * libraryProgress, 30f * (spotlight?.blur ?: 0f))
         val transition = when {
             sceneBlur -> 0f
             metrics.ios -> iosBackdropRadius()
             else -> 42f * backgroundBlur()
         }
-        maxOf(restingBlur, overlayBlur, transition)
+        val requested = maxOf(overlayBlur, transition)
+        // At rest the wallpaper service already renders its own effect.
+        if (requested > 0f || BuildConfig.FLAVOR != "system") maxOf(restingBlur, requested) else 0f
     }
     val covered = if (metrics.ios && iosWallpaper != null) {
         val radius by rememberUpdatedState(wallpaperRadius)
@@ -744,10 +762,10 @@ private fun WorkspaceSurface(
                 1f + .05f * maxOf(libraryProgress, spotlight?.blur ?: 0f)
             })
         } else if (wallpaperLayer != null && !ui.home.wallpaperMotion.scrolling) {
-            WallpaperSample(wallpaperLayer, wallpaperRadius, { folderFilter && folderMotion.backdrop > 0f }) {
+            WallpaperSample(wallpaperLayer, wallpaperRadius, { ui.home.wallpaperMotion.pivotY }) {
                 ui.home.wallpaperMotion.scale
             }
-        } else if (restingBlur > 0f || blur || stackPanel != null) {
+        } else if (blur || stackPanel != null) {
             WallpaperBlurLayer(0.dp, Modifier.fillMaxSize(), wallpaperRadius)
         }
     }
@@ -848,7 +866,8 @@ private fun WorkspaceSurface(
         scaleX = if (fixedBackdrop) 1f else sceneScale()
         scaleY = scaleX
     }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
-        Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.13f * zoom.shade)) })
+        val editDim = if (!metrics.ios && LocalWorkspaceMaterial.current.glass) .20f else .13f
+        Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(editDim * zoom.shade)) })
         val folderOpacity = { 1f - .10f * folderMotion.backdrop }
         val modalActive = if (metrics.ios) remember(showingFolder, stackPanel, showingSearch) {
             derivedStateOf { showingFolder != null || stackPanel != null || showingSearch }
@@ -988,7 +1007,7 @@ private fun WorkspaceSurface(
         }
         if (showingFolder != null) {
             if (folderFilter) {
-                SceneBlurLayer(Modifier.fillMaxSize(), { folderMotion.backdrop }, SceneFilter.Folder, metrics.unit) {
+                SceneBlurLayer(Modifier.fillMaxSize(), { folderMotion.backdrop }, SceneFilter.FolderAndDrawer, metrics.unit) {
                     nativeBlur = false
                 }
             } else if (!metrics.ios) FolderShade(folderMotion)
@@ -1041,6 +1060,11 @@ private fun WorkspaceSurface(
             LaptopApps(ui, state, catalog, metrics, now, weather)
             if (!externalDock) Hotseat(ui, state, catalog, metrics, null)
         } else if (activeDrawer || prepared) {
+            if (drawerFilter && activeDrawer) {
+                SceneBlurLayer(Modifier.fillMaxSize(), { ui.drawerProgress }, SceneFilter.FolderAndDrawer, metrics.unit) {
+                    nativeBlur = false
+                }
+            }
             val semantics = if (activeDrawer) Modifier else Modifier.clearAndSetSemantics {}
             Box(Modifier.fillMaxSize().then(semantics).graphicsLayer {
                 val progress = if (search) 1f else ui.drawerProgress
@@ -1048,7 +1072,7 @@ private fun WorkspaceSurface(
                 translationY = (1f - progress) * size.height
                 setHomeBlur(19f * menuBlur)
             }) {
-                AppDrawer(ui, state, catalog, search)
+                AppDrawer(ui, state, catalog, search, drawerFilter)
             }
         }
         if (spotlight != null && showingSearch) {

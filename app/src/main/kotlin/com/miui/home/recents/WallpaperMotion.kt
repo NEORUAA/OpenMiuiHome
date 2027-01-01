@@ -3,6 +3,7 @@ package com.miui.home.recents
 import android.app.KeyguardManager
 import android.app.WallpaperManager
 import android.database.ContentObserver
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -16,6 +17,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.miui.home.BuildConfig
 import com.miui.home.HomeApplication
+import com.miui.home.theme.ios.IOS_WALLPAPER_SCALE_DAMPING
+import com.miui.home.theme.ios.IOS_WALLPAPER_SCALE_RESPONSE
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,14 +30,25 @@ import kotlinx.coroutines.launch
 internal fun wallpaperZoom(base: Float, position: Float): Float =
     if (base == 1f) position else (6f - base * (6f - position)).coerceIn(0f, 1f)
 
+internal fun wallpaperPivotY(fullScreenAod: Boolean, alwaysOn: Boolean) =
+    if (fullScreenAod && alwaysOn) .4f else .5f
+
+internal fun wallpaperTarget(base: Float, target: Float, ios: Boolean): Float = base * when {
+    ios -> if (target == WallpaperMotion.OVERVIEW) 1.1f else 1f
+    target == WallpaperMotion.APP -> 1.14f
+    target == WallpaperMotion.OVERVIEW -> 1.06f
+    else -> 1f
+}
+
 class WallpaperMotion(private val app: HomeApplication) {
     private data class Frame(val zoom: Float? = HOME, val scroll: Boolean = false, val x: Float = 0f, val step: Float = 0f)
-    private var baseScale by mutableFloatStateOf(1f)
+    private var baseScale = 1f
+    private var commands = false
+    private var lastTarget: Float? = null
+    private var scene = HOME
+    internal var pivotY by mutableFloatStateOf(.5f)
+        private set
 
-    // The full-screen AOD wallpaper is already scaled around the keyguard pivot.
-    // A centered preview cannot replace that surface, even at the same scale.
-    internal val systemBackdrop: Boolean
-        get() = keyguardOwnsWallpaper || baseScale > 1f && zoomMethod != null && app.trial == null
     private val power = app.getSystemService(PowerManager::class.java)!!
     private val keyguard = app.getSystemService(KeyguardManager::class.java)!!
     internal var keyguardOwnsWallpaper by mutableStateOf(false)
@@ -56,8 +70,8 @@ class WallpaperMotion(private val app: HomeApplication) {
         private set
     var scrolling by mutableStateOf(false)
         private set
-    private var moving by mutableStateOf(false)
-    @Volatile private var zoomApplied = false
+    internal var moving by mutableStateOf(false)
+        private set
     private val tick = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (token == null) return
@@ -75,25 +89,35 @@ class WallpaperMotion(private val app: HomeApplication) {
             val edge = maxOf(display.widthPixels, display.heightPixels) * .5f
             if (spring.settled || kotlin.math.abs(next - scale) * edge >= .25f) {
                 scale = next
-                state.update { it.copy(zoom = zoom) }
+                if (!commands && app.trial == null) state.update { it.copy(zoom = zoom) }
             }
             moving = !spring.settled
             if (moving) choreographer.postFrameCallback(this)
         }
     }
     private var token: IBinder? = null
-    // Once zoom is synchronized with the window, the compositor can finish
-    // the slow tail without redrawing the entire workspace for every frame.
-    internal val needsCover get() = moving && (scale > baseScale + .01f || !zoomApplied)
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            val enabled = Settings.Secure.getInt(app.contentResolver, SCROLL, -1) == 1
+            val resolver = app.contentResolver
+            val enabled = Settings.Secure.getInt(resolver, SCROLL, -1) == 1
             scrolling = enabled
-            val base = Settings.Secure.getFloat(app.contentResolver, SCALE_BASE, 1f)
-            baseScale = if (base.isFinite()) base.coerceIn(1f, 1.2f) else 1f
+            pivotY = wallpaperPivotY(
+                Settings.Secure.getInt(resolver, FULL_AOD, -1) == 1,
+                Settings.Secure.getInt(resolver, ALWAYS_ON, -1) == 1,
+            )
+            val base = Settings.Secure.getFloat(resolver, SCALE_BASE, 1f)
+            val supported = Settings.Global.getInt(resolver, ANIMATION_SUPPORTED, 0) == 1
+            val normalized = if (base.isFinite()) base.coerceIn(1f, 1.2f) else 1f
+            val changed = commands != supported || baseScale != normalized
+            commands = supported
+            baseScale = normalized
             val zoom = wallpaperZoom(baseScale, spring.position)
             scale = 1f + (1f - zoom) * .2f
-            state.update { it.copy(scroll = enabled, zoom = if (keyguardOwnsWallpaper) null else zoom) }
+            if (changed && commands && !keyguardOwnsWallpaper) {
+                setScene(scene, immediate = true)
+            }
+            val local = !commands && !keyguardOwnsWallpaper && app.trial == null
+            state.update { it.copy(scroll = enabled, zoom = if (local) zoom else null) }
         }
     }
 
@@ -106,6 +130,9 @@ class WallpaperMotion(private val app: HomeApplication) {
         startFrames()
         app.contentResolver.registerContentObserver(Settings.Secure.getUriFor(SCROLL), false, observer)
         app.contentResolver.registerContentObserver(Settings.Secure.getUriFor(SCALE_BASE), false, observer)
+        app.contentResolver.registerContentObserver(Settings.Secure.getUriFor(FULL_AOD), false, observer)
+        app.contentResolver.registerContentObserver(Settings.Secure.getUriFor(ALWAYS_ON), false, observer)
+        app.contentResolver.registerContentObserver(Settings.Global.getUriFor(ANIMATION_SUPPORTED), false, observer)
         observer.onChange(false)
         updates = app.scope.launch(thread) {
             var last: Frame? = null
@@ -113,11 +140,7 @@ class WallpaperMotion(private val app: HomeApplication) {
                 val previous = last
                 runCatching {
                     if (frame.zoom != null && frame.zoom != previous?.zoom && state.value.zoom != null && power.isInteractive) {
-                        val setter = zoomMethod
-                        if (setter != null) {
-                            setter.invoke(manager, window, frame.zoom)
-                            zoomApplied = true
-                        }
+                        zoomMethod?.invoke(manager, window, frame.zoom)
                     }
                     if (frame.scroll && (previous?.scroll != true || frame.x != previous.x || frame.step != previous.step)) {
                         manager.setWallpaperOffsetSteps(frame.step, 0f)
@@ -125,7 +148,6 @@ class WallpaperMotion(private val app: HomeApplication) {
                     }
                     if (frame.scroll.not() && previous?.scroll == true) manager.clearWallpaperOffsets(window)
                 }.onFailure {
-                    zoomApplied = false
                     Log.d("HomeWallpaper", "Wallpaper window detached")
                 }
                 last = frame
@@ -139,7 +161,9 @@ class WallpaperMotion(private val app: HomeApplication) {
         moving = false
         updates?.cancel()
         updates = null
-        zoomApplied = false
+        commands = false
+        lastTarget = null
+        scene = HOME
         app.contentResolver.unregisterContentObserver(observer)
         token = null
     }
@@ -149,16 +173,20 @@ class WallpaperMotion(private val app: HomeApplication) {
         state.update { it.copy(step = step, x = (position * step).coerceIn(0f, 1f)) }
     }
 
-    // HyperOS resets every other window's zoom when a caller updates its own.
-    // Cancel locally without sending a final HOME frame over the AOD pivot.
     internal fun handOffToKeyguard() {
         if (keyguardOwnsWallpaper) return
+        // screenOffCancelWallpaperScale cancels the system spring with setTo.
+        // The legacy zoom path must stop without a trailing binder write.
+        setScene(HOME, immediate = true)
         state.update { it.copy(zoom = null) }
         keyguardOwnsWallpaper = true
+        resetSample()
+    }
+
+    private fun resetSample() {
         choreographer.removeFrameCallback(tick)
-        spring.cancelForKeyguard()
+        spring.reset()
         moving = false
-        zoomApplied = false
         scale = baseScale
     }
 
@@ -167,8 +195,67 @@ class WallpaperMotion(private val app: HomeApplication) {
         keyguardOwnsWallpaper = false
     }
 
+    private fun send(action: String, params: Bundle?): Boolean {
+        val window = token ?: return false
+        if (app.trial != null) return false
+        return runCatching {
+            manager.sendWallpaperCommand(window, action, 0, 0, 0, params)
+        }.onFailure { Log.d("HomeWallpaper", "Wallpaper command failed: $action", it) }.isSuccess
+    }
+
+    internal fun folder(open: Boolean) {
+        if (!keyguardOwnsWallpaper) send(if (open) "action_open_folder" else "action_close_folder", null)
+    }
+
+    private fun setScene(target: Float, immediate: Boolean) {
+        if (keyguardOwnsWallpaper || app.trial != null) return
+        scene = target
+        if (!commands) return
+        val settings = app.state.value
+        val ios = settings?.iosHome == true
+        val scaleTo = wallpaperTarget(baseScale, target, ios)
+        if (!immediate && lastTarget == scaleTo) return
+        val params = Bundle().apply {
+            putString("action", if (immediate) "setTo" else "startAnim")
+            putFloat("scale_to", scaleTo)
+            if (!immediate) {
+                val response = when {
+                    ios -> IOS_WALLPAPER_SCALE_RESPONSE.toFloat()
+                    target == HOME -> .7f
+                    else -> .6f
+                }
+                putString("type", "spring_phy")
+                putFloat("damping", if (ios) IOS_WALLPAPER_SCALE_DAMPING.toFloat() else 1.05f)
+                putFloat("response", response * (settings?.durationScale ?: 1f))
+            }
+        }
+        if (send("miui.wallpaper.animation", params)) lastTarget = scaleTo
+        else commands = false
+    }
+
+    internal fun beginGesture() {
+        if (keyguardOwnsWallpaper || app.trial != null) return
+        setScene(APP, immediate = true)
+        if (app.state.value?.iosHome != true) {
+            choreographer.removeFrameCallback(tick)
+            moving = false
+            spring.reset(APP)
+            scale = wallpaperTarget(baseScale, APP, ios = false)
+            if (!commands) state.update { it.copy(zoom = wallpaperZoom(baseScale, APP)) }
+        }
+    }
+
+    internal fun homeHidden() {
+        if (keyguardOwnsWallpaper || app.trial != null) return
+        setScene(HOME, immediate = true)
+        if (commands) resetSample()
+    }
+
     fun animateTo(target: Float, following: Boolean = false) {
         if (keyguardOwnsWallpaper) return
+        if (!following) setScene(target, immediate = false)
+        // WM owns the real surface. The local spring supplies the sampled
+        // backdrop and drives setWallpaperZoomOut only on older systems.
         spring.aim(target, following)
         startFrames()
     }
@@ -181,6 +268,9 @@ class WallpaperMotion(private val app: HomeApplication) {
     }
 
     companion object {
+        private const val FULL_AOD = "full_screen_aod_on"
+        private const val ALWAYS_ON = "doze_always_on"
+        private const val ANIMATION_SUPPORTED = "wallpaper_animation_supported"
         private const val SCALE_BASE = "home_wallpaper_scale_base"
         private const val SCROLL = "pref_key_wallpaper_screen_scrolled_span"
         // HyperOS maps a wallpaper scale to the platform's [0, 1] range as 6 - 5 * scale.

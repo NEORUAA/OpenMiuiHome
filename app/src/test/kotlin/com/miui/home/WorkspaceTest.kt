@@ -20,6 +20,8 @@ import com.miui.home.recents.smallWindowScale
 import com.miui.home.recents.SpringMotion
 import com.miui.home.recents.WallpaperSpring
 import com.miui.home.recents.wallpaperZoom
+import com.miui.home.recents.wallpaperPivotY
+import com.miui.home.recents.wallpaperTarget
 import com.miui.home.recents.WindowCorners
 import com.miui.home.recents.WorkspaceSpring
 import com.miui.home.recents.panelCorners
@@ -851,6 +853,12 @@ class WorkspaceTest {
             }
             return spring
         }
+        assertEquals(.4f, wallpaperPivotY(fullScreenAod = true, alwaysOn = true))
+        assertEquals(.5f, wallpaperPivotY(fullScreenAod = false, alwaysOn = true))
+        assertEquals(.5f, wallpaperPivotY(fullScreenAod = true, alwaysOn = false))
+        assertEquals(1.197f, wallpaperTarget(1.05f, .30f, ios = false), .00001f)
+        assertEquals(1.113f, wallpaperTarget(1.05f, .70f, ios = false), .00001f)
+        assertEquals(1.05f, wallpaperTarget(1.05f, .30f, ios = true))
         assertEquals(.75f, wallpaperZoom(1.05f, 1f), .00001f)
         assertEquals(.3f, wallpaperZoom(1f, .3f))
         assertEquals(0f, wallpaperZoom(1.2f, .3f))
@@ -858,7 +866,7 @@ class WorkspaceTest {
         val fast = replay(120)
         assertEquals(slow.position, fast.position, .0002f)
         assertEquals(slow.velocity, fast.velocity, .0002f)
-        slow.cancelForKeyguard()
+        slow.reset()
         slow.advance(.1f)
         assertTrue(slow.settled)
         assertEquals(1f, slow.position)

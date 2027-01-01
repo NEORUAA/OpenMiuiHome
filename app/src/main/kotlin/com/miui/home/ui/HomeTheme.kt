@@ -34,14 +34,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import kotlin.math.roundToInt
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import com.kyant.capsule.ContinuousCapsule
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.miui.home.home
 import com.miui.home.launcher.SecondaryDisplayLauncher
 import com.miui.home.theme.ios.IosGlassChrome
+import com.miui.home.BuildConfig
 import com.miui.home.theme.ios.IosWallpaperBackdropHost
 import com.miui.home.theme.ios.LocalIosAppearance
 import com.miui.home.widget.WidgetMaterial
@@ -127,8 +125,9 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                     derivedStateOf { homeState.value?.iosHome == true && context !is SecondaryDisplayLauncher }
                 }
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
-                val wallpaperImage = wallpaperSample(fullSize = true)
-                val image = wallpaperImage?.bitmap
+                val wallpaperMotion = context.home.wallpaperMotion
+                val systemBackdrop = BuildConfig.FLAVOR == "system" && trial == null
+                val image = wallpaperSample(fullSize = true)
                 // In iOS mode, IosWallpaperBackdropHost owns the single static wallpaper layer
                 // (`SharedStaticMipPyramid`), eliminating 3x full-screen wallpaper overdraw and
                 // avoiding miuix's full-screen `panel` double-recording of all Glasmio glass layers.
@@ -143,8 +142,9 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                             IosWallpaperBackdropHost(
                                 wallpaperImage = image,
                                 isDark = dark,
-                                wallpaperScale = { context.home.wallpaperMotion.scale },
-                                systemBackdrop = { context.home.wallpaperMotion.systemBackdrop },
+                                wallpaperScale = { wallpaperMotion.scale },
+                                pivotY = { wallpaperMotion.pivotY },
+                                systemBackdrop = { systemBackdrop && !wallpaperMotion.moving },
                             ) {
                                 content()
                             }
@@ -152,25 +152,11 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                             if (sampled != null && image != null) {
                                 Spacer(Modifier.fillMaxSize().layerBackdrop(sampled))
                             }
-                            if (image != null && contrast?.blurred != true && !context.home.wallpaperMotion.systemBackdrop) {
-                                // A static MIUI image can be newer than the system wallpaper surface.
-                                // Keep the same image through the compositor handoff.
-                                val motion = context.home.transitions.motion
-                                val wallpaperMotion = context.home.wallpaperMotion
-                                val overview = context.home.overviewMotion
-                                val cover by remember(motion, wallpaperMotion, overview, wallpaperImage.staticHome) {
-                                    derivedStateOf {
-                                        (wallpaperImage.staticHome && !wallpaperMotion.scrolling) ||
-                                            motion.animating || overview.inline || overview.homePull > 0f || wallpaperMotion.needsCover
-                                    }
-                                }
-                                val coverage by animateFloatAsState(if (cover) 1f else 0f,
-                                    if (cover) snap() else tween(100, 70))
+                            // The production window exposes the system wallpaper. Only
+                            // standalone and fixed benchmark scenes own a static background.
+                            if (!systemBackdrop && image != null && contrast?.blurred != true) {
                                 Spacer(Modifier.fillMaxSize().graphicsLayer {
-                                    // Blur can consume the first frame before the animation
-                                    // coroutine starts. Its wallpaper must already be opaque.
-                                    alpha = if (cover) 1f else coverage
-                                    scaleX = if (alpha > 0f) wallpaperMotion.scale else 1f
+                                    scaleX = wallpaperMotion.scale
                                     scaleY = scaleX
                                 }.drawBehind { drawWallpaper(image) })
                             }

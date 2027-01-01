@@ -77,6 +77,7 @@ private class GlassApi : BlurApi() {
 
 private class SceneBlurApi {
     private val type = RenderNode::class.java
+    val passWindow = type.getMethod("setPassWindowBlurEnabled", java.lang.Boolean.TYPE)
     val backgroundBlur = type.getMethod("setBackgroundBlurMode", Integer.TYPE)
     val viewBlur = type.getMethod("setViewBlurMode", Integer.TYPE)
     val radius = type.getMethod("setBackgroundBlurRadius", Integer.TYPE)
@@ -92,6 +93,11 @@ private val sceneBlurApi by lazy {
 }
 
 internal val sceneBlurSupported get() = sceneBlurApi != null
+
+internal fun passWallpaperThrough(view: View, enabled: Boolean): Boolean = runCatching {
+    View::class.java.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
+        .invoke(view, enabled) == true
+}.getOrDefault(false)
 
 /** Reuse the workspace under the recents filter without freezing its children.
  * RenderNode tracks their invalidations, including live widgets and icon returns.
@@ -120,7 +126,7 @@ internal fun Modifier.sceneSource(enabled: Boolean, reduced: () -> Boolean): Mod
 
 internal enum class SceneFilter(val linear: Int, val lab: Int) {
     Recents(0x6B6B6B, 0x1AB300),
-    Folder(0x828282, 0x1ACC00),
+    FolderAndDrawer(0x828282, 0x1ACC00),
     Workbench(0x828282, 0x1ACC00),
 }
 
@@ -134,7 +140,7 @@ internal fun SceneBlurLayer(
     val node = remember(style) { RenderNode("LauncherBlur") }
     val radius = when (style) {
         SceneFilter.Recents -> 120f
-        SceneFilter.Folder -> 60f * unit
+        SceneFilter.FolderAndDrawer -> 60f * unit
         SceneFilter.Workbench -> 26f * unit
     }
     Spacer(modifier.drawBehind {
@@ -145,6 +151,7 @@ internal fun SceneBlurLayer(
             if (node.setPosition(0, 0, size.width.roundToInt(), size.height.roundToInt()) || !node.hasDisplayList()) {
                 node.beginRecording()
                 node.endRecording()
+                api.passWindow.invoke(node, true)
                 api.backgroundBlur.invoke(node, 1)
                 api.viewBlur.invoke(node, 1)
             }

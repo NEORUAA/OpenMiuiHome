@@ -325,8 +325,8 @@ internal class WallpaperSpring(private val ios: () -> Boolean = { false }) {
     private val iosDragging = SpringMotion(IOS_TRACKING_DAMPING, IOS_TRACKING_RESPONSE)
     private var zoom = SpringValue(1f)
 
-    fun cancelForKeyguard() {
-        zoom = SpringValue(1f)
+    fun reset(position: Float = 1f) {
+        zoom = SpringValue(position)
     }
 
     val position get() = zoom.position

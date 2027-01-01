@@ -388,6 +388,7 @@ internal fun IosWallpaperBackdropHost(
     wallpaperImage: ImageBitmap?,
     isDark: Boolean,
     wallpaperScale: () -> Float,
+    pivotY: () -> Float,
     systemBackdrop: () -> Boolean,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -420,6 +421,8 @@ internal fun IosWallpaperBackdropHost(
                         .graphicsLayer {
                             // The filter already draws this opaque source. Keep it recorded for
                             // the glass and the Assistant without a second full-screen blend.
+                            // The tracking spring can outlive the blur. Release the
+                            // sampled layer only after the final transform matches WM.
                             alpha = if (systemBackdrop() || wallpaper.covered?.value == true) 0f else 1f
                         }
                         .layerBackdrop(backdrop, reuseContent = true)
@@ -429,7 +432,7 @@ internal fun IosWallpaperBackdropHost(
                         Canvas(Modifier.fillMaxSize()) {
                             val s = wallpaperScale()
                             if (s != 1f) {
-                                scale(s, s, center) { drawWallpaper(wallpaperImage) }
+                                scale(s, s, Offset(center.x, size.height * pivotY())) { drawWallpaper(wallpaperImage) }
                             } else {
                                 drawWallpaper(wallpaperImage)
                             }

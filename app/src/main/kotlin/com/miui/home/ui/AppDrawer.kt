@@ -78,14 +78,14 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
-fun AppDrawer(ui: Interactions, state: HomeState, catalog: Catalog, search: Boolean) {
+fun AppDrawer(ui: Interactions, state: HomeState, catalog: Catalog, search: Boolean, filteredBackdrop: Boolean = false) {
     CompositionLocalProvider(LocalDensity provides launcherDensity()) {
-        DrawerContent(ui, state, catalog, search)
+        DrawerContent(ui, state, catalog, search, filteredBackdrop)
     }
 }
 
 @Composable
-private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, search: Boolean) {
+private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, search: Boolean, filteredBackdrop: Boolean) {
     val visible = ui.showingDrawer || search
     val appearance = state.get(Preference.DRAWER_COLOR)
     val automatic = appearance == "system"
@@ -210,7 +210,11 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
     val searchInsets = WindowInsets.navigationBars.union(drawerImeInsets())
     val back = LocalGlassBackdrop.current
     val panel = rememberLayerBackdrop(onDrawUnderlay = { back?.let { drawLayer(it.graphicsLayer) } })
-    val scrim = if (automatic) background.copy(alpha = .18f) else background.copy(alpha = opacity)
+    val scrim = when {
+        filteredBackdrop -> Color.Transparent
+        automatic -> background.copy(alpha = .18f)
+        else -> background.copy(alpha = opacity)
+    }
     val categoryScroll = remember(categories) { mutableMapOf<Int, LazyGridState>() }
     Box(Modifier.fillMaxSize().background(scrim)) {
         // Editing replaces the drawer content over the same blurred wallpaper.

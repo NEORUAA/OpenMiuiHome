@@ -607,6 +607,7 @@ class HomeTransitions(private val app: HomeApplication) {
                     else -> MotionScene.OpenIcon
                 }
                 motion.begin(this, start, opening, speed, fromTask, ios = ios, scenario = scenario)
+                if (!opening && inherited.none { it != null }) app.wallpaperMotion.beginGesture()
                 app.wallpaperMotion.animateTo(if (opening) WallpaperMotion.APP else WallpaperMotion.HOME)
                 for (wall in wallpapers) initial.setVisibility(wall, true).setAlpha(wall, 1f).setLayer(wall, -1)
                 if (home != null) initial.setLayer(home.leash, 1).setVisibility(home.leash, true).setAlpha(home.leash, 1f)

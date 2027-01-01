@@ -214,6 +214,7 @@ open class Launcher : ComponentActivity() {
         if (primary && home.launcherWindow?.get() === window) {
             home.launcherWindow = null
             home.visible.value = false
+            home.wallpaperMotion.homeHidden()
             home.overviewMotion.close(animateWallpaper = false)
         }
         widgets.stop()
