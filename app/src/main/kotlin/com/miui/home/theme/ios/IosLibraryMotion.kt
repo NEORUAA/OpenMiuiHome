@@ -200,6 +200,10 @@ internal class IosLibraryMotion {
 
     suspend fun play(opening: Boolean, first: Int, count: Int, speed: Float) {
         if (wave == null && visible == opening) return
+        val panStart = pan
+        val returning = opening && panStart != 0f
+        if (returning) panSequence++
+        val sequence = panSequence
         val safeSpeed = speed.coerceAtLeast(.01f)
         val transition = IosLibraryWave(opening, first, count, wave, translating = pan != 0f)
         visible = true
@@ -207,8 +211,13 @@ internal class IosLibraryMotion {
         val start = withFrameNanos { it }
         do {
             val elapsed = withFrameNanos { it - start } * 1e-9f / safeSpeed
+            if (wave !== transition) return
             transition.sample(elapsed)
+            if (returning && sequence == panSequence) {
+                pan = panStart * (1f - dockSpring.progress(elapsed))
+            }
         } while (elapsed < transition.duration)
+        if (returning && sequence == panSequence) pan = 0f
         wave = null
         visible = opening
         if (!opening) {
@@ -234,7 +243,7 @@ internal class IosLibraryMotion {
         panSequence++
         // Regrabbing a returning rubber band starts from the current displayed offset.
         val limit = (200f * unit).coerceAtLeast(1f)
-        dragging = if (pan >= 0f) pan else pan / (.55f * (1f + pan / limit)).coerceAtLeast(.0001f)
+        dragging = if (pan >= 0f) pan else -iosRubberBandTravel(-pan, limit)
     }
 
     suspend fun release(velocity: Float, width: Float, unit: Float, dismiss: () -> Unit) {

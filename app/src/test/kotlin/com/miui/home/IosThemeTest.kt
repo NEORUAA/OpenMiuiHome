@@ -39,6 +39,8 @@ import com.miui.home.theme.ios.IosUnlockProjection
 import com.miui.home.theme.ios.iosUnlockResponse
 import com.miui.home.ui.Geometry
 import com.miui.home.theme.ios.genieHostViewportForIcon
+import com.miui.home.theme.ios.GenieBlend
+import com.miui.home.theme.ios.GenieScalar
 import com.miui.home.theme.ios.genieParametersForIcon
 import com.miui.home.theme.ios.iosCloseLayoutResponse
 import com.miui.home.theme.ios.iosClosePositionDamping
@@ -46,6 +48,8 @@ import com.miui.home.theme.ios.iosClosePositionResponse
 import com.miui.home.theme.ios.iosDeckMagnification
 import com.miui.home.theme.ios.iosDeckDimming
 import com.miui.home.theme.ios.iosDeckDismisses
+import com.miui.home.theme.ios.iosRubberBand
+import com.miui.home.theme.ios.iosRubberBandTravel
 import com.miui.home.theme.ios.iosDeckHeaderOpacity
 import com.miui.home.theme.ios.iosDeckTitleAlpha
 import com.miui.home.theme.ios.iosGenieAmountY
@@ -689,6 +693,10 @@ class IosThemeTest {
         assertTrue(iosDeckDismisses(155f, 900f, 676f, .7f))
         assertTrue(iosDeckDismisses(349f, 0f, 676f, .7f))
         assertFalse(iosDeckDismisses(349f, -800f, 676f, .7f))
+        for (travel in listOf(0f, 5f, 120f, 900f)) {
+            val shown = iosRubberBand(travel, 676f)
+            assertEquals(travel, iosRubberBandTravel(shown, 676f), .001f)
+        }
         assertEquals(0f, deck.pageAfterDeckRemoval(deck.pageForIndex(1, 8), 0, 8))
         assertEquals(6f, deck.pageAfterDeckRemoval(7f, 7, 8))
         assertEquals(deck.shift(1f, 0f, deck.depth(1f, 0f, 8)) * .5f,
@@ -956,7 +964,18 @@ class IosThemeTest {
         val win = GenieRect(0.0, 0.0, 1080.0, 2400.0)
         assertEquals(null, genieParametersForIcon(GenieRect(0.0, 0.0, 600.0, 600.0), win))
         assertEquals(null, genieParametersForIcon(GenieRect(0.0, 0.0, 0.0, 100.0), win))
-        val scalar = com.miui.home.theme.ios.GenieScalar(value = 0.0, velocity = 5.0, target = 1.0, response = 0.3)
+        for (from in GenieBlend.entries) {
+            val to = if (from == GenieBlend.Opening) GenieBlend.Closing else GenieBlend.Opening
+            for (step in 0..100) {
+                val alpha = GenieScalar(step / 100.0, 2.0)
+                val shown = from.mix(alpha.value)
+                val next = from.mix(alpha.value + alpha.velocity * .0001)
+                from.handoff(alpha, to)
+                assertEquals(shown, to.mix(alpha.value), 1e-6)
+                if (shown in .01.. .99) assertEquals(next, to.mix(alpha.value + alpha.velocity * .0001), 1e-6)
+            }
+        }
+        val scalar = GenieScalar(value = 0.0, velocity = 5.0, target = 1.0, response = 0.3)
         assertTrue(com.miui.home.theme.ios.advanceGenieScalar(scalar, 0.016, 1.0 + 1e-12))
         assertTrue(scalar.value.isFinite() && scalar.velocity.isFinite())
         val uninitialized = GenieAnimation()

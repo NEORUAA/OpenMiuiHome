@@ -68,6 +68,22 @@ internal class GenieScalar(
     }
 }
 
+internal enum class GenieBlend(private val start: Double, private val span: Double) {
+    Opening(.04, .56),
+    Closing(.14, .42);
+
+    fun mix(alpha: Double) = ((alpha - start) / span).coerceIn(0.0, 1.0)
+
+    // Changing the shader's ramp must preserve both the color and its derivative.
+    fun handoff(alpha: GenieScalar, next: GenieBlend) {
+        if (next == this || alpha.value <= 0.0 || alpha.value >= 1.0) return
+        val amount = mix(alpha.value)
+        if (amount == next.mix(alpha.value) && (amount == 0.0 || amount == 1.0)) return
+        alpha.value = next.start + amount * next.span
+        alpha.velocity = if (amount > 0.0 && amount < 1.0) alpha.velocity * next.span / span else 0.0
+    }
+}
+
 private fun isPositiveFinite(v: Double): Boolean = v.isFinite() && v > 0.0
 
 private fun validateGenieParameters(p: GenieParameters): Boolean {

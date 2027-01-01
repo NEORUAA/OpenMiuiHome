@@ -83,6 +83,7 @@ internal class IosGenieTransition private constructor(
     private val hostW = GenieScalar()
     private val corner = GenieScalar()
     private val appAlpha = GenieScalar()
+    private val blend get() = if (opening) GenieBlend.Opening else GenieBlend.Closing
     private val aspect = windowRect.height / windowRect.width
     private val contour = FloatArray(18)
     private val shaderMesh = FloatArray(36)
@@ -300,13 +301,14 @@ internal class IosGenieTransition private constructor(
     }
 
     private fun scheduleColdStartRefresh(delayMs: Long) {
+        val token = synchronized(lock) { activeToken }
         val task = Runnable {
-            val shouldRefresh = synchronized(lock) { isRunning && !released && opening }
+            val shouldRefresh = synchronized(lock) { isRunning && !released && opening && token == activeToken }
             if (!shouldRefresh || !window.isValid) return@Runnable
             val fresh = captureTaskBitmap(window, screen, taskId = taskId) ?: return@Runnable
             val posted = renderHandler.post {
                 synchronized(lock) {
-                    if (released || !isRunning || !opening) {
+                    if (released || !isRunning || !opening || token != activeToken) {
                         try { if (!fresh.isRecycled) fresh.recycle() } catch (_: Throwable) {}
                         return@post
                     }
@@ -359,6 +361,7 @@ internal class IosGenieTransition private constructor(
             corner.target = genieCornerRatio(endCornerPx, endRect)
             corner.response = response
 
+            blend.handoff(appAlpha, if (opening) GenieBlend.Opening else GenieBlend.Closing)
             appAlpha.target = if (opening) 1.0 else 0.0
             appAlpha.response = if (opening) 0.14 else 0.36
 
@@ -540,11 +543,7 @@ internal class IosGenieTransition private constructor(
         val visH = max(1e-3, (contour[13] - contour[1]).toDouble() * curH)
         val visAspect = (visH / visW).coerceIn(0.1, 10.0)
         val cornerVal = corner.value.coerceIn(0.0, 0.5 * min(1.0, visAspect))
-        val mixAlpha = if (opening) {
-            ((appAlpha.value - 0.04) / 0.56).coerceIn(0.0, 1.0).toFloat()
-        } else {
-            ((appAlpha.value - 0.14) / 0.42).coerceIn(0.0, 1.0).toFloat()
-        }
+        val mixAlpha = blend.mix(appAlpha.value).toFloat()
 
         shader.setFloatUniform("mesh", shaderMesh)
         shader.setFloatUniform("cornerMetric", cornerVal.toFloat(), visAspect.toFloat(), visW.toFloat(), mixAlpha)

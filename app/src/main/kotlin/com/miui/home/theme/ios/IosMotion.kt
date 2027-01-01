@@ -74,6 +74,12 @@ internal fun iosRubberBand(distance: Float, range: Float): Float {
     return range * (1f - 1f / (1f + distance * .55f / range))
 }
 
+/** Recover finger travel before applying resistance to a regrabbed spring. */
+internal fun iosRubberBandTravel(offset: Float, range: Float): Float {
+    if (range <= 0f || offset <= 0f) return 0f
+    return offset / (.55f * (1f - offset / range)).coerceAtLeast(.0001f)
+}
+
 internal fun iosHomeGestureScale(distance: Float): Float = 1f - iosRubberBand(2f * distance.coerceAtLeast(0f), .145f)
 
 internal fun iosGestureCardScale(fraction: Float, fromHome: Boolean): Float {
