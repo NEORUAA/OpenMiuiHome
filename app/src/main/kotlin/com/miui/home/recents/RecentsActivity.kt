@@ -354,7 +354,7 @@ private fun ComponentActivity.OverviewContent(
     }
     fun protect(entry: RecentTask) {
         scope.launch {
-            val result = runCatching { repository.protect(entry, !entry.locked(state)) }.getOrDefault(false)
+            val result = runCatching { repository.protect(entry, !entry.locked(state), tasks.orEmpty()) }.getOrDefault(false)
             if (!result) home.toast(R.string.permission_required)
             tasks = repository.tasks(source)
         }
@@ -482,6 +482,7 @@ private fun ComponentActivity.OverviewContent(
                 else -> draggedCard
             }
         }
+        val sourcePosition = remember(generation, source) { arrayOfNulls<LayoutCoordinates>(1) }
         val drawTask: @Composable (RecentTask, Int, Modifier, () -> Float) -> Unit = { entry, index, modifier, depth ->
             val locked = entry.locked(state)
             val neighborFade = {
@@ -489,7 +490,9 @@ private fun ComponentActivity.OverviewContent(
                 if (active == null || active.first == entry.id) 1f
                 else (1f - active.second * 2f).coerceIn(0f, 1f)
             }
-            val cleaningModifier = if (!cleaning || entry.id !in leaving) modifier else modifier.graphicsLayer {
+            val cleaningModifier = if (entry.contains(source)) {
+                modifier.onPlaced { sourcePosition[0] = it }
+            } else if (!cleaning || entry.id !in leaving) modifier else modifier.graphicsLayer {
                 val t = cleanProgress.value.coerceIn(0f, 1f)
                 if (vertical) {
                     translationY = -t * size.height * .22f
@@ -586,14 +589,17 @@ private fun ComponentActivity.OverviewContent(
             }
         } else if (grid != null) {
             val gap = with(density) { layout.gap.toDp() }
+            val start = layout.gridStart(entries.size)
+            val edge = with(density) { start.toDp() }
+            val columns = if (entries.size == 1) 1 else layout.columns
             // Advance the next row to the short card's bottom. The other lanes
             // reserve that inset above each card, restoring the normal row stride.
             val rowGap = with(density) { (layout.rowGap - inset).toDp() }
-            LazyVerticalGrid(GridCells.Fixed(layout.columns), modifier = cards, state = grid,
+            LazyVerticalGrid(GridCells.Fixed(columns), modifier = cards, state = grid,
                 userScrollEnabled = visible && !cleaning,
                 contentPadding = PaddingValues(
-                    start = gap,
-                    end = gap,
+                    start = edge,
+                    end = edge,
                     top = with(density) { layout.top(entries.size).toDp() },
                     bottom = with(density) { layout.bottom(entries.size).toDp() },
                 ),
@@ -622,7 +628,7 @@ private fun ComponentActivity.OverviewContent(
                         }
                     } else if (drag == null) base else base.graphicsLayer {
                         val column = index % layout.columns
-                        val origin = layout.gap + column * (layout.cardWidth + layout.gap) + layout.cardWidth / 2
+                        val origin = start + column * (layout.cardWidth + layout.gap) + layout.cardWidth / 2
                         val centerX = if (rtl) layout.width - origin else origin
                         val centerY = layout.verticalCenterY(index, entries.size)
                         enterOverview(layout, drag, index, rtl, centerX, centerY)
@@ -648,7 +654,10 @@ private fun ComponentActivity.OverviewContent(
                 if (!cleaning) {
                     home.haptics.play(HomeHaptics.Effect.CLEAR)
                     val plan = OneKeyClean(entries, source, state.entries(Preference.PROTECTED), packageName)
-                    if (plan.targets.isNotEmpty()) {
+                    if (plan.taskIds.isNotEmpty()) {
+                        val sourceVisible = sourcePosition[0]?.takeIf { it.isAttached }?.let {
+                            !it.findRootCoordinates().localBoundingBoxOf(it).isEmpty
+                        } == true
                         val targetIds = plan.targets.mapTo(mutableSetOf()) { it.id }
                         cleaning = true
                         draggedCard = null
@@ -665,11 +674,18 @@ private fun ComponentActivity.OverviewContent(
                                     spring(.87f, 540f / (durationScale * durationScale)),
                                 )
                                 cleanup.await()
+                                if (embedded && !host.inline) return@launch
                                 // The service queues cleanup and may retain protected or visible tasks.
                                 val remaining = repository.tasks(source)
                                 tasks = remaining
                                 if (tablet) host.tasksChanged()
-                                if (remaining.isEmpty()) onFinish()
+                                // dismissAllTaskViews resumes only the original, still-visible task.
+                                val resume = remaining.firstOrNull { it.contains(source) }
+                                if (splitStage == null && sourceVisible && resume != null) {
+                                    open(resume)
+                                } else if (splitStage == null || remaining.isEmpty()) {
+                                    onFinish()
+                                }
                             } finally {
                                 scene.close()
                                 leaving = leaving - targetIds

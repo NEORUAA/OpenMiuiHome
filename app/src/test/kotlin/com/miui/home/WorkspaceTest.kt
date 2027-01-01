@@ -935,6 +935,8 @@ class WorkspaceTest {
     fun legacyWaterfallCropsOnlyTheLeadingPreviewAndAdvancesItsLane() {
         val layout = RecentLayout("vertical", 1080f, 2400f, 3f, legacyWaterfall = true)
         val normal = RecentLayout("vertical", 1080f, 2400f, 3f)
+        assertEquals(layout.width / 2, layout.gridStart(1) + layout.cardWidth / 2, .001f)
+        assertEquals(normal.gap, layout.gridStart(2), .001f)
         val short = (layout.cardHeight * .73f).toInt().toFloat()
         val cut = layout.cardHeight - short
         assertEquals(short, layout.previewHeight(0, 2), .001f)

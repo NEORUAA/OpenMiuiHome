@@ -669,6 +669,7 @@ internal class RecentLayout(
     }
 
     val gap = (width - columns * cardWidth) / (columns + 1)
+    fun gridStart(count: Int) = if (count == 1) (width - cardWidth) / 2f else gap
     val rowGap = if (wide || landscape) header * .6f else header
     fun bottom(count: Int): Float {
         if (count <= columns) return 0f

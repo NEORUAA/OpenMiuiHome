@@ -36,6 +36,8 @@ data class RecentPane(val task: RecentTask, val bounds: Rect)
 
 internal class TaskPreview(val bitmap: Bitmap, val rotation: Int?)
 
+private fun taskLockKey(pkg: String, user: Int) = if (user == 0) pkg else "$pkg@$user"
+
 data class RecentTask(
     val id: Int,
     val component: ComponentName,
@@ -48,7 +50,7 @@ data class RecentTask(
     val dockable: Boolean = true,
 ) {
     val packageName get() = component.packageName
-    val lockKey get() = if (userId == 0) packageName else "$packageName@$userId"
+    val lockKey get() = taskLockKey(packageName, userId)
     fun contains(taskId: Int?) = id == taskId || panes.any { it.task.id == taskId }
     fun locked(state: HomeState): Boolean {
         val keys = state.entries(Preference.PROTECTED)
@@ -122,6 +124,40 @@ internal object RecentCardPolicy {
     }
 }
 
+// lockOrUnlockApp updates the selected card. Existing sibling cards retain their
+// own state, while newly loaded tasks inherit the package lock from ProcessManager.
+private object SiblingLocks {
+    private data class Override(val key: String, val owner: Int, val locked: Boolean)
+    private val overrides = mutableMapOf<Int, Override>()
+
+    @Synchronized
+    fun update(task: RecentTask, enabled: Boolean, cards: List<RecentTask>) {
+        overrides.remove(task.id)
+        for (card in cards) {
+            if (card.id == task.id || card.lockKey != task.lockKey || card.panes.isNotEmpty()) continue
+            if (card.systemLocked == enabled) overrides.remove(card.id)
+            else overrides[card.id] = Override(task.lockKey, task.id, card.systemLocked)
+        }
+    }
+
+    @Synchronized
+    fun retain(groups: List<RecentGroup>) {
+        if (overrides.isEmpty()) return
+        val ids = groups.flatMapTo(mutableSetOf()) { group -> group.tasks.map { it.recentId } }
+        overrides.entries.removeAll { (id, value) -> id !in ids || value.owner !in ids }
+    }
+
+    @Synchronized
+    fun locked(id: Int, key: String, packageLocked: Boolean): Boolean {
+        val override = overrides[id] ?: return packageLocked
+        if (override.key != key || override.locked == packageLocked) {
+            overrides.remove(id)
+            return packageLocked
+        }
+        return override.locked
+    }
+}
+
 internal class OneKeyClean(
     cards: List<RecentTask>,
     sourceId: Int?,
@@ -130,6 +166,7 @@ internal class OneKeyClean(
 ) {
     private val keepPackages = linkedSetOf(launcher)
     private val keepIds = linkedSetOf<Int>()
+    val taskIds = linkedSetOf<Int>()
     val removeIds = linkedSetOf<Int>()
     val targets = mutableListOf<RecentTask>()
 
@@ -138,6 +175,7 @@ internal class OneKeyClean(
         protectedKeys.mapTo(keepPackages) { it.substringBefore('@') }
         for (card in cards) {
             val tasks = if (card.panes.isEmpty()) listOf(card) else card.panes.map { it.task }
+            tasks.mapTo(taskIds) { it.id }
             if (card.contains(sourceId) || tasks.any { it.systemLocked || it.lockKey in protectedKeys }) {
                 for (task in tasks) {
                     keepIds.add(task.id)
@@ -152,18 +190,19 @@ internal class OneKeyClean(
     }
 
     fun config(): Any {
-        require(removeIds.isNotEmpty() && removeIds.all { it >= 0 })
+        require(taskIds.isNotEmpty() && taskIds.all { it >= 0 })
         val type = Class.forName("miui.process.ProcessConfig")
         val config = type.getConstructor(Integer.TYPE).newInstance(1)
         type.getMethod("setRemoveTaskNeeded", java.lang.Boolean.TYPE).invoke(config, true)
-        type.getMethod("setRemovingTaskIdList", List::class.java).invoke(config, ArrayList(removeIds))
         type.getMethod("setWhiteList", List::class.java).invoke(config, ArrayList(keepPackages))
-        // Older MIUI versions use the package whitelist for both tasks and processes.
-        try {
+        // Native oneKeyClean sends the entire stack, including the protected source task.
+        val requested = try {
             type.getMethod("setWhiteListTaskId", List::class.java).invoke(config, ArrayList(keepIds))
+            taskIds
         } catch (_: NoSuchMethodException) {
-            // Package protection was set above.
+            removeIds
         }
+        type.getMethod("setRemovingTaskIdList", List::class.java).invoke(config, ArrayList(requested))
         return config
     }
 }
@@ -204,10 +243,10 @@ class TaskRepository(private val context: Context) {
         }.getOrDefault(emptySet())
     }
 
-    suspend fun protect(task: RecentTask, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+    suspend fun protect(task: RecentTask, enabled: Boolean, cards: List<RecentTask>): Boolean = withContext(Dispatchers.IO) {
         if (context.home.trial != null) return@withContext false
         if (task.panes.isNotEmpty()) {
-            return@withContext task.panes.distinctBy { it.task.lockKey }.all { protect(it.task, enabled) }
+            return@withContext task.panes.distinctBy { it.task.lockKey }.all { protect(it.task, enabled, cards) }
         }
         val system = processManager
         val synced = system != null && runCatching {
@@ -217,6 +256,7 @@ class TaskRepository(private val context: Context) {
                 .invoke(null, task.packageName, task.userId) == enabled
         }.getOrDefault(false)
         if (!synced && task.systemLocked && !enabled) return@withContext false
+        if (synced) SiblingLocks.update(task, enabled, cards)
         context.home.change { state ->
             val selected = task.lockKey in state.entries(Preference.PROTECTED)
             if (selected != (enabled && !synced)) state.toggleEntry(Preference.PROTECTED, task.lockKey) else state
@@ -238,6 +278,7 @@ class TaskRepository(private val context: Context) {
         val remote = if (privileged) context.home.transitions.gestures?.recentTasks else null
         val shell = ShellRecentTasks.read(remote)
         val recent = shell ?: activityGroups()
+        SiblingLocks.retain(recent)
         val locked = mutableMapOf<Int, Set<String>>()
         fun card(task: TaskInfo, split: Boolean): RecentTask? {
             val base = task.baseIntent
@@ -271,8 +312,10 @@ class TaskRepository(private val context: Context) {
                     val title = pm.getActivityInfo(labelSource, 0).loadLabel(pm)
                     pm.getUserBadgedLabel(title, handle).toString().takeIf { it.isNotBlank() }
                 }.getOrNull() ?: app?.title ?: info?.loadLabel(context.packageManager)?.toString() ?: pkg
+            val packageLocked = pkg in locked.getOrPut(user) { systemLocks(user) }
+            val cardLocked = SiblingLocks.locked(task.recentId, taskLockKey(pkg, user), packageLocked)
             return RecentTask(task.recentId, component, label, app, user,
-                pkg in locked.getOrPut(user) { systemLocks(user) }, task.topActivity ?: component,
+                cardLocked, task.topActivity ?: component,
                 dockable = supportsSplit?.getBoolean(task) != false)
         }
         val tasks = recent.mapNotNull { group ->
@@ -465,10 +508,10 @@ class TaskRepository(private val context: Context) {
     }
 
     internal suspend fun clearAll(plan: OneKeyClean, selectingSplit: Boolean) {
-        if (plan.targets.isEmpty() || manager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) return
+        if (plan.taskIds.isEmpty() || manager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) return
         // Policy 1 can enumerate all system tasks, even when given a subset of IDs.
         val system = processManager
-        if (context.home.trial == null && !selectingSplit && system != null && plan.removeIds.all { it >= 0 }) {
+        if (context.home.trial == null && !selectingSplit && system != null && plan.taskIds.all { it >= 0 }) {
             val accepted = runCatching {
                 val config = plan.config()
                 system.getMethod("kill", config.javaClass).invoke(null, config) == true
@@ -488,7 +531,9 @@ class TaskRepository(private val context: Context) {
 
     fun dismiss(task: RecentTask, clearAll: Boolean = false): Boolean {
         context.home.trial?.let { return !it.liveTasks && it.dismiss(task.id) }
-        if (task.locked(context.home.load()) || task.packageName in systemLocks(task.userId)) return false
+        if (task.locked(context.home.load())) return false
+        val packageLocked = task.packageName in systemLocks(task.userId)
+        if (SiblingLocks.locked(task.id, task.lockKey, packageLocked)) return false
         if (task.panes.isNotEmpty()) return task.panes.all { dismiss(it.task, clearAll) }
         if (task.id < 0) {
             val key = task.app?.key?.key ?: return false

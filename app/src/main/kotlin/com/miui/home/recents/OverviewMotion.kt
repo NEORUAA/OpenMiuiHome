@@ -108,7 +108,7 @@ internal class OverviewDrag(
         val offset = layout.shift(0f, page, depth, taskCount)
         val x = when {
             layout.pad != null -> layout.pad.left(0)
-            layout.vertical -> layout.gap
+            layout.vertical -> layout.gridStart(taskCount)
             else -> (layout.width - width) / 2 + offset
         }
         val y = when {
