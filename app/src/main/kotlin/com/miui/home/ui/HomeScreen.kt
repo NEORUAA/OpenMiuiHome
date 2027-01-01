@@ -872,6 +872,8 @@ private fun WorkspaceSurface(
             scaleX = overlayScale * folderScale * stackScale * if (fixedBackdrop) sceneScale() else 1f
             scaleY = scaleX
         }) {
+            val effect = if (metrics.ios) "slide" else ui.previewEffect ?: state.get(Preference.EFFECT)
+            val sliding = effect == "slide"
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize().then(resize).then(editBoundary).then(fling.observe()).then(
@@ -884,7 +886,9 @@ private fun WorkspaceSurface(
                 ),
                 userScrollEnabled = !routePageDrag && !ui.inModal && !presentingLibrary && ui.draggingId == null && ui.resizing == null &&
                     folder == null && overlay?.active != true,
-                beyondViewportPageCount = 1,
+                // Retain the last neighbor across reversals without creating
+                // every offscreen widget. Other effects can project outside a page.
+                beyondViewportPageCount = if (sliding) minOf(2, count) else 1,
                 flingBehavior = fling,
                 key = { index ->
                     when {
@@ -894,9 +898,15 @@ private fun WorkspaceSurface(
                     }
                 }
             ) { index ->
+                // The first pixel of a swipe adds a new prefetch page two
+                // screens away. Keep its heavy subtree out of that input frame.
+                if (sliding && !pager.pageReady(index)) {
+                    Spacer(Modifier.fillMaxSize())
+                    return@HorizontalPager
+                }
                 // Keep adjacent pages composed for the first drag frame. A fully hidden page
                 // still incurs HWUI layer work if its glass display lists reach the renderer.
-                val pageContent = if (metrics.ios) remember(pager, index) {
+                val pageContent = if (sliding) remember(pager, index) {
                     val visible = derivedStateOf { abs(pager.currentPage - index + pager.currentPageOffsetFraction) < 1f }
                     Modifier.drawWithContent { if (visible.value) drawContent() }
                 } else Modifier
@@ -915,7 +925,7 @@ private fun WorkspaceSurface(
                         scaleX = zoom.scale * (.95f + .05f * visibility)
                         scaleY = scaleX
                         translationY = zoom.shift
-                    }.pageEffect(pager, index, if (metrics.ios) "slide" else ui.previewEffect ?: state.get(Preference.EFFECT), metrics, direction)
+                    }.pageEffect(pager, index, effect, metrics, direction)
                         .then(pageContent)) {
                         HomePage(ui, state, catalog, id, metrics, now, weather, showingFolder?.id,
                             folderExpansion = if (metrics.ios) ({ folderMotion.plate }) else null)
@@ -1130,6 +1140,20 @@ fun Launcher.isDefaultHome(): Boolean =
     getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_HOME) == true
 
 private fun PagerState.assistantProgress() = (1f - currentPage - currentPageOffsetFraction).coerceIn(0f, 1f)
+
+@Composable
+private fun PagerState.pageReady(index: Int): Boolean {
+    var mounted by remember(this, index) { mutableStateOf(false) }
+    if (mounted) return true
+    val ready by remember(this, index) {
+        derivedStateOf {
+            val distance = abs(currentPage - index + currentPageOffsetFraction)
+            distance < 1f || !isScrollInProgress && distance <= 1f
+        }
+    }
+    if (ready) SideEffect { mounted = true }
+    return ready
+}
 
 private fun Modifier.pageEffect(
     pager: PagerState, page: Int, effect: String, metrics: Geometry, direction: Float,
