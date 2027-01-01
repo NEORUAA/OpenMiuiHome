@@ -11,6 +11,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -34,6 +36,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextStyle
@@ -41,6 +45,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -243,24 +248,42 @@ fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
                             Spacer(Modifier.height(8.dp))
                         }
                         else -> {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(top = 8.dp).height(44.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                if (ui.desktop != null && !state.locked) {
-                                    MenuAction(MiuixIcons.Symbol.Add.toImageVector(), R.string.add_to_home, ink) { ui.addToDesktop(item) }
+                            val actions = buildList {
+                                fun action(label: Int, icon: ImageVector, onClick: () -> Unit) {
+                                    add(MenuAction(label, icon, onClick))
                                 }
-                                if (canEditIcon && entry != null) MenuAction(MiuixIcons.Symbol.Edit.toImageVector(), R.string.edit_icon, ink) {
+                                if (ui.desktop != null && !state.locked) {
+                                    action(R.string.add_to_home, MiuixIcons.Symbol.Add.toImageVector()) { ui.addToDesktop(item) }
+                                }
+                                if (canEditIcon && entry != null) action(R.string.edit_icon, MiuixIcons.Symbol.Edit.toImageVector()) {
                                     ui.menu = null
                                     if (!ui.openIconEditor(item, entry)) ui.customize = item
                                 }
-                                if (entry != null) MenuAction(MiuixIcons.Symbol.Info.toImageVector(), R.string.app_info, ink) {
+                                if (entry != null) action(R.string.app_info, MiuixIcons.Symbol.Info.toImageVector()) {
                                     ui.menu = null
                                     runCatching { apps.details(entry, ui.bounds(item.id)) }.onFailure { ui.home.toast(R.string.not_available) }
                                 }
-                                if (uninstaller) MenuAction(MiuixIcons.Symbol.Delete.toImageVector(), R.string.uninstall, ink) {
+                                if (uninstaller) action(R.string.uninstall, MiuixIcons.Symbol.Delete.toImageVector()) {
                                     ui.menu = null
                                     ui.activity.open(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", entry.packageName, null)))
                                 } else if ((item.type != ItemType.APP || state.drawer) && !state.locked) {
-                                    MenuAction(MiuixIcons.Symbol.Delete.toImageVector(), R.string.remove, ink) { ui.remove(setOf(item.id)) }
+                                    action(R.string.remove, MiuixIcons.Symbol.Delete.toImageVector()) { ui.remove(setOf(item.id)) }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            if (actions.size == 1) {
+                                val action = actions.single()
+                                MenuRow(action.label, action.icon, ink, action.onClick)
+                            } else {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(44.dp)) {
+                                    actions.forEach { action ->
+                                        key(action.label) {
+                                            Box(Modifier.weight(1f).fillMaxHeight().menuPress(ink, action.onClick),
+                                                contentAlignment = Alignment.Center) {
+                                                MenuIcon(action.label, action.icon, ink, stringResource(action.label))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             if (rowCount > 0) {
@@ -288,15 +311,12 @@ fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
                                     if (source != null) ui.externalIcons.add(source)
                                     onDispose { if (source != null) ui.externalIcons.remove(source) }
                                 }
-                                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).onGloballyPositioned {
-                                    source?.bounds = it.boundsInRoot()
-                                }.clickable {
+                                MenuOption(ink, Modifier.onGloballyPositioned { source?.bounds = it.boundsInRoot() }, onClick = {
                                     ui.menu = null
                                     if (fromDrawer) ui.homePressed()
                                     runCatching { apps.launchShortcut(shortcut, ui.bounds(item.id)) }
                                         .onFailure { ui.home.toast(R.string.not_available) }
-                                }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                }) {
                                     if (image != null) Image(image.asImageBitmap(), null, Modifier.size(24.dp))
                                     Text(shortcut.shortLabel.toString(), color = ink, fontSize = 16.sp,
                                         lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -324,13 +344,20 @@ private fun ShortcutPlate(modifier: Modifier, light: Boolean, content: @Composab
     val radius = 24.dp
     val shape = RoundedRectangle(radius)
     val glassShape = remember { GlassShape(radius) }
+    val base = LocalViewConfiguration.current
+    // Keep 44 dp targets out of the divider and the plate's outer padding.
+    val config = remember(base) {
+        object : ViewConfiguration by base {
+            override val minimumTouchTargetSize = DpSize.Zero
+        }
+    }
     Box(modifier.glassShadow(glassShape).clip(shape)) {
         ClassicBlurLayer(Modifier.matchParentSize().edgeStroke(glassShape, menuStroke).smoothMask(shape),
             radius, ClassicBlur.Popup, !light) {
             Glass(Modifier.matchParentSize(), radius, shape, opacity = .77f, light = light,
                 blur = ClassicBlur.Popup.blur, stroke = menuStroke) {}
         }
-        content()
+        CompositionLocalProvider(LocalViewConfiguration provides config) { content() }
     }
 }
 
@@ -366,20 +393,36 @@ private fun StackMenu(ui: Interactions, stack: Item, front: Item, editable: Bool
     }
 }
 
+private class MenuAction(val label: Int, val icon: ImageVector, val onClick: () -> Unit)
+
 @Composable
-internal fun MenuRow(label: Int, icon: ImageVector, ink: Color, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        MenuIcon(label, icon, ink)
-        Text(stringResource(label), color = ink, fontSize = 16.sp, lineHeight = 20.sp,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
+private fun Modifier.menuPress(ink: Color, onClick: () -> Unit): Modifier {
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val fill = if (pressed) ink.copy(alpha = 31f / 255f) else Color.Transparent
+    return clip(RoundedRectangle(16.dp)).background(fill)
+        .clickable(interactionSource = interactions, indication = null, onClick = onClick)
 }
 
 @Composable
-private fun RowScope.MenuAction(icon: ImageVector, description: Int, ink: Color, onClick: () -> Unit) {
-    Box(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        MenuIcon(description, icon, ink, stringResource(description))
+private fun MenuOption(
+    ink: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 44.dp)
+        .then(modifier).menuPress(ink, onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        content = content)
+}
+
+@Composable
+internal fun MenuRow(label: Int, icon: ImageVector, ink: Color, onClick: () -> Unit) {
+    MenuOption(ink, onClick = onClick) {
+        MenuIcon(label, icon, ink)
+        Text(stringResource(label), color = ink, fontSize = 16.sp, lineHeight = 20.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
