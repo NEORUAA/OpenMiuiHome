@@ -459,13 +459,23 @@ class HomeDatabase(private val storage: Context) : SQLiteOpenHelper(storage, "op
         if (before?.preferences != after.preferences || prior?.grid != current.grid ||
             prior.defaultScreen != current.defaultScreen
         ) {
-            delete("options", null, null)
             val values = after.preferences + mapOf(
                 Preference.GRID to current.grid.toString(),
                 DEFAULT_SCREEN to current.defaultScreen.toString()
             )
+            if (before == null) {
+                delete("options", null, null)
+            } else {
+                for (name in before.preferences.keys) {
+                    if (name !in values) delete("options", "name=?", arrayOf(name))
+                }
+            }
+            // Grid and default screen are stored as options but removed from
+            // preferences on read. Check their stored values even on older imports.
             for ((name, value) in values) {
-                execSQL("INSERT INTO options(name,value) VALUES(?,?)", arrayOf(name, value))
+                if (before?.preferences?.get(name) == value) continue
+                execSQL("INSERT INTO options(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE " +
+                    "SET value=excluded.value WHERE options.value<>excluded.value", arrayOf(name, value))
             }
         }
     }
