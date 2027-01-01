@@ -29,6 +29,7 @@ import com.miui.home.model.AppEntry
 import com.miui.home.model.Preference
 import com.miui.home.model.HomeState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 data class RecentPane(val task: RecentTask, val bounds: Rect)
@@ -118,6 +119,52 @@ internal object RecentCardPolicy {
         if (include == id) return false
         return flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS != 0 ||
             intentPackage == "com.miui.home" || basePackage == "com.miui.home"
+    }
+}
+
+internal class OneKeyClean(
+    cards: List<RecentTask>,
+    sourceId: Int?,
+    protectedKeys: Set<String>,
+    launcher: String,
+) {
+    private val keepPackages = linkedSetOf(launcher)
+    private val keepIds = linkedSetOf<Int>()
+    val removeIds = linkedSetOf<Int>()
+    val targets = mutableListOf<RecentTask>()
+
+    init {
+        // Policy 1 also visits processes without a visible card.
+        protectedKeys.mapTo(keepPackages) { it.substringBefore('@') }
+        for (card in cards) {
+            val tasks = if (card.panes.isEmpty()) listOf(card) else card.panes.map { it.task }
+            if (card.contains(sourceId) || tasks.any { it.systemLocked || it.lockKey in protectedKeys }) {
+                for (task in tasks) {
+                    keepIds.add(task.id)
+                    keepPackages.add(task.packageName)
+                    keepPackages.add(task.topComponent.packageName)
+                }
+            } else {
+                targets.add(card)
+                tasks.mapTo(removeIds) { it.id }
+            }
+        }
+    }
+
+    fun config(): Any {
+        require(removeIds.isNotEmpty() && removeIds.all { it >= 0 })
+        val type = Class.forName("miui.process.ProcessConfig")
+        val config = type.getConstructor(Integer.TYPE).newInstance(1)
+        type.getMethod("setRemoveTaskNeeded", java.lang.Boolean.TYPE).invoke(config, true)
+        type.getMethod("setRemovingTaskIdList", List::class.java).invoke(config, ArrayList(removeIds))
+        type.getMethod("setWhiteList", List::class.java).invoke(config, ArrayList(keepPackages))
+        // Older MIUI versions use the package whitelist for both tasks and processes.
+        try {
+            type.getMethod("setWhiteListTaskId", List::class.java).invoke(config, ArrayList(keepIds))
+        } catch (_: NoSuchMethodException) {
+            // Package protection was set above.
+        }
+        return config
     }
 }
 
@@ -417,6 +464,28 @@ class TaskRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    internal suspend fun clearAll(plan: OneKeyClean, selectingSplit: Boolean) {
+        if (plan.targets.isEmpty() || manager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) return
+        // Policy 1 can enumerate all system tasks, even when given a subset of IDs.
+        val system = processManager
+        if (context.home.trial == null && !selectingSplit && system != null && plan.removeIds.all { it >= 0 }) {
+            val accepted = runCatching {
+                val config = plan.config()
+                system.getMethod("kill", config.javaClass).invoke(null, config) == true
+            }.onFailure { Log.w("HomeOverview", "MIUI one-key cleanup failed", it) }.getOrDefault(false)
+            if (accepted) {
+                plan.removeIds.forEach { snapshots.remove(it) }
+                // ProcessSceneCleaner enqueues the request. Allow it to run even with animations disabled.
+                delay(300)
+                return
+            }
+        }
+        for (task in plan.targets) {
+            runCatching { dismiss(task, clearAll = true) }
+                .onFailure { Log.w("HomeOverview", "Could not remove recent task", it) }
+        }
+    }
+
     fun dismiss(task: RecentTask, clearAll: Boolean = false): Boolean {
         context.home.trial?.let { return !it.liveTasks && it.dismiss(task.id) }
         if (task.locked(context.home.load()) || task.packageName in systemLocks(task.userId)) return false
@@ -431,7 +500,7 @@ class TaskRepository(private val context: Context) {
         // HyperOS checks sibling tasks and cleans eligible processes itself.
         // Removing the task first skips that policy for apps with service processes.
         val success = if (clearAll) {
-            removeTask(task) || !isPresent(task) || swipeClean(task)
+            removeTask(task) || !isPresent(task)
         } else {
             swipeClean(task) || removeTask(task) || !isPresent(task)
         }

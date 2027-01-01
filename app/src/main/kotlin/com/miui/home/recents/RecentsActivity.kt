@@ -139,6 +139,7 @@ import com.miui.home.theme.ios.IOS_SWITCHER_DIMMING_ALPHA
 import com.miui.home.theme.ios.LocalIosAppearance
 import com.miui.home.ui.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -314,19 +315,17 @@ private fun ComponentActivity.OverviewContent(
     SideEffect { drag?.taskCount = tasks.orEmpty().size }
     if (!visible && drag != null && !drag.fromHome && !drag.prepareCards) return
 
-    suspend fun dismiss(entries: List<RecentTask>, clearAll: Boolean = false): Boolean {
+    suspend fun dismiss(task: RecentTask): Boolean {
         val removed = withContext(Dispatchers.IO) {
-            entries.filter { task ->
-                runCatching { repository.dismiss(task, clearAll) }.getOrDefault(false)
-            }.mapTo(mutableSetOf()) { it.id }
+            runCatching { repository.dismiss(task) }.getOrDefault(false)
         }
-        val remaining = if (entries.any { it.panes.isNotEmpty() && it.id !in removed }) repository.tasks(source)
-            else tasks.orEmpty().filterNot { it.id in removed }
-        if (removed.isEmpty() && entries.isNotEmpty()) home.toast(R.string.task_remove_failed)
+        val remaining = if (!removed && task.panes.isNotEmpty()) repository.tasks(source)
+            else tasks.orEmpty().filterNot { removed && it.id == task.id }
+        if (!removed) home.toast(R.string.task_remove_failed)
         tasks = remaining
-        if (tablet && removed.isNotEmpty()) host.tasksChanged()
+        if (tablet && removed) host.tasksChanged()
         if (remaining.isEmpty()) onFinish()
-        return removed.isNotEmpty()
+        return removed
     }
     fun open(entry: RecentTask, bounds: Rect? = null) {
         // _TaskWidgetState._stopHorizontalScrollForLaunch freezes the tapped frame.
@@ -490,7 +489,7 @@ private fun ComponentActivity.OverviewContent(
                 if (active == null || active.first == entry.id) 1f
                 else (1f - active.second * 2f).coerceIn(0f, 1f)
             }
-            val cleaningModifier = if (!cleaning || locked) modifier else modifier.graphicsLayer {
+            val cleaningModifier = if (!cleaning || entry.id !in leaving) modifier else modifier.graphicsLayer {
                 val t = cleanProgress.value.coerceIn(0f, 1f)
                 if (vertical) {
                     translationY = -t * size.height * .22f
@@ -515,7 +514,7 @@ private fun ComponentActivity.OverviewContent(
                 { open(entry, it) }, {
                     focusTask = null
                     selected = it
-                }, { dismiss(listOf(entry)) },
+                }, { dismiss(entry) },
                 { protect(entry) }, depth, layout, corners, visible && !cleaning,
                 splitStage != null && !entry.dockable, lifts, durationScale, neighborFade, onDragProgress) { departing ->
                 leaving = if (departing) leaving + entry.id else leaving - entry.id
@@ -648,21 +647,29 @@ private fun ComponentActivity.OverviewContent(
             val clear: () -> Unit = {
                 if (!cleaning) {
                     home.haptics.play(HomeHaptics.Effect.CLEAR)
-                    val targets = entries.filterNot { it.locked(state) }
-                    if (targets.isNotEmpty()) {
-                        val targetIds = targets.mapTo(mutableSetOf()) { it.id }
+                    val plan = OneKeyClean(entries, source, state.entries(Preference.PROTECTED), packageName)
+                    if (plan.targets.isNotEmpty()) {
+                        val targetIds = plan.targets.mapTo(mutableSetOf()) { it.id }
                         cleaning = true
                         draggedCard = null
                         leaving = leaving + targetIds
                         scope.launch {
                             val scene = MotionScene.ClearTasks.start()
                             try {
+                                val cleanup = async(Dispatchers.IO) {
+                                    repository.clearAll(plan, splitStage != null)
+                                }
                                 cleanProgress.snapTo(0f)
                                 cleanProgress.animateTo(
                                     1f,
                                     spring(.87f, 540f / (durationScale * durationScale)),
                                 )
-                                dismiss(targets, clearAll = true)
+                                cleanup.await()
+                                // The service queues cleanup and may retain protected or visible tasks.
+                                val remaining = repository.tasks(source)
+                                tasks = remaining
+                                if (tablet) host.tasksChanged()
+                                if (remaining.isEmpty()) onFinish()
                             } finally {
                                 scene.close()
                                 leaving = leaving - targetIds
