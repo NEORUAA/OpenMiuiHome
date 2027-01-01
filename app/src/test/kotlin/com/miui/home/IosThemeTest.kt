@@ -699,8 +699,20 @@ class IosThemeTest {
         }
         assertEquals(0f, deck.pageAfterDeckRemoval(deck.pageForIndex(1, 8), 0, 8))
         assertEquals(6f, deck.pageAfterDeckRemoval(7f, 7, 8))
+        val ids = (11..18).toList()
         assertEquals(deck.shift(1f, 0f, deck.depth(1f, 0f, 8)) * .5f,
-            deck.interpolatedDeckShift(1f, 0f, -.5f, 8), .001f)
+            deck.deckPlacement(1, 0f, ids, mapOf(11 to .5f)).shift, .001f)
+        val second = deck.pageForIndex(1, ids.size)
+        val next = deck.pageAfterDeckRemoval(second, ids, ids.drop(1))
+        assertEquals(0f, next)
+        for (index in 1..ids.lastIndex) {
+            val rank = index - 1f
+            val expected = deck.shift(rank, next, deck.depth(rank, next, 7), 7)
+            val landed = deck.deckPlacement(index, second, ids, mapOf(11 to 1f))
+            assertEquals(expected, landed.shift, .001f)
+            assertEquals(deck.depth(rank, next, 7), landed.depth, .00001f)
+        }
+        assertEquals(0f, deck.pageAfterDeckRemoval(deck.pageForIndex(2, 8), ids, ids.drop(2)))
     }
 
     @Test

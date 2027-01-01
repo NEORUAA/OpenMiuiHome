@@ -810,11 +810,38 @@ internal class RecentLayout(
         return pageForIndex(next, count - 1)
     }
 
-    fun interpolatedDeckShift(rank: Float, page: Float, delta: Float, count: Int): Float {
-        fun position(index: Float) = shift(index, page, depth(index, page, count), count)
-        val lower = floor(rank + delta)
-        val from = position(lower)
-        return from + (position(lower + 1f) - from) * (rank + delta - lower)
+    fun pageAfterDeckRemoval(page: Float, previous: List<Int>, current: List<Int>): Float {
+        if (current.size <= 1) return 0f
+        val focus = (page - pageBias).roundToInt().coerceIn(previous.indices)
+        val retained = current.indexOf(previous[focus])
+        val next = if (retained >= 0) retained else previous.take(focus).count { it in current }
+        return pageForIndex(next.coerceAtMost(current.lastIndex), current.size)
+    }
+
+    data class DeckPlacement(val shift: Float, val depth: Float)
+
+    // SBSwipeToKillSwitcherModifier interpolates projected frames. An interior
+    // page has a bias that disappears at the edge, so ranks alone cannot
+    // reproduce the destination frame.
+    fun deckPlacement(index: Int, page: Float, ids: List<Int>, lifts: Map<Int, Float>): DeckPlacement {
+        val rank = index.toFloat()
+        val startDepth = depth(rank, page, ids.size)
+        val start = shift(rank, page, startDepth, ids.size)
+        var position = start
+        var currentDepth = startDepth
+        lifts.forEach { (id, fraction) ->
+            val removed = ids.indexOf(id)
+            if (removed >= 0 && removed != index) {
+                val nextPage = pageAfterDeckRemoval(page, removed, ids.size)
+                val nextRank = if (removed < index) rank - 1f else rank
+                val count = ids.size - 1
+                val endDepth = depth(nextRank, nextPage, count)
+                val end = shift(nextRank, nextPage, endDepth, count)
+                position += (end - start) * fraction
+                currentDepth += (endDepth - startDepth) * fraction
+            }
+        }
+        return DeckPlacement(position, currentDepth)
     }
 
     fun top(count: Int): Float {
