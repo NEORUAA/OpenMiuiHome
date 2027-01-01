@@ -81,7 +81,9 @@ import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.symbol.Symbol
 
 private const val TAG = "HomeMaml"
-private val loaderDispatcher = Dispatchers.IO.limitedParallelism(1)
+// Each archive builds its own ScreenContext and resource tree. Allow a second
+// widget to prepare while the first parses its assets. Views attach on Main.
+private val loaderDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 /** MAML reports coordinates in its own viewport. Keep them relative to
  * the host so a grid or density change can move the return destination.
