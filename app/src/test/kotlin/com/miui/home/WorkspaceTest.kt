@@ -13,6 +13,7 @@ import com.miui.home.model.*
 import com.miui.home.recents.DockSide
 import com.miui.home.recents.RecentFling
 import com.miui.home.recents.RecentLayout
+import com.miui.home.recents.stackOriginShift
 import com.miui.home.recents.PadTaskGrid
 import com.miui.home.recents.RecentCardPolicy
 import com.miui.home.recents.SpringMotion
@@ -957,6 +958,12 @@ class WorkspaceTest {
         val stack = RecentLayout("stack", 1224f, 2912f, 3.1125f)
         val horizontal = RecentLayout("horizontal", stack.width, stack.height, stack.unit)
         val vertical = RecentLayout("vertical", stack.width, stack.height, stack.unit)
+        val ids = listOf(51, 42, 33, 24)
+        assertEquals(1, stackOriginShift(ids, ids.drop(1), 1f))
+        assertEquals(0, stackOriginShift(ids, ids - 42, 1f))
+        assertEquals(0, stackOriginShift(ids, ids - 33, 1f))
+        assertEquals(-1, stackOriginShift(ids.drop(1), ids, 0f))
+        assertEquals(2, stackOriginShift(ids, ids.drop(2), 2.2f))
 
         fun left(layout: RecentLayout, index: Float, page: Float): Float {
             val depth = layout.depth(index, page, 6)
