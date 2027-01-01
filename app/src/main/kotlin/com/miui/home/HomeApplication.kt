@@ -175,11 +175,13 @@ class HomeApplication : Application() {
         initialize()
     }
 
-    fun initialize() {
+    fun initialize() = initialize(emptySet())
+
+    internal fun initialize(changedPackages: Set<String>) {
         apps.marketIcons.refresh()
         scope.launch {
             runCatching {
-                refresh()
+                refresh(changedPackages)
                 val loaded = change { state ->
                     restoreHostBindings(state).updateLayouts { _, space -> space.resolveInstallations(installed.value.entries) }
                 }
@@ -517,9 +519,10 @@ class HomeApplication : Application() {
         }
     }
 
-    private fun refresh() {
-        apps.invalidate()
-        val catalog = apps.scan()
+    private fun refresh(changedPackages: Set<String> = emptySet()) {
+        val previous = installed.value.takeIf { changedPackages.isNotEmpty() }
+        val catalog = apps.scan(previous, changedPackages)
+        if (previous == null) apps.invalidate()
         // Repair existing rows before the tablet inventory or an install
         // callback can append the new component as a second icon.
         if (current.value == null) installed.value = catalog
@@ -547,7 +550,7 @@ class HomeApplication : Application() {
     private val packages = object : LauncherApps.Callback() {
         override fun onPackageAdded(packageName: String, user: UserHandle) {
             scope.launch {
-                refresh()
+                refresh(setOf(packageName))
                 val profile = apps.serial(user)
                 change { state ->
                     val candidates = installed.value.entries.filter {
@@ -568,7 +571,7 @@ class HomeApplication : Application() {
 
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             scope.launch {
-                refresh()
+                refresh(setOf(packageName))
                 val profile = apps.serial(user)
                 if (profile < 0 || apps.isInstalled(packageName, user)) return@launch
                 badgeStore.setCount(packageName, profile, 0, persist = true)
@@ -589,7 +592,7 @@ class HomeApplication : Application() {
         override fun onPackageChanged(packageName: String, user: UserHandle) {
             if (packageName == "com.miui.voiceassist") navigationActions.refresh()
             scope.launch {
-                refresh()
+                refresh(setOf(packageName))
                 val progress = downloads.value[packageName]
                 if (user == android.os.Process.myUserHandle() && progress?.percent == 100) {
                     updateProgress(mapOf(packageName to -100))
@@ -601,15 +604,15 @@ class HomeApplication : Application() {
             pinnedShortcuts.refresh(packageName, user)
         }
 
-        override fun onPackagesSuspended(packageNames: Array<out String>, user: UserHandle) = initialize()
+        override fun onPackagesSuspended(packageNames: Array<out String>, user: UserHandle) = initialize(packageNames.toSet())
 
-        override fun onPackagesUnsuspended(packageNames: Array<out String>, user: UserHandle) = initialize()
+        override fun onPackagesUnsuspended(packageNames: Array<out String>, user: UserHandle) = initialize(packageNames.toSet())
 
         override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) =
-            initialize()
+            initialize(names.toSet())
 
         override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) {
-            if (!replacing) initialize()
+            if (!replacing) initialize(names.toSet())
         }
     }
 }
