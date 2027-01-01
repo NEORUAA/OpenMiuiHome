@@ -1044,9 +1044,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 destination = goal
                 return true
             }
-            // A corner must already be selected before UP to override a confirmed app hold.
-            val confirmed = goal == Destination.OVERVIEW && overviewDrag?.held == true &&
-                (iosHome || dock?.selected == null)
+            // A corner selected before UP takes precedence over an overview hold in either theme.
+            val confirmed = goal == Destination.OVERVIEW && overviewDrag?.held == true && dock?.selected == null
             if (goal != Destination.APP && !confirmed) {
                 updateDock()
                 if (finishInCorner()) return true
