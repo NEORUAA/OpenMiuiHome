@@ -64,6 +64,7 @@ import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.EdgeStroke
 import top.yukonga.miuix.kmp.material.GlassColorBlendMode
 import top.yukonga.miuix.kmp.material.GlassColorLayer
 import top.yukonga.miuix.kmp.material.GlassEdge
@@ -132,9 +133,13 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                 // (`SharedStaticMipPyramid`), eliminating 3x full-screen wallpaper overdraw and
                 // avoiding miuix's full-screen `panel` double-recording of all Glasmio glass layers.
                 val sampled = if (image == null || iosActive) null else rememberLayerBackdrop { drawWallpaper(image) }
-                val panel = if (iosActive) null else rememberLayerBackdrop { if (image != null) drawWallpaper(image) }
+                // Sheets, dialogs and dropdowns can only replay the wallpaper when the
+                // workspace contains native glass. Keep its layer outside the capture.
+                val panelCapture = if (!iosActive && canRecordWorkspace) {
+                    rememberLayerBackdrop { if (image != null) drawWallpaper(image) }
+                } else null
                 val icons = if (iosActive) null else remember { WorkspaceIconPaints() }
-                CompositionLocalProvider(LocalPanelBackdrop provides panel, LocalGlassBackdrop provides sampled,
+                CompositionLocalProvider(LocalPanelBackdrop provides (panelCapture ?: sampled), LocalGlassBackdrop provides sampled,
                     LocalWorkspaceMaterial provides material, LocalIosAppearance provides iosActive,
                     LocalWorkspaceIconPaints provides icons) {
                     Scaffold(containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0)) {
@@ -160,7 +165,8 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                                     scaleY = scaleX
                                 }.drawBehind { drawWallpaper(image) })
                             }
-                            Box(Modifier.fillMaxSize().layerBackdrop(requireNotNull(panel))) { content() }
+                            val surface = Modifier.fillMaxSize()
+                            Box(if (panelCapture == null) surface else surface.layerBackdrop(panelCapture)) { content() }
                         }
                     }
                 }
@@ -387,6 +393,7 @@ fun Glass(
     opacity: Float = .32f,
     light: Boolean = LocalHomeInk.current == Color.Black,
     blur: Dp = 0.dp,
+    stroke: EdgeStroke = if (light) GlassEdgeStrokes.MiddleLight else GlassEdgeStrokes.MiddleDark,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val backdrop = wallpaperBackdrop()
@@ -400,7 +407,6 @@ fun Glass(
             first = GlassColorLayer(color.copy(alpha = opacity * if (light) .7f else 1.1f), GlassColorBlendMode.SrcOver),
         )
     }
-    val stroke = if (light) GlassEdgeStrokes.MiddleLight else GlassEdgeStrokes.MiddleDark
     val style = if (radius >= 36.dp) GlassStyles.CommonLargeRegular else GlassStyles.CommonSmallRegular
     Box(modifier.clip(shape).glassPanel(
         backdrop = backdrop,

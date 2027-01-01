@@ -779,9 +779,9 @@ private fun WorkspaceSurface(
         }
     }
     val iconSize = (metrics.icon / metrics.density).dp
-    val workspaceBackdrop = if (metrics.ios) null else rememberLayerBackdrop(onDrawUnderlay = {
-        wallpaper?.let { drawLayer(it.graphicsLayer) }
-    })
+    val workspaceBackdrop = if (ui.menuAnchor != null && !metrics.ios && wallpaper != null && canRecordWorkspace) {
+        rememberLayerBackdrop(onDrawUnderlay = { drawLayer(wallpaper.graphicsLayer) })
+    } else null
     val showingSearch = spotlight != null && (spotlight.visible || ui.panel == Panel.SEARCH)
     val editBar = metrics.ios && ui.editing && stackPanel == null && ui.panel != Panel.PAGES &&
         ui.panel != Panel.WIDGETS && showingFolder == null
@@ -799,9 +799,7 @@ private fun WorkspaceSurface(
             useDirectUnderlay = ui.menuAnchor == null && fullScene,
         )
     } else null
-    val menuSample = if (scene != null) scene.capture else if (ui.menuAnchor != null && wallpaper != null && workspaceBackdrop != null) {
-        Modifier.layerBackdrop(workspaceBackdrop)
-    } else Modifier
+    val menuSample = scene?.capture ?: workspaceBackdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier
     val gestures = if (gridPreview) Modifier else Modifier.homeGestures(ui, pager, offset, direction, scope)
     val editBoundary = if (reserveAssistant && ui.editing) remember(pager, direction, offset) {
         Modifier.nestedScroll(object : NestedScrollConnection {
@@ -1089,7 +1087,7 @@ private fun WorkspaceSurface(
         if (ui.panel == Panel.SEARCH_MENU) SearchBarMenu(ui, metrics)
         ui.menuAnchor?.let { item ->
             key(item.id, item.intent, item.title) {
-                CompositionLocalProvider(LocalGlassBackdrop provides workspaceBackdrop?.takeIf { wallpaper != null }) {
+                CompositionLocalProvider(LocalGlassBackdrop provides (workspaceBackdrop ?: wallpaper)) {
                     WithIosScene(scene) { ShortcutMenu(ui, item, catalog) }
                 }
             }

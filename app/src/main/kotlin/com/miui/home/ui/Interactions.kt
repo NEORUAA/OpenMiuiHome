@@ -138,6 +138,7 @@ class Interactions internal constructor(
     var menu by mutableStateOf<Item?>(null)
     internal var pendingRemoval by mutableStateOf<Item?>(null)
     internal var pressedId by mutableStateOf<Long?>(null)
+    internal var pressedPreviewId by mutableStateOf<Long?>(null)
     internal var holdingMenu by mutableStateOf(false)
     internal var menuAnchor by mutableStateOf<Item?>(null)
     var customize by mutableStateOf<Item?>(null)
@@ -700,10 +701,8 @@ class Interactions internal constructor(
         }
     }
 
-    // During close the moving glass view can own the Android hit path.
-    // Route a short tap through the same desktop slot that will receive it
-    // once the layer is gone, including directly launchable preview icons.
-    internal fun closingFolderTarget(folder: Item, point: Offset): Item {
+    // Only directly launchable preview icons register their own coordinates.
+    internal fun folderTapTarget(folder: Item, point: Offset): Item {
         if (!folder.expandedFolder || editing) return folder
         return launcherState.workspace.items.firstOrNull {
             it.cell.container == folder.id &&
@@ -960,8 +959,13 @@ fun Modifier.homeGestures(
             else -> maxOf(300L, configured)
         }
         val deadline = down.uptimeMillis + timeout
-        state.pressedId = item?.id
+        // The folder owns the long press even when a preview icon receives the tap.
+        val press = item?.takeUnless { !metrics.ios && closingFolder != null }
         val finished = try {
+            state.pressedId = press?.id
+            if (!metrics.ios && press?.expandedFolder == true) {
+                state.pressedPreviewId = state.folderTapTarget(press, start).id.takeUnless { it == press.id }
+            }
             withTimeoutOrNull((deadline - SystemClock.uptimeMillis()).coerceAtLeast(1L)) {
                 while (!released && !moved) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -991,6 +995,7 @@ fun Modifier.homeGestures(
             }
         } finally {
             state.pressedId = null
+            state.pressedPreviewId = null
         }
         if (assistantDrag) {
             val initial = if (!metrics.ios && assistant.overlap) .5f else 0f
@@ -1067,7 +1072,7 @@ fun Modifier.homeGestures(
             if (last != null && closingFolder != null && state.folderId == null && !pager.isScrollInProgress &&
                 state.hit(point)?.id == closingFolder.id) {
                 last.consume()
-                state.open(state.closingFolderTarget(closingFolder, point))
+                state.open(state.folderTapTarget(closingFolder, point))
                 return@awaitEachGesture
             }
         }
