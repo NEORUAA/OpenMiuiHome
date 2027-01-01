@@ -149,16 +149,20 @@ internal fun IosFolderIcon(
     val iconShape = remember(radius) { ContinuousRoundedRectangle(radius) }
     Box(modifier.size(width, height)) {
         IosDesktopGlass(Modifier.fillMaxSize(), iconShape, IosGlass.Folder, clipForeground = false, onClick = onOpen) {
-            preview.forEachIndexed { index, child ->
-                val slot = slots[index]
-                key(child.id) {
-                    // The same full-resolution face and transform are used by the zoom animator.
-                    AppIcon(catalog.resolve(child), side, Modifier.align(Alignment.Center).graphicsLayer {
-                        translationX = slot.center.x - this.size.width / 2f
-                        translationY = slot.center.y - this.size.height / 2f
-                        scaleX = slot.width / this.size.width.coerceAtLeast(1f)
-                        scaleY = scaleX
-                    }, item = child)
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            }) {
+                preview.forEachIndexed { index, child ->
+                    val slot = slots[index]
+                    key(child.id) {
+                        // The same full-resolution face and transform are used by the zoom animator.
+                        AppIcon(catalog.resolve(child), side, Modifier.align(Alignment.Center).graphicsLayer {
+                            translationX = slot.center.x - this.size.width / 2f
+                            translationY = slot.center.y - this.size.height / 2f
+                            scaleX = slot.width / this.size.width.coerceAtLeast(1f)
+                            scaleY = scaleX
+                        }, item = child)
+                    }
                 }
             }
         }

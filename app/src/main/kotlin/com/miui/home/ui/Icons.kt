@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
@@ -607,21 +608,26 @@ fun FolderIcon(
         val radius = if (editing) animateDpAsState(corner, spring(.85f, 510f), label = "Folder radius").value
             else corner
         val folderContent: @Composable BoxScope.() -> Unit = {
-            repeat(slots.visible) { index ->
-                val goal = slots.icon(index)
-                val rect = if (editing) animateRectAsState(goal, spring(.85f, 510f), label = "Folder preview").value
-                    else goal
-                val item = preview[index]
-                val entry = remember(item, catalog) { catalog.resolve(item) }
-                val position = Modifier.offset((rect.left / density).dp, (rect.top / density).dp).graphicsLayer {
-                    alpha = if (interaction?.home?.transitions?.motion?.coversIcon(entry?.packageName, item.id) == true) 0f else 1f
+            // Keep the glass live while repeated translations reuse the miniature artwork.
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                if (slots.small) compositingStrategy = CompositingStrategy.Offscreen
+            }) {
+                repeat(slots.visible) { index ->
+                    val goal = slots.icon(index)
+                    val rect = if (editing) animateRectAsState(goal, spring(.85f, 510f), label = "Folder preview").value
+                        else goal
+                    val item = preview[index]
+                    val entry = remember(item, catalog) { catalog.resolve(item) }
+                    val position = Modifier.offset((rect.left / density).dp, (rect.top / density).dp).graphicsLayer {
+                        alpha = if (interaction?.home?.transitions?.motion?.coversIcon(entry?.packageName, item.id) == true) 0f else 1f
+                    }
+                    val action = if (slots.direct(index) && interaction != null && !interaction.editing && interaction.folderId == null) {
+                        val title = itemTitle(item, entry)
+                        position.itemBounds(interaction, item).shortcutPress(interaction, item)
+                            .semantics { contentDescription = title }
+                    } else position
+                    AppIcon(entry, (rect.width / density).dp, action, item)
                 }
-                val action = if (slots.direct(index) && interaction != null && !interaction.editing && interaction.folderId == null) {
-                    val title = itemTitle(item, entry)
-                    position.itemBounds(interaction, item).shortcutPress(interaction, item)
-                        .semantics { contentDescription = title }
-                } else position
-                AppIcon(entry, (rect.width / density).dp, action, item)
             }
         }
         if (metrics.ios) {
