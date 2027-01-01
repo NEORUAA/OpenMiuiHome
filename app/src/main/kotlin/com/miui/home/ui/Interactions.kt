@@ -18,6 +18,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.withFrameNanos
@@ -155,6 +156,8 @@ class Interactions internal constructor(
     val externalIcons = mutableSetOf<DragSource>()
     var drawerMenu by mutableStateOf<AppEntry?>(null)
     var drawerTracking by mutableStateOf(false)
+    var drawerRelease by mutableIntStateOf(0)
+        private set
     var drawerVelocity = 0f
     var drawerReleaseNanos: Long? = null
     var drawerEditing by mutableStateOf(false)
@@ -330,7 +333,7 @@ class Interactions internal constructor(
 
     fun homePressed() {
         libraryOverlay = false
-        stackPanel = null
+        stackPanel?.close()
         pendingRemoval = null
         menu = null
         customize = null
@@ -483,6 +486,7 @@ class Interactions internal constructor(
     }
 
     fun settleDrawer(open: Boolean, velocity: Float, releaseNanos: Long?) {
+        drawerRelease++
         drawerReleaseNanos = releaseNanos
         drawerVelocity = velocity
         drawerTracking = false
@@ -836,12 +840,13 @@ private class DragPager(
     }
 
     private fun scrollTo(to: Int) {
+        animation?.cancel()
         destination = to
         animation = scope.launch {
             try {
                 pager.animateScrollToPage(to, animationSpec = spring(.9f, 420f))
             } finally {
-                if (destination == to && pointer == null) {
+                if (animation === coroutineContext[Job] && pointer == null) {
                     state.pagingDrag = false
                     destination = null
                 }
@@ -1211,11 +1216,13 @@ private class DrawerSwipe(
     private val tracker = VelocityTracker().apply { addPosition(time, Offset(0f, startY)) }
     private var releasedAt: Long? = null
     private var lastY = startY
+    private var lastMoveTime = time
     private var speed = 0f
 
     private fun sample(time: Long, position: Offset) {
         if (lastY == position.y) return
         lastY = position.y
+        lastMoveTime = time
         tracker.addPosition(time, position)
     }
 
@@ -1229,7 +1236,8 @@ private class DrawerSwipe(
             ui.trackDrawer(initial + offset / distance)
         } else {
             releasedAt = change.uptimeMillis * 1_000_000L
-            speed = (-tracker.calculateVelocity().y / distance).coerceIn(-5f, 5f)
+            speed = if (change.uptimeMillis - lastMoveTime >= 60L) 0f
+                else (-tracker.calculateVelocity().y / distance).coerceIn(-5f, 5f)
         }
     }
 

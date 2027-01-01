@@ -893,8 +893,16 @@ class WorkspaceTest {
         zoom.follow(dampedPinchScale(895f / 924f), metrics)
         assertFalse(zoom.preview)
         val handoff = zoom.scale
+        val shift = zoom.shift
+        val shade = zoom.shade
         zoom.release()
         assertEquals(handoff, zoom.scale)
+        zoom.follow(1f, metrics)
+        assertEquals(handoff, zoom.scale)
+        assertEquals(shift, zoom.shift)
+        assertEquals(shade, zoom.shade)
+        zoom.follow(dampedPinchScale(326f / 924f), metrics)
+        assertEquals(.8566f, zoom.scale, .0002f)
     }
 
     @Test
@@ -1237,6 +1245,17 @@ class WorkspaceTest {
         assertTrue(motion.backdrop < leading)
         val title = motion.titleAlpha
         val extra = motion.extraAlpha(12, 0)
+        val interrupted = FolderMotion()
+        interrupted.retarget(true)
+        interrupted.step(.116f)
+        val follow = interrupted.predictiveClose()
+        follow(.5f)
+        assertEquals(leading * .5f, interrupted.titlePosition, .001f)
+        assertEquals(motion.position(4, 2) * .5f, interrupted.position(4, 2), .001f)
+        follow(0f)
+        assertEquals(motion.backdrop, interrupted.backdrop, .001f)
+        assertEquals(title, interrupted.titleAlpha, .001f)
+        assertEquals(extra, interrupted.extraAlpha(12, 0), .001f)
         motion.retarget(false)
         assertEquals(title, motion.titleAlpha, .001f)
         assertEquals(extra, motion.extraAlpha(12, 0), .001f)

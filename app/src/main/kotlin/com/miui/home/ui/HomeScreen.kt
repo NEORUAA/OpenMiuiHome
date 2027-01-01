@@ -254,7 +254,7 @@ private fun WorkspaceSurface(
     }
     var presentedFolder by remember { mutableStateOf<Item?>(null) }
     val folderMotion = remember(metrics.ios) { FolderMotion(ios = metrics.ios) }
-    LaunchedEffect(folder?.id) {
+    LaunchedEffect(folder?.id, folderMotion) {
         if (folder != null) {
             presentedFolder = folder
             if (!folderMotion.expanded) folderMotion.play(true, state.durationScale, ui.folderChangeNanos)
@@ -269,12 +269,14 @@ private fun WorkspaceSurface(
     LaunchedEffect(folder?.id, presentedFolder?.id, pager, overlay) {
         if (folder != null || presentedFolder == null) return@LaunchedEffect
         snapshotFlow { pager.isScrollInProgress || (overlay?.progress ?: 0f) > 0f }.first { it }
-        // The live folder icon is part of the scrolling page. Hand it back
-        // when a new page drag interrupts the closing preview.
+        // Keep the same scrollable through the fling. The closing folder follows
+        // its page until the last frame, even if the pointer changes direction.
         if (ui.folderId == null) {
             pagingFromFolder = pager.isScrollInProgress
-            folderMotion.seek(0f)
-            presentedFolder = null
+            if (overlay?.active == true && !metrics.ios) {
+                folderMotion.seek(0f)
+                presentedFolder = null
+            }
         }
     }
     LaunchedEffect(pagingFromFolder, pager) {
@@ -409,9 +411,11 @@ private fun WorkspaceSurface(
     val blur by remember(layer, ui, automatic) {
         derivedStateOf { foregroundBlur() > .002f || backgroundBlur() > .002f }
     }
-    LaunchedEffect(ui.panel, ui.drawerTracking) {
+    LaunchedEffect(ui.panel, ui.drawerTracking, ui.drawerRelease) {
         if (ui.drawerTracking) return@LaunchedEffect
-        val target = if (ui.panel == Panel.DRAWER) 1f else 0f
+        val release = ui.drawerRelease
+        val panel = ui.panel
+        val target = if (panel == Panel.DRAWER) 1f else 0f
         val start = ui.drawerProgress
         val velocity = ui.drawerVelocity
         val releasedAt = ui.drawerReleaseNanos ?: System.nanoTime()
@@ -422,9 +426,12 @@ private fun WorkspaceSurface(
         val motion = SpringMotion(.95, response * state.durationScale)
         do {
             val t = withFrameNanos { (it - releasedAt).coerceAtLeast(0L) / 1_000_000_000f }
+            if (ui.drawerTracking || release != ui.drawerRelease || panel != ui.panel) return@LaunchedEffect
             val value = motion.position(t, start, target, velocity)
             ui.drawerProgress = value.coerceIn(0f, 1f)
+            ui.drawerVelocity = motion.velocity(t, start, target, velocity)
         } while (abs(target - value) > .0005f && t < .65f * state.durationScale)
+        ui.drawerVelocity = 0f
         ui.drawerProgress = target
     }
     val gridPreview = activity.pickingGrid
@@ -668,7 +675,8 @@ private fun WorkspaceSurface(
 
     PredictiveBackHandler(enabled = folder != null && !ui.inModal && ui.draggingId == null &&
         ui.folderZone?.finishRename == null) { events ->
-        val from = folderMotion.titlePosition
+        val follow = folderMotion.predictiveClose()
+        val owner = ui.folderChangeNanos
         try {
             var started = false
             events.collect {
@@ -676,11 +684,17 @@ private fun WorkspaceSurface(
                     started = true
                     if (activity.primary) ui.home.transitions.finishIconReturns()
                 }
-                folderMotion.seek((from * (1f - it.progress)).coerceIn(.12f, 1f))
+                if (ui.folderChangeNanos == owner) {
+                    follow(it.progress)
+                }
             }
-            ui.back()
+            if (ui.folderChangeNanos == owner) ui.back()
         } catch (cancelled: CancellationException) {
-            scope.launch { folderMotion.play(true, state.durationScale) }
+            scope.launch {
+                if (folder != null && ui.folderId == folder.id && ui.folderChangeNanos == owner) {
+                    folderMotion.play(true, state.durationScale)
+                }
+            }
             throw cancelled
         }
     }

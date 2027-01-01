@@ -268,6 +268,9 @@ private fun IosFolderLayout.Content(
     val sourceWidthDp = (source.width / density).dp
     val sourceHeightDp = (source.height / density).dp
     val sourceRadiusDp = workspaceRadius(folder, sourceWidthDp, sourceHeightDp)
+    val workspace = ui.home.transitions.motion
+    val origin = remember(folder.id, source) { workspace.scrollPixels }
+    fun sourceShift() = if (folder.inDock) 0f else (origin - workspace.scrollPixels) * (1f - motion.plate)
 
     var currentPage by remember(folder.id) { mutableIntStateOf(0) }
     // The moving clip only exposes part of a page. Drag ranks use the expanded grid.
@@ -327,12 +330,13 @@ private fun IosFolderLayout.Content(
     var pageAnimJob by remember(folder.id) { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     DisposableEffect(folder.id) { onDispose { pageAnimJob?.cancel() } }
-    fun animateToPage(dest: Int) {
+    fun animateToPage(dest: Int, velocity: Float = 0f) {
         val target = dest.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
         currentPage = target
         pageAnimJob?.cancel()
         pageAnimJob = scope.launch {
-            animate(pagePosition, target.toFloat(), animationSpec = spring(dampingRatio = 0.90f, stiffness = 420f)) { v, _ ->
+            animate(pagePosition, target.toFloat(), initialVelocity = velocity,
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 420f)) { v, _ ->
                 pagePosition = v
             }
         }
@@ -374,6 +378,7 @@ private fun IosFolderLayout.Content(
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val tracker = VelocityTracker()
                 var dragging = false
+                var startPage = currentPage
                 var lastX = down.position.x
                 while (true) {
                     val event = awaitPointerEvent()
@@ -388,6 +393,7 @@ private fun IosFolderLayout.Content(
                             dragging = true
                             lastX = change.position.x
                             pageAnimJob?.cancel()
+                            startPage = pagePosition.roundToInt().coerceIn(0, pageCount - 1)
                         } else if (abs(dy) >= viewConfiguration.touchSlop) {
                             break
                         } else {
@@ -413,11 +419,11 @@ private fun IosFolderLayout.Content(
                     val signedVel = if (rtl) velocityPx else -velocityPx
                     val flingThreshold = 320f * density
                     val target = when {
-                        signedVel > flingThreshold -> (currentPage + 1).coerceAtMost(pageCount - 1)
-                        signedVel < -flingThreshold -> (currentPage - 1).coerceAtLeast(0)
+                        signedVel > flingThreshold -> (startPage + 1).coerceAtMost(pageCount - 1)
+                        signedVel < -flingThreshold -> (startPage - 1).coerceAtLeast(0)
                         else -> pagePosition.roundToInt().coerceIn(0, pageCount - 1)
                     }
-                    animateToPage(target)
+                    animateToPage(target, (signedVel / cardWidthPx.coerceAtLeast(1f)).coerceIn(-8f, 8f))
                 }
             }
         }
@@ -445,10 +451,10 @@ private fun IosFolderLayout.Content(
                 drawRect(Color(0xFF282828).copy(alpha = 0.25f * motion.backdrop.coerceIn(0f, 1f)))
             }
             .onPlaced { zone.surface = it }
-            .clickable(interactionSource = null, indication = null) {
+            .then(if (closing) Modifier else Modifier.clickable(interactionSource = null, indication = null) {
                 val finish = zone.finishRename
                 if (finish != null) finish() else ui.folderId = null
-            },
+            }),
     ) {
         IosFolderTitle(
             ui = ui,
@@ -466,6 +472,7 @@ private fun IosFolderLayout.Content(
                 .graphicsLayer {
                     val titleProgress = motion.titlePosition.coerceIn(0f, 1f)
                     alpha = motion.titleAlpha.coerceIn(0f, 1f)
+                    translationX = sourceShift()
                     translationY = (1f - titleProgress) * 18f * density
                 },
         )
@@ -485,7 +492,8 @@ private fun IosFolderLayout.Content(
             expandedLeftPx = expandedLeftPx,
             expandedTopPx = expandedTopPx,
             density = density,
-            modifier = Modifier.align(AbsoluteAlignment.TopLeft),
+            modifier = Modifier.align(AbsoluteAlignment.TopLeft).graphicsLayer { translationX = sourceShift() },
+            closing = closing,
         ) {
             Column(modifier = Modifier.fillMaxSize().then(pageScrollInput)) {
                 Box(
@@ -611,7 +619,7 @@ private fun IosFolderLayout.Content(
                         IosFolderPageDots(
                             pageCount = pageCount,
                             pagePosition = { pagePosition },
-                            onPageChange = ::animateToPage,
+                            onPageChange = { animateToPage(it) },
                         )
                     }
                 }
@@ -628,6 +636,7 @@ private fun Offset.project(from: Rect, to: Rect) = Offset(
 @Composable
 private fun IosFolderMorphShell(
     motion: FolderMotion,
+    closing: Boolean,
     source: Rect,
     sourceWidthDp: Dp,
     sourceHeightDp: Dp,
@@ -667,12 +676,12 @@ private fun IosFolderMorphShell(
     }
 
     IosDesktopGlass(
-        modifier = modifier.then(morphFrame).pointerInput(Unit) {
+        modifier = modifier.then(morphFrame).then(if (closing) Modifier else Modifier.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 down.consume()
             }
-        },
+        }),
         shape = morphShape,
         kind = IosGlass.Folder,
         expanded = plateBlock,

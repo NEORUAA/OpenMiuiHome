@@ -86,6 +86,30 @@ internal class FolderMotion(private val ios: Boolean = false) {
     private fun sineOut(t: Float) = sin(t.coerceIn(0f, 1f) * PI / 2).toFloat()
     private fun reveal(from: Float, fraction: Float) = from + (1f - from) * fraction
 
+    // Back may start before the staggered icon rows and the blur have converged.
+    fun predictiveClose(): (Float) -> Unit {
+        val values = FloatArray(tracks.size) { tracks[it].value }
+        val title = titleAlpha
+        val label = labelAlpha
+        val preview = artworkMix
+        val background = plateAlpha
+        val extras = FloatArray(extraStart.size) { extraAlpha(it) }
+        return { progress ->
+            val remaining = (1f - progress).coerceIn(.12f, 1f)
+            playback++
+            expanded = false
+            open = false
+            tracks.forEachIndexed { index, track -> track.snap(values[index] * remaining) }
+            titleStart = title * remaining
+            labelStart = label * remaining
+            previewStart = preview * remaining
+            plateStart = 1f - (1f - background) * remaining
+            plateDistance = plate
+            for (index in extras.indices) extraStart[index] = extras[index] * remaining
+            elapsed = 0f
+        }
+    }
+
     fun seek(amount: Float) {
         playback++
         expanded = amount == 1f
