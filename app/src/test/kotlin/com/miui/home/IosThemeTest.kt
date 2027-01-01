@@ -19,6 +19,7 @@ import com.miui.home.recents.WindowCorners
 import com.miui.home.recents.WindowPose
 import com.miui.home.recents.WindowSample
 import com.miui.home.recents.WorkspaceSpring
+import com.miui.home.recents.shouldUseIosGenie
 import com.miui.home.recents.surfaceParameters
 import com.miui.home.theme.ios.IOS_DECK_CARD_SCALE
 import com.miui.home.theme.ios.IOS_DECK_CENTER_Y_RATIO
@@ -794,6 +795,18 @@ class IosThemeTest {
         assertEquals(growing.cornerRatios.topLeft, growing.cornerRatios.bottomLeft, 0f)
         assertEquals(1f, growing.alpha, 0f)
         assertEquals(screen, card.travel(card.duration, WindowSample(source, 0f), screen))
+
+        // Canceling an in-app swipe-up in iOS mode settles from the dragged card without Genie restart.
+        assertFalse(shouldUseIosGenie(opening = true, resuming = false, startPose = source, iconWidth = 180f, iconHeight = 180f))
+        assertFalse(shouldUseIosGenie(opening = true, resuming = true, startPose = source, iconWidth = 180f, iconHeight = 180f))
+        assertTrue(shouldUseIosGenie(opening = true, resuming = true, startPose = icon, iconWidth = 180f, iconHeight = 180f))
+        assertTrue(shouldUseIosGenie(opening = false, resuming = false, startPose = source, iconWidth = 180f, iconHeight = 180f))
+        val gestureCancel = TransitionMotion(opening = true, relativeY = .88f, ios = true, cardReturn = true)
+        val returning = gestureCancel.travel(.08f, WindowSample(source, 1f), screen)
+        assertEquals(returning.cornerRatios.topLeft, returning.cornerRatios.bottomLeft, 0f)
+        assertEquals(1f, returning.alpha, 0f)
+        assertEquals(1f, gestureCancel.shade(.08f, WindowSample(source, 1f)), 1e-4f)
+        assertEquals(screen, gestureCancel.travel(gestureCancel.duration, WindowSample(source, 1f), screen))
 
         val workspaceIos = WorkspaceSpring(0f, fromTask = false, ios = true)
         workspaceIos.aim(away = true, overview = true)

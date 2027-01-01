@@ -456,12 +456,14 @@ internal class TransitionMotion(
     private val island: Boolean = false,
     private val ios: Boolean = false,
     fromTask: Boolean = false,
+    cardReturn: Boolean = false,
 ) {
     private val deckLaunch = ios && opening && fromTask && !overview && !island
+    private val gestureReturn = ios && opening && cardReturn && !overview && !island
     private val y = relativeY.toDouble().coerceIn(0.0, 1.0)
     private val response = .45 + .05 * y
     private val center = if (ios) when {
-        deckLaunch -> SpringMotion(IOS_CRITICALLY_DAMPED_DAMPING, IOS_CRITICALLY_DAMPED_RESPONSE)
+        deckLaunch || gestureReturn -> SpringMotion(IOS_CRITICALLY_DAMPED_DAMPING, IOS_CRITICALLY_DAMPED_RESPONSE)
         overview -> SpringMotion(IOS_OVERVIEW_DAMPING, IOS_OVERVIEW_RESPONSE)
         opening -> SpringMotion(IOS_OPEN_DAMPING, iosOpenResponse(y))
         else -> SpringMotion(iosClosePositionDamping(y), iosClosePositionResponse(y))
@@ -486,7 +488,7 @@ internal class TransitionMotion(
         SpringMotion(IOS_BACKDROP_BLUR_DAMPING, IOS_BACKDROP_BLUR_RESPONSE)
     } else SpringMotion(.95, if (opening) .30 else .45)
     // iOS 27.2 Genie asymmetric leading vs trailing corner springs (`SBSwitcherGenieEffectView`).
-    private val genieActive = ios && !overview && !island && !deckLaunch
+    private val genieActive = ios && !overview && !island && !deckLaunch && !gestureReturn
     private val genieY = if (genieActive) iosGenieAmountY(y, opening) else 0.0
     private val genieTopCorner = if (genieActive) {
         SpringMotion(if (opening) 1.0 else IOS_CLOSE_LAYOUT_DAMPING, iosGenieRowResponse(if (opening) iosOpenResponse(y) else iosCloseLayoutResponse(y), genieY, 0.0, opening).coerceIn(0.18, 0.44))
@@ -496,7 +498,7 @@ internal class TransitionMotion(
     } else null
     private val rotation get() = if (opening) openRotation else closeRotation
     val duration = when {
-        deckLaunch -> .56f
+        deckLaunch || gestureReturn -> .56f
         overview -> if (ios) .78f else .79f
         opening -> if (ios) .48f else .55f
         island -> .82f

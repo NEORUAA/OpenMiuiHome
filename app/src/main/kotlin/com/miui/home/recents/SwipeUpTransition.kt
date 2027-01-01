@@ -1264,7 +1264,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val relativeHeight = if (home && statusTarget == null) rotation?.homeScreen?.height() ?: screen.height() else screen.height()
             val relativeY = (icon?.exactCenterY() ?: to.centerY()) / relativeHeight.coerceAtLeast(1)
             val spring = TransitionMotion(!home, relativeY,
-                overview = goal == Destination.OVERVIEW, island = island, ios = ios, fromTask = fromTask)
+                overview = goal == Destination.OVERVIEW, island = island, ios = ios,
+                fromTask = fromTask, cardReturn = !home && !resuming && goal == Destination.APP)
             val speed = app.state.value?.durationScale ?: 1f
             val source = carried ?: stopFollowing() ?: history.snapshot() ?: WindowSample(WindowPose.frame(current, corners, 1f), 1f)
             val iconRounding = if (ios) IOS_TRANSITION_ICON_ROUNDING else ICON_ROUNDING
@@ -1474,6 +1475,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     main.postDelayed(timeout, (spring.duration * 1000 * speed).toLong() + 650)
                     return true
                 }
+                if (!shouldUseIosGenie(opening, resuming, source.pose, bounds.width().toFloat(), bounds.height().toFloat())) return false
                 val preCap = if (!opening) takePreCapture(id) else null
                 val mesh = IosGenieTransition.create(app, pkg, window, home, screen, bounds, anchor, taskId, preCap)
                 if (mesh != null) {
@@ -1758,4 +1760,24 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         const val START_RECENTS = 6
         const val START_RECENTS_HYPER = 9
     }
+}
+
+/**
+ * Only start a fresh Genie opening transition when launching from the icon bounds.
+ * Gesture cancellations (`!resuming`) and mid-air takeovers without an existing mesh
+ * must settle the live window from its current pose instead of restarting from the icon.
+ */
+internal fun shouldUseIosGenie(
+    opening: Boolean,
+    resuming: Boolean,
+    startPose: WindowPose,
+    iconWidth: Float,
+    iconHeight: Float,
+): Boolean {
+    if (!opening) return true
+    if (!resuming) return false
+    if (iconWidth <= 0f || iconHeight <= 0f) return false
+    return startPose.alpha <= .05f &&
+        startPose.width <= iconWidth * 1.15f &&
+        startPose.height <= iconHeight * 1.15f
 }
