@@ -181,7 +181,20 @@ internal object RecentsNavigation {
         }
     }
 
+    private val systemBars by lazy {
+        runCatching {
+            Class.forName("android.view.IWindowManager")
+                .getMethod("setRecentsAppBehindSystemBars", java.lang.Boolean.TYPE)
+        }.getOrNull()
+    }
+
     fun update(runner: IBinder, state: Int) {
+        // ActionPerformer hands the bars to Home when the gesture commits.
+        // A re-grab or reversal returns control to the app before its first frame.
+        if (state != IDLE) {
+            runCatching { systemBars?.invoke(manager, state == CLOSE) }
+                .onFailure { Log.w("HomeSwipe", "Cannot transfer system bar ownership", it) }
+        }
         val method = update ?: return
         val intercept = state != IDLE
         runCatching { method.invoke(manager, intercept, intercept, state, -1, runner) }
