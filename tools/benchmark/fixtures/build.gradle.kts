@@ -13,6 +13,8 @@ android {
         minSdk = 35
         targetSdk = 36
     }
+    // Keep per-build SDK reporting metadata out of these local-only inputs.
+    dependenciesInfo { includeInApk = false }
     flavorDimensions += "slot"
     productFlavors {
         for (slot in listOf("a", "b", "c", "d")) {
@@ -22,7 +24,11 @@ android {
             }
         }
     }
-    buildTypes.named("release") { signingConfig = signingConfigs.getByName("debug") }
+    buildTypes.named("release") {
+        signingConfig = signingConfigs.getByName("debug")
+        // The launcher records the revision. Identical fixtures must match across commits.
+        vcsInfo.include = false
+    }
 }
 
 val fixtureApks = configurations.create("fixtureApks") {
