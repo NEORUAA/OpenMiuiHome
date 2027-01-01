@@ -3,6 +3,8 @@ package com.miui.home.theme.ios
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
@@ -102,6 +104,55 @@ import kotlin.math.roundToInt
 internal val LocalIosAppearance = staticCompositionLocalOf { false }
 
 private val LocalAppWindow = staticCompositionLocalOf { false }
+
+private val setBackdropEffect by lazy {
+    runCatching {
+        RenderNode::class.java.getMethod("setBackdropRenderEffect", RenderEffect::class.java)
+    }.getOrNull()
+}
+
+// Fuse miuix blur colorControls with LinearLight (mode 100). Use the
+// system widget's neutral 0xAD blend channel at 20% strength.
+private const val FREEFORM_COLOR_CONTROLS = """
+    uniform shader backdrop;
+    half4 main(float2 position) {
+        half4 sampleColor = backdrop.eval(position);
+        half3 rgb = sampleColor.rgb / max(sampleColor.a, 0.001);
+        rgb = sqrt(mix(rgb * rgb, half3(1.0), 0.105));
+        rgb = (rgb - 0.5) * 1.24 + 0.5;
+        half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
+        rgb = saturate(mix(half3(luma), rgb, 2.4));
+        half3 light = saturate(rgb + (2.0 * 173.0 / 255.0 - 1.0));
+        return half4(mix(rgb, light, 0.2) * sampleColor.a, sampleColor.a);
+    }
+"""
+
+private val freeformColors by lazy {
+    RenderEffect.createRuntimeShaderEffect(RuntimeShader(FREEFORM_COLOR_CONTROLS), "backdrop")
+}
+
+// HWUI samples earlier cards inside the existing continuous clip. Keep the
+// foreground preview and its privacy treatment outside this cached node.
+internal fun Modifier.iosFreeformBackdrop(): Modifier = drawWithCache {
+    val node = setBackdropEffect?.let { setter ->
+        runCatching {
+            val radius = 24.dp.toPx()
+            val blur = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+            val effect = RenderEffect.createChainEffect(freeformColors, blur)
+            RenderNode("FreeformBackdrop").apply {
+                setPosition(0, 0, size.width.roundToInt(), size.height.roundToInt())
+                setter.invoke(this, effect)
+                beginRecording()
+                endRecording()
+            }
+        }.getOrNull()
+    }
+    onDrawBehind {
+        val canvas = drawContext.canvas.nativeCanvas
+        if (node != null && canvas.isHardwareAccelerated) canvas.drawRenderNode(node)
+        else drawRect(Color(0x4DA9A9A9))
+    }
+}
 
 internal enum class IosGlass { Dock, Search, Folder, Library, Widget, CloseBox }
 

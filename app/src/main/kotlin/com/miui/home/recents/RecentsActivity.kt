@@ -119,6 +119,7 @@ import com.miui.home.theme.ios.iosDeckDimming
 import com.miui.home.theme.ios.iosDeckDismisses
 import com.miui.home.theme.ios.iosDeckHeaderOpacity
 import com.miui.home.theme.ios.iosDeckPagingSpring
+import com.miui.home.theme.ios.iosFreeformBackdrop
 import com.miui.home.theme.ios.iosRubberBand
 import com.miui.home.theme.ios.iosRubberBandTravel
 import com.miui.home.theme.ios.IOS_DECK_HEADER_SNAPSHOT_GAP_DP
@@ -1399,11 +1400,17 @@ internal fun TaskImage(task: RecentTask, frame: TaskPreview?, blurred: Boolean, 
         })
         return
     }
+    val backdrop = when {
+        frame?.freeform != true -> Modifier.background(background)
+        deckIndex == null -> Modifier.background(Color(0x33FFFFFF))
+        LocalWorkspaceMaterial.current.enabled -> remember { Modifier.iosFreeformBackdrop() }
+        else -> Modifier.background(background)
+    }
     Box(surface.clip(WindowCorners(corners.radius).shape()).drawWithContent {
         drawContent()
         val amount = dim()
         if (amount > 0f) drawRect(Color.Black.copy(alpha = amount))
-    }.background(if (frame?.freeform == true) Color(0x33FFFFFF) else background), contentAlignment = Alignment.Center) {
+    }.then(backdrop), contentAlignment = Alignment.Center) {
         if (frame != null) {
             TaskPreviewImage(frame, null, blurred, upright = corners.upright)
             if (!blurred) return@Box
