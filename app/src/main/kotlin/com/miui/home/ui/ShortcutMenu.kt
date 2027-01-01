@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
@@ -51,6 +52,11 @@ import com.miui.home.theme.ios.IosShortcutMenu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.glass.glassShadow
+import top.yukonga.miuix.kmp.material.EdgeLightSource
+import top.yukonga.miuix.kmp.material.EdgeStroke
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.edgeStroke
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Delete
@@ -184,7 +190,7 @@ fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
         val ink = if (surface.red > .5f) Color.Black else Color(0xE6FFFFFF)
         CompositionLocalProvider(LocalDensity provides menuDensity) {
             // Position from measured height so multi-line shortcut labels cannot move the anchor.
-            Glass(Modifier.offset { IntOffset(left.roundToInt(), 0) }.width(width).heightIn(max = available)
+            ShortcutPlate(Modifier.offset { IntOffset(left.roundToInt(), 0) }.width(width).heightIn(max = available)
                 .graphicsLayer {
                     val progress = transition.value.coerceAtLeast(0f)
                     translationY = if (placeBelow) rect.bottom + 8.dp.toPx() else rect.top - size.height - 8.dp.toPx()
@@ -206,7 +212,7 @@ fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
                     if (!visible) awaitPointerEventScope {
                         while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
                     }
-                }, radius = 24.dp, opacity = .77f, light = surface.red > .5f, blur = 60.dp) {
+                }, light = surface.red > .5f) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     when {
                         item.isStack -> StackMenu(ui, item, content, editable, ink)
@@ -302,6 +308,29 @@ fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
                 }
             }
         }
+    }
+}
+
+private val menuStroke = EdgeStroke(
+    width = 1.2.dp,
+    bevel = 1.2.dp,
+    color = Color.White.copy(alpha = .1f),
+    primary = EdgeLightSource(.2f, .5f, 0f, intensity = .7f),
+    secondary = EdgeLightSource(.8f, .9f, 0f, intensity = .7f),
+)
+
+@Composable
+private fun ShortcutPlate(modifier: Modifier, light: Boolean, content: @Composable BoxScope.() -> Unit) {
+    val radius = 24.dp
+    val shape = RoundedRectangle(radius)
+    val glassShape = remember { GlassShape(radius) }
+    Box(modifier.glassShadow(glassShape).clip(shape)) {
+        ClassicBlurLayer(Modifier.matchParentSize().edgeStroke(glassShape, menuStroke).smoothMask(shape),
+            radius, ClassicBlur.Popup, !light) {
+            Glass(Modifier.matchParentSize(), radius, shape, opacity = .77f, light = light,
+                blur = ClassicBlur.Popup.blur, stroke = menuStroke) {}
+        }
+        content()
     }
 }
 

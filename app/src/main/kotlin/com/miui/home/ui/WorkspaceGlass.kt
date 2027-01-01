@@ -169,6 +169,10 @@ private val glassApi by lazy {
     }.getOrNull() else null
 }
 
+// Replaying a native blur node in a translated or scaled backdrop changes its
+// sample coordinates on the original surface, including other views sharing it.
+internal val canRecordWorkspace get() = !sceneBlurSupported && glassApi == null
+
 private class WorkspaceLayer<T : Any>(
     context: Context, private val api: BlurApi, private val fallback: () -> Unit, private val render: View.(T) -> Unit,
 ) : View(context) {
@@ -247,6 +251,10 @@ internal enum class ClassicBlur(val blur: Dp, val light: List<Pair<Int, Int>>, v
     Folder(50.dp,
         listOf(0xE6747474.toInt() to 15, 0x99525252.toInt() to 18, 0x33D1D1D1 to 3),
         listOf(0x66777777 to 19, 0x33747474 to 15, 0x33000000 to 3)),
+    // GlassMaterials.popupViewGlass, using the corresponding MIUI blend mode IDs.
+    Popup(60.dp,
+        listOf(0x05000000 to 120, 0x99FFFFFF.toInt() to 21, 0x99FFFFFF.toInt() to 20),
+        listOf(0x1A000000 to 120, 0x996C6C6C.toInt() to 28, 0x99060606.toInt() to 21)),
     Indicator(18.dp,
         listOf(0x80666666.toInt() to 15, 0x26F1F1F1 to 18, 0x1AD1D1D1 to 3),
         listOf(0x1A666666 to 19, 0x33585858 to 12, 0x33585858 to 16)),
@@ -270,7 +278,9 @@ internal fun ClassicBlurLayer(
         return
     }
     val corner = with(LocalDensity.current) { radius.toPx() }
-    val blur = with(launcherDensity()) { token.blur.roundToPx() }
+    // ShortcutMenu already provides the launcher density for its entire plate.
+    val density = if (token == ClassicBlur.Popup) LocalDensity.current else launcherDensity()
+    val blur = with(density) { token.blur.roundToPx() }
     val palette = if (dark) token.dark else token.light
     androidx.compose.runtime.key(blur) {
         AndroidView(
