@@ -417,10 +417,10 @@ class TaskRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun dismiss(task: RecentTask): Boolean {
+    fun dismiss(task: RecentTask, clearAll: Boolean = false): Boolean {
         context.home.trial?.let { return !it.liveTasks && it.dismiss(task.id) }
         if (task.locked(context.home.load()) || task.packageName in systemLocks(task.userId)) return false
-        if (task.panes.isNotEmpty()) return task.panes.all { dismiss(it.task) }
+        if (task.panes.isNotEmpty()) return task.panes.all { dismiss(it.task, clearAll) }
         if (task.id < 0) {
             val key = task.app?.key?.key ?: return false
             context.getSharedPreferences("app_usage", 0).edit().remove(key).apply()
@@ -428,16 +428,25 @@ class TaskRepository(private val context: Context) {
             return true
         }
         if (!privileged) return false
+        // HyperOS checks sibling tasks and cleans eligible processes itself.
+        // Removing the task first skips that policy for apps with service processes.
+        val success = if (clearAll) {
+            removeTask(task) || !isPresent(task) || swipeClean(task)
+        } else {
+            swipeClean(task) || removeTask(task) || !isPresent(task)
+        }
+        if (success) snapshots.remove(task.id)
+        return success
+    }
+
+    private fun removeTask(task: RecentTask): Boolean {
         val canRemove = context.checkSelfPermission("android.permission.REMOVE_TASKS") == PackageManager.PERMISSION_GRANTED
-        val removed = if (canRemove && service != null) {
+        return if (canRemove && service != null) {
             runCatching {
                 val target = requireNotNull(service)
                 target.javaClass.getMethod("removeTask", Integer.TYPE).invoke(target, task.id) as Boolean
             }.onFailure { Log.w("HomeOverview", "Window manager could not remove the task", it) }.getOrDefault(false)
         } else false
-        val success = removed || !isPresent(task) || swipeClean(task)
-        if (success) snapshots.remove(task.id)
-        return success
     }
 
     @Suppress("DEPRECATION")
@@ -454,7 +463,7 @@ class TaskRepository(private val context: Context) {
             val config = type.getConstructor(Integer.TYPE, String::class.java, Integer.TYPE, Integer.TYPE)
                 .newInstance(7, task.packageName, task.userId, task.id)
             type.getMethod("setRemoveTaskNeeded", java.lang.Boolean.TYPE).invoke(config, true)
-            manager.getMethod("kill", type).invoke(null, config) == true || !isPresent(task)
+            manager.getMethod("kill", type).invoke(null, config) == true
         }.onFailure { Log.w("HomeOverview", "MIUI swipe cleanup failed", it) }.getOrDefault(false)
     }
 

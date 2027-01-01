@@ -314,9 +314,11 @@ private fun ComponentActivity.OverviewContent(
     SideEffect { drag?.taskCount = tasks.orEmpty().size }
     if (!visible && drag != null && !drag.fromHome && !drag.prepareCards) return
 
-    suspend fun dismiss(entries: List<RecentTask>): Boolean {
+    suspend fun dismiss(entries: List<RecentTask>, clearAll: Boolean = false): Boolean {
         val removed = withContext(Dispatchers.IO) {
-            entries.filter { task -> runCatching { repository.dismiss(task) }.getOrDefault(false) }.mapTo(mutableSetOf()) { it.id }
+            entries.filter { task ->
+                runCatching { repository.dismiss(task, clearAll) }.getOrDefault(false)
+            }.mapTo(mutableSetOf()) { it.id }
         }
         val remaining = if (entries.any { it.panes.isNotEmpty() && it.id !in removed }) repository.tasks(source)
             else tasks.orEmpty().filterNot { it.id in removed }
@@ -660,7 +662,7 @@ private fun ComponentActivity.OverviewContent(
                                     1f,
                                     spring(.87f, 540f / (durationScale * durationScale)),
                                 )
-                                dismiss(targets)
+                                dismiss(targets, clearAll = true)
                             } finally {
                                 scene.close()
                                 leaving = leaving - targetIds
