@@ -19,17 +19,22 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +67,7 @@ import com.miui.home.widget.GOOGLE_SEARCH
 import com.miui.home.widget.SELECTED_ENGINE
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -136,7 +142,8 @@ internal fun DesktopSearchBar(ui: Interactions, metrics: Geometry) {
         if (glass) {
             WorkspaceGlass(frame.then(outline), (21f * unit).dp, ContinuousCapsule, searchBarGlass) {}
         } else {
-            val tint = style.background?.let { Color(it) } ?: Color(0x14000000)
+            val fallback = if (LocalHomeInk.current == Color.Black) Color(0x14000000) else Color(0x24F2F2F2)
+            val tint = style.background?.let { Color(it) } ?: fallback
             Box(frame.background(tint, ContinuousCapsule).then(outline))
         }
         content()
@@ -216,18 +223,29 @@ private fun Interactions.customizeSearchWidget() {
 @Composable
 internal fun SearchBarMenu(ui: Interactions, metrics: Geometry) {
     val unit = metrics.unit / metrics.density
+    val scope = rememberCoroutineScope()
     val appear = remember { Animatable(0f) }
+    var dismissing by remember { mutableStateOf(false) }
+    fun closeMenu(after: () -> Unit = {}) {
+        if (dismissing) return
+        dismissing = true
+        scope.launch {
+            appear.animateTo(0f, tween(160))
+            if (ui.panel == Panel.SEARCH_MENU) ui.back()
+            after()
+        }
+    }
     LaunchedEffect(metrics.search) {
         if (!metrics.fullSearch) ui.back() else appear.animateTo(1f, tween(200))
     }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = appear.value }
-        .background(Color(0x80000000)).clickable(interactionSource = null, indication = null) { ui.back() }) {
+        .background(Color(0x80000000)).clickable(interactionSource = null, indication = null) { closeMenu() }) {
         if (metrics.search == "4") {
             Glass(Modifier.align(Alignment.TopCenter)
                 .offset { IntOffset(0, (metrics.searchY - 91 * metrics.unit).roundToInt()) }
                 .width((178f * unit).dp), (16f * unit).dp, opacity = .9f) {
                 MenuRow(R.string.edit, MiuixIcons.Symbol.Edit.toImageVector(), MiuixTheme.colorScheme.onSurface) {
-                    ui.customizeSearchWidget()
+                    closeMenu { ui.customizeSearchWidget() }
                 }
             }
             return@Box
@@ -255,15 +273,16 @@ internal fun SearchBarMenu(ui: Interactions, metrics: Geometry) {
                 }
                 drawPath(point, fill)
             }
-            Box(Modifier.size((86f * unit).dp, (50f * unit).dp)
+            Box(Modifier.height((50f * unit).dp).widthIn(min = (86f * unit).dp)
                 .background(fill, RoundedRectangle((12f * unit).dp))
                 .clickable(interactionSource = null, indication = null) {
-                    ui.back()
-                    val intent = Intent("android.search.action.SEARCH_SETTINGS").setPackage(SEARCH_PACKAGE)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                    if (!ui.activity.open(intent)) ui.activity.open(Intent(ui.activity, SearchSettingsActivity::class.java))
-                }, contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.settings), fontSize = (14f * unit).sp, color = ink)
+                    closeMenu {
+                        val intent = Intent("android.search.action.SEARCH_SETTINGS").setPackage(SEARCH_PACKAGE)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                        if (!ui.activity.open(intent)) ui.activity.open(Intent(ui.activity, SearchSettingsActivity::class.java))
+                    }
+                }.padding(horizontal = (20f * unit).dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.settings), fontSize = (14f * unit).sp, color = ink, maxLines = 1)
             }
         }
     }

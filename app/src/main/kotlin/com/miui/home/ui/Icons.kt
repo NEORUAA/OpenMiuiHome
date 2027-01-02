@@ -721,7 +721,7 @@ fun FolderIcon(
                 if (shadePlate) Spacer(Modifier.matchParentSize().background(shortcutPressTint, shape))
             }
         }
-        if (folderBadges.whole > 0) {
+        if (folderBadges.whole > 0 && (metrics.ios || !editing)) {
             if (metrics.ios) IosNotificationBadge(folderBadges.whole, minOf(60.dp, width, height))
             else Badge(folderBadges.whole, minOf(60.dp, width, height))
         } else if (perAppBadges && !editing) {

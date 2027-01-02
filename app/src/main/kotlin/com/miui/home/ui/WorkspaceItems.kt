@@ -200,7 +200,9 @@ fun HomePage(
             item.isWidget -> WidgetSurface(ui, item, width, height, now, weather, surface.captureWidget(ui, item))
             else -> {
                 val source = if (item.isLargeIcon || item.isAppPair) modifier.captureWidget(ui, item) else modifier
-                val count = if (badgeEnabled && entry != null) badges[badgeKey(entry.packageName, item.profile)] ?: 0 else 0
+                val count = if (badgeEnabled && (!ui.editing || metrics.ios) && entry != null) {
+                    badges[badgeKey(entry.packageName, item.profile)] ?: 0
+                } else 0
                 val tap = if (metrics.ios) source.shortcutPress(ui, item) else source.shortcutTap(ui, item, pressed)
                 AppIcon(entry, width, tap, item, count, download?.percent, interaction = ui)
             }
@@ -558,10 +560,12 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
                 .semantics { contentDescription = title; onLongClick { ui.longPress(item); true } }
             if (metrics.laptop && entry != null) RunningIndicator(ui, entry, rect, metrics)
             if (item.isFolder) FolderIcon(item, rememberVisibleChildren(state, catalog, item.id), catalog, side, side,
-                metrics, modifier, ui, if (state.enabled(Preference.BADGES)) badges else emptyMap()) { ui.open(item) }
+                metrics, modifier, ui, if (state.enabled(Preference.BADGES)) badges else emptyMap()) {
+                if (metrics.ios || !ui.editing) ui.open(item)
+            }
             else AppIcon(entry, side, modifier.shortcutPress(ui, item)
                 .dockDrag(ui.appDock, entry?.takeIf { item.type == ItemType.APP && !item.isAppPair }, cx), item,
-                badge = if (state.enabled(Preference.BADGES) && entry != null) badges[badgeKey(entry.packageName, item.profile)] ?: 0 else 0,
+                badge = if (state.enabled(Preference.BADGES) && (!ui.editing || metrics.ios) && entry != null) badges[badgeKey(entry.packageName, item.profile)] ?: 0 else 0,
                 progress = downloads[entry?.packageName ?: item.packageName()]?.percent)
             if (metrics.ios && ui.editing && !dragHidden && expandedFolder != item.id && item.isShortcut) {
                 IosEditRemoveBadge(Modifier.offset {
@@ -645,11 +649,11 @@ private fun SearchCapsule(ui: Interactions, metrics: Geometry) {
     val unit = metrics.unit / metrics.density
     val assistant = metrics.search == "3"
     val label = stringResource(if (assistant) R.string.search_xiaoai else R.string.search)
-    val action = Modifier.size(((if (assistant) 73f else 61f) * unit).dp, (30f * unit).dp).pressScale {
-        if (assistant) ui.activity.askXiaoAi("small") else ui.showSearch()
+    val action = Modifier.height((30f * unit).dp).widthIn(min = ((if (assistant) 73f else 61f) * unit).dp).pressScale {
+        if (assistant) ui.activity.askXiaoAi("little") else ui.showSearch()
     }
     WorkspaceGlass(action, (15f * unit).dp, ContinuousCapsule, classic = ClassicBlur.Indicator) {
-        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.align(Alignment.Center).padding(horizontal = (11f * unit).dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy((3 * unit).dp)) {
             if (assistant) AssistantMark(Modifier.size((15f * unit).dp), ink)
             else {
@@ -681,7 +685,8 @@ fun DragSurface(ui: Interactions, catalog: Catalog) {
     val item = drag.item
     val width = with(LocalDensity.current) { drag.bounds.width.toDp() }
     val height = with(LocalDensity.current) { drag.bounds.height.toDp() }
-    val removing = active != null && ui.overRemoveArea(active.center)
+    val topAction = if (active != null && !ui.geometry.ios && !ui.editing) ui.dragTopAction(active, catalog) else TopAction.NONE
+    val removing = active != null && topAction != TopAction.NONE && ui.overRemoveArea(active.center)
     val dragScale by animateFloatAsState(if (removing) .81f else 1.08f, spring(.79f, 490f), label = "Dragged item")
     val settleProgress = remember(settling) { Animatable(0f) }
     val speed = ui.launcherState.durationScale.coerceAtLeast(.01f)
@@ -726,12 +731,21 @@ fun DragSurface(ui: Interactions, catalog: Catalog) {
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
-        if (active != null && !ui.geometry.ios && !ui.editing && !item.isFolder) {
+        if (active != null && topAction != TopAction.NONE) {
             Box(Modifier.fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+                val label = when {
+                    drag.source != null -> R.string.cancel
+                    topAction == TopAction.UNINSTALL -> R.string.uninstall
+                    else -> R.string.remove
+                }
+                val asset = if (topAction == TopAction.UNINSTALL) "menu_on_top_uninstall_new.svg" else "menu_on_top_delete_new.svg"
                 val color = if (removing) Color(0xFFEE3D36) else Color.White
                 Glass(Modifier.padding(top = 16.dp).size(78.dp, 34.dp), 17.dp, ContinuousCapsule) {
-                    Symbol(MiuixIcons.Symbol.Delete, stringResource(if (drag.source == null) R.string.remove else R.string.cancel),
-                        Modifier.align(Alignment.Center).size(22.dp), tint = color)
+                    if (removing) Spacer(Modifier.fillMaxSize().background(Color(0xFFE83739), ContinuousCapsule))
+                    Illustration(asset, Modifier.align(Alignment.Center).size(28.dp), 112) {
+                        Symbol(MiuixIcons.Symbol.Delete, stringResource(label),
+                            Modifier.align(Alignment.Center).size(22.dp), tint = if (removing) Color.White else color)
+                    }
                 }
             }
         }

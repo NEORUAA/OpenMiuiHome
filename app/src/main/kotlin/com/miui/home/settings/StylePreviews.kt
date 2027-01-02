@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
@@ -130,7 +131,7 @@ internal fun StylePreviews(
                         if (legacyWaterfall && key == Preference.RECENTS && option == "vertical") {
                             Miniature(key, option, backOnRight, surface, legacyWaterfall = true)
                         } else if (animation != null) {
-                            MotionIllustration(animation, surface) {
+                            MotionIllustration(animation, surface, playing = active) {
                                 if (option == "elderlyMan") {
                                     Illustration("jeejen_mode_icon.svg", surface, if (tablet) 900 else 432) {
                                         Miniature(key, option, backOnRight, surface)
@@ -160,7 +161,8 @@ internal fun StylePreviews(
                         }
                     }
                     Text(label, modifier = Modifier.padding(top = 8.dp),
-                        color = if (active) colors.primary else colors.onSurface, fontSize = 16.sp, maxLines = 1)
+                        color = if (active) colors.primary else colors.onSurface, fontSize = 16.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

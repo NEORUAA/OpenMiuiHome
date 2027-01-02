@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +29,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -75,6 +77,7 @@ internal fun FolderEditor(
     val editor = rememberTextFieldState(initialName)
     val originalPrediction = state.preferences[predictionKey(item.id)] == "1"
     var prediction by remember(item.id) { mutableStateOf(originalPrediction) }
+    var predictionTouched by remember(item.id) { mutableStateOf(false) }
     var selected by remember(item.id) { mutableStateOf(initial) }
     var visible by remember(item.id) { mutableStateOf(true) }
     val focus = LocalFocusManager.current
@@ -126,19 +129,37 @@ internal fun FolderEditor(
     }
     val controls: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier.padding(horizontal = 12.dp)) {
+            val clearAsset = if (isSystemInDarkTheme()) "ic_folder_picker_name_clear_dark.svg"
+                else "ic_folder_picker_name_clear_light.svg"
             BasicTextField(
                 state = editor,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 55.dp).onFocusChanged { focused ->
                     if (focused.isFocused && editor.text.toString() == initialName) {
                         editor.edit { selection = TextRange(0, length) }
                     }
-                }.background(colors.onSurface.copy(.06f), RoundedRectangle(15.dp)).padding(horizontal = 16.dp),
-                decorator = { content -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) { content() } },
+                }.background(colors.onSurface.copy(.06f), RoundedRectangle(15.dp)).padding(start = 16.dp, end = 10.dp),
+                decorator = { content ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { content() }
+                        if (editor.text.isNotEmpty()) {
+                            Box(
+                                Modifier.size(34.dp).pressScale { editor.clearText() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Illustration(clearAsset, Modifier.size(20.dp), 80) {
+                                    Icon(MiuixIcons.Symbol.Close1.toImageVector(), stringResource(R.string.drawer_search_clear),
+                                        Modifier.size(16.dp), tint = colors.onSurfaceVariantActions)
+                                }
+                            }
+                        }
+                    }
+                },
                 inputTransformation = InputTransformation.maxLengthTrim(80),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 onKeyboardAction = { focus.clearFocus() },
                 lineLimits = TextFieldLineLimits.SingleLine,
-                textStyle = TextStyle(fontSize = 16.sp, color = colors.onSurfaceVariantActions),
+                cursorBrush = SolidColor(colors.primary),
+                textStyle = TextStyle(fontSize = 16.sp, color = colors.onSurface),
             )
             Spacer(Modifier.height(12.dp))
             val aspect = if (tablet) 17f / 12 else 46f / 27
@@ -180,6 +201,10 @@ internal fun FolderEditor(
                         items(options, key = { it.type }) { style ->
                             FolderSizeOption(style, tablet, selected == style) {
                                 focus.clearFocus()
+                                if (selected == FolderStyle.Small && style != FolderStyle.Small && !predictionTouched &&
+                                    state.preferences[predictionKey(item.id)] == null) {
+                                    prediction = true
+                                }
                                 selected = style
                             }
                         }
@@ -192,7 +217,10 @@ internal fun FolderEditor(
                         title = stringResource(R.string.predict_frequent),
                         checked = enabled && prediction,
                         enabled = enabled,
-                        onCheckedChange = { prediction = it },
+                        onCheckedChange = {
+                            predictionTouched = true
+                            prediction = it
+                        },
                     )
                 }
             }

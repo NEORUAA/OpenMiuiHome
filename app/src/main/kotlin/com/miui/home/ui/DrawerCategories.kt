@@ -93,7 +93,12 @@ private fun HomeApplication.changeCategories(edit: DrawerCategories.() -> Unit) 
 }
 
 @Composable
-fun CategoryList(groups: List<DrawerCategory>, catalog: Catalog, open: (DrawerCategory) -> Unit) {
+fun CategoryList(
+    groups: List<DrawerCategory>,
+    catalog: Catalog,
+    onEdit: (DrawerCategory) -> Unit,
+    onDelete: (DrawerCategory) -> Unit,
+) {
     val app = LocalContext.current.home
     val items = remember(catalog, groups) {
         val keys = catalog.entries.mapTo(mutableSetOf()) { it.categoryKey }
@@ -145,10 +150,15 @@ fun CategoryList(groups: List<DrawerCategory>, catalog: Catalog, open: (DrawerCa
                                 position = index + (offset / height).roundToInt()
                             }
                         }.padding(15.dp), tint = colors.onBackground.copy(.45f))
-                    Text(group.title, modifier = Modifier.weight(1f), color = colors.onBackground, fontSize = 16.sp, maxLines = 1)
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight().clickable { onEdit(group) },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(group.title, color = colors.onBackground, fontSize = 16.sp, maxLines = 1)
+                    }
                     val description = stringResource(R.string.drawer_remove_category, group.title)
                     Box(Modifier.size(58.dp, 48.dp).semantics { contentDescription = description }
-                        .clickable { open(group) }, contentAlignment = Alignment.Center) {
+                        .clickable { onDelete(group) }, contentAlignment = Alignment.Center) {
                         Box(Modifier.size(23.dp).background(Color(0xFFFF253A), ContinuousCapsule),
                             contentAlignment = Alignment.Center) {
                             Icon(MiuixIcons.Symbol.SubtractSetCircleBottom.toImageVector(), null,
@@ -158,7 +168,7 @@ fun CategoryList(groups: List<DrawerCategory>, catalog: Catalog, open: (DrawerCa
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(56.dp).clickable { open(DrawerCategory(0, "", emptySet())) }
+        Box(Modifier.fillMaxWidth().height(56.dp).clickable { onEdit(DrawerCategory(0, "", emptySet())) }
             .padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
             Text(stringResource(R.string.drawer_category_create), color = colors.primary, fontSize = 16.sp)
         }

@@ -1,8 +1,11 @@
 package com.miui.home.ui
 
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.Rect as AndroidRect
+import android.net.Uri
 import android.os.SystemClock
 import com.miui.home.HomeHaptics
 import android.view.MotionEvent
@@ -70,6 +73,29 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class Panel { NONE, SETTINGS, WIDGETS, PAGES, EFFECTS, DRAWER, SEARCH, SEARCH_MENU, CUSTOMIZE }
+
+internal enum class TopAction { NONE, REMOVE, UNINSTALL }
+
+internal fun topActionForItem(
+    item: Item,
+    drawer: Boolean,
+    locked: Boolean,
+    uninstallable: Boolean,
+): TopAction {
+    if (locked || item.isFolder) return TopAction.NONE
+    if (item.type != ItemType.APP) return TopAction.REMOVE
+    if (drawer) return TopAction.REMOVE
+    return if (uninstallable) TopAction.UNINSTALL else TopAction.NONE
+}
+
+internal fun combineTopActions(actions: Iterable<TopAction>): TopAction {
+    var result = TopAction.NONE
+    for (action in actions) {
+        if (action == TopAction.UNINSTALL) return TopAction.UNINSTALL
+        if (action == TopAction.REMOVE) result = TopAction.REMOVE
+    }
+    return result
+}
 
 class DragSource(val entry: AppEntry, val shortcut: ShortcutInfo? = null, val icon: Bitmap? = null) {
     var bounds = Rect.Zero
@@ -488,6 +514,44 @@ class Interactions internal constructor(
         if (animate && host != null) host.open(item, target) else activity.open(target)
     }
 
+    internal fun itemTopAction(item: Item, catalog: com.miui.home.model.Catalog = home.catalog.value): TopAction {
+        val entry = catalog.resolve(item)
+        val uninstallable = entry != null &&
+            entry.info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0
+        return topActionForItem(item, launcherState.drawer, launcherState.locked, uninstallable)
+    }
+
+    internal fun selectionTopAction(ids: Set<Long>, catalog: com.miui.home.model.Catalog = home.catalog.value): TopAction {
+        val items = launcherState.workspace.items
+        return combineTopActions(items.asSequence().filter { it.id in ids }.map { itemTopAction(it, catalog) }.asIterable())
+    }
+
+    internal fun dragTopAction(current: Drag, catalog: com.miui.home.model.Catalog = home.catalog.value): TopAction {
+        if (current.source != null) return TopAction.REMOVE
+        return if (current.item.id in selected) selectionTopAction(selected, catalog)
+        else itemTopAction(current.item, catalog)
+    }
+
+    internal fun performTopAction(ids: Set<Long>) {
+        if (launcherState.locked) return
+        val catalog = home.catalog.value
+        val items = launcherState.workspace.items.filter { it.id in ids }
+        val removable = items.filter { itemTopAction(it, catalog) == TopAction.REMOVE }.mapTo(linkedSetOf()) { it.id }
+        val uninstallable = items.filter { itemTopAction(it, catalog) == TopAction.UNINSTALL }
+            .mapNotNull { catalog.resolve(it) }
+            .distinctBy { it.packageName to it.user }
+        if (removable.isNotEmpty()) remove(removable)
+        if (uninstallable.isNotEmpty()) {
+            selected = emptySet()
+            menu = null
+            customize = null
+            val target = uninstallable.first()
+            val intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", target.packageName, null))
+                .putExtra(Intent.EXTRA_USER, target.user)
+            activity.open(intent)
+        }
+    }
+
     fun remove(ids: Set<Long>) {
         if (launcherState.locked) return
         val pins = if (launcherState.drawer) emptyList() else launcherState.workspace.items
@@ -596,7 +660,7 @@ class Interactions internal constructor(
             val zone = folderZone?.takeIf { it.folder == open }
             return DropTarget(Cell(-1, zone?.rank(point, item) ?: Int.MAX_VALUE, 0, open), open)
         }
-        if (overRemoveArea(point)) return null
+        if (overRemoveArea(point) && dragTopAction(current) != TopAction.NONE) return null
         val state = launcherState
         val space = state.workspace
         val catalog = home.catalog.value
@@ -736,10 +800,11 @@ class Interactions internal constructor(
             return
         }
         if (target == null) {
-            if (desktop == null && folderId == null && overRemoveArea(last.center) && !last.item.isFolder && last.source == null) {
+            if (desktop == null && folderId == null && overRemoveArea(last.center) &&
+                last.source == null && dragTopAction(last) != TopAction.NONE) {
                 drag = null
                 settlingDrop = null
-                remove(if (last.item.id in batch) batch else setOf(last.item.id))
+                performTopAction(if (last.item.id in batch) batch else setOf(last.item.id))
             } else {
                 cancelDrag()
             }

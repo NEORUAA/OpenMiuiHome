@@ -110,7 +110,12 @@ internal fun Illustration(file: String?, modifier: Modifier, width: Int = 432, f
 }
 
 @Composable
-internal fun MotionIllustration(name: String, modifier: Modifier, fallback: @Composable () -> Unit) {
+internal fun MotionIllustration(
+    name: String,
+    modifier: Modifier,
+    playing: Boolean = true,
+    fallback: @Composable () -> Unit,
+) {
     val context = LocalContext.current.applicationContext
     key(name) {
         val data by produceState<String?>(null) {
@@ -121,10 +126,12 @@ internal fun MotionIllustration(name: String, modifier: Modifier, fallback: @Com
             LottieCompositionSpec.JsonString(json), cacheKey = "launcher:$name"
         ).value
         if (composition == null) fallback()
-        else {
+        else if (playing) {
             val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
             LottieAnimation(composition, modifier, isPlaying = lifecycle.isAtLeast(Lifecycle.State.STARTED),
                 iterations = LottieConstants.IterateForever, contentScale = ContentScale.FillBounds)
+        } else {
+            LottieAnimation(composition, progress = { 0f }, modifier = modifier, contentScale = ContentScale.FillBounds)
         }
     }
 }

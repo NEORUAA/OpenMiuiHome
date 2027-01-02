@@ -215,23 +215,33 @@ internal fun DrawerSearch(
 
 @Composable
 internal fun DrawerFilters(
-    selected: Int, ink: Color, onSelect: (Int, Offset) -> Unit, search: () -> Unit,
+    selected: Int,
+    availableColors: Set<Int>,
+    ink: Color,
+    light: Boolean,
+    onSelect: (Int, Offset) -> Unit,
+    search: () -> Unit,
 ) {
     val names = listOf(R.string.all, R.string.drawer_red, R.string.drawer_yellow, R.string.drawer_green,
         R.string.drawer_blue, R.string.drawer_purple, R.string.drawer_black)
+    val visibleIndices = remember(availableColors) {
+        filterTints.indices.filter { it == 0 || availableColors.isEmpty() || it in availableColors }
+    }
     val scroll = rememberLazyListState()
-    LaunchedEffect(selected) {
-        if (selected > 0) {
+    LaunchedEffect(selected, visibleIndices) {
+        val pos = visibleIndices.indexOf(selected)
+        if (pos > 0) {
             val half = scroll.layoutInfo.viewportSize.width / 2
             val step = scroll.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0
-            scroll.animateScrollToItem(selected, step / 2 - half)
+            scroll.animateScrollToItem(pos, step / 2 - half)
         }
     }
     Row(Modifier.fillMaxWidth().height(drawerFilterHeight), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         DrawerGlass(Modifier.weight(1f), drawerFilterHeight, searchBarGlass) {
             LazyRow(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-                items(filterTints.size) { index ->
+                items(visibleIndices.size, key = { visibleIndices[it] }) { pos ->
+                    val index = visibleIndices[pos]
                     val chosen = selected == index
                     val label = stringResource(names[index])
                     var center by remember { mutableStateOf(Offset.Zero) }
@@ -240,8 +250,9 @@ internal fun DrawerFilters(
                         .selectable(chosen, role = Role.RadioButton, onClick = { onSelect(if (chosen) 0 else index, center) }),
                         contentAlignment = Alignment.Center) {
                         val amount by animateFloatAsState(if (chosen) 1f else 0f, spring(.85f, 500f), label = "Filter")
+                        val selectionFill = if (light) Color.Black.copy(.12f * amount) else Color.White.copy(.93f * amount)
                         Canvas(Modifier.size(40.dp)) {
-                            drawCircle(Color.White.copy(.93f * amount), radius = size.width / 2f * amount)
+                            drawCircle(selectionFill, radius = size.width / 2f * amount)
                             if (index == 0) {
                                 for (i in 0 until 6) {
                                     drawCircle(filterTints[i + 1], 2.dp.toPx(), Offset(

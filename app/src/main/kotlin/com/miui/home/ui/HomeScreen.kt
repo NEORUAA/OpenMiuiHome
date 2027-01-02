@@ -343,8 +343,9 @@ private fun WorkspaceSurface(
         ui.stackContent.keys.retainAll(space.items.filter { it.cell.container > 0 && it.isWidget }.map { it.id }.toSet())
     }
     LaunchedEffect(activity.focusLostEvents) {
-        if (activity.focusLostEvents > 0 && ui.menu != null) {
-            ui.menu = null
+        if (activity.focusLostEvents > 0) {
+            if (ui.menu != null) ui.menu = null
+            if (ui.panel == Panel.SEARCH_MENU) ui.panel = Panel.NONE
         }
     }
     LaunchedEffect(ui.menu) {
@@ -956,6 +957,11 @@ private fun WorkspaceSurface(
         // Capture the surface that actually contains the pressed icon. The modal library
         // sits above the pager and supplies its own visible pods to shortcut-menu glass.
         val captureLibrary = presentingLibrary && ui.menuAnchor != null
+        val miuixPagesAlpha by animateFloatAsState(
+            targetValue = if (!metrics.ios && ui.panel == Panel.PAGES) 0f else 1f,
+            animationSpec = tween((220 * state.durationScale).roundToInt()),
+            label = "Miuix page picker desktop fade",
+        )
         Box(Modifier.fillMaxSize().then(if (captureLibrary) Modifier else menuSample).then(modalFilter).graphicsLayer {
             // Keep the stationary page at native resolution while its parent animates the blur.
             // Changes from widgets and the search drag continue to invalidate this layer.
@@ -972,7 +978,7 @@ private fun WorkspaceSurface(
             }
             val home = 1f - ui.drawerProgress
             val fade = if (metrics.ios) 1f else folderOpacity()
-            alpha = if (!metrics.ios && ui.panel == Panel.PAGES) 0f else fade * (1f - dim) * home * home * home
+            alpha = miuixPagesAlpha * fade * (1f - dim) * home * home * home
             translationX = if (translateOverlay) direction * progress * size.width else 0f
             val overlayScale = if (overlayMode == Blur.BLACK) 1f - .1f * progress else 1f
             // ScreenLayerGetXController maps the desktop track from .95 to 1.
@@ -1188,10 +1194,18 @@ private fun WorkspaceSurface(
                     ui.panel = Panel.NONE
                 }
             }
-        } else if (!metrics.ios && ui.panel == Panel.PAGES) {
-            PagePicker(ui, state, catalog) { id ->
-                val index = space.screens.indexOf(id)
-                if (index >= 0) scope.launch { pager.animateScrollToPage(index + offset) }
+        } else if (!metrics.ios) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = ui.panel == Panel.PAGES,
+                enter = androidx.compose.animation.fadeIn(tween((220 * state.durationScale).roundToInt())) +
+                    androidx.compose.animation.scaleIn(initialScale = .94f, animationSpec = spring(.86f, 385f)),
+                exit = androidx.compose.animation.fadeOut(tween((180 * state.durationScale).roundToInt())) +
+                    androidx.compose.animation.scaleOut(targetScale = .94f, animationSpec = tween((180 * state.durationScale).roundToInt())),
+            ) {
+                PagePicker(ui, state, catalog) { id ->
+                    val index = space.screens.indexOf(id)
+                    if (index >= 0) scope.launch { pager.animateScrollToPage(index + offset) }
+                }
             }
         }
         if (metrics.ios) {

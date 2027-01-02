@@ -257,10 +257,16 @@ fun EditControls(ui: Interactions, state: HomeState, catalog: Catalog, onPick: (
             }
             Box(Modifier.size(80.dp, 34.dp)) {
                 val dragged = ui.drag
-                if (selected.isNotEmpty() || dragged != null && !dragged.item.isFolder) {
+                val topAction = when {
+                    dragged != null -> ui.dragTopAction(dragged, catalog)
+                    selected.isNotEmpty() -> ui.selectionTopAction(selected, catalog)
+                    else -> TopAction.NONE
+                }
+                if (topAction != TopAction.NONE) {
                     val over = dragged != null && ui.overRemoveArea(dragged.center)
-                    EditAction(R.string.remove, MiuixIcons.Symbol.Delete.toImageVector(), over) {
-                        if (dragged == null) ui.remove(selected)
+                    val label = if (topAction == TopAction.UNINSTALL) R.string.uninstall else R.string.remove
+                    EditAction(label, MiuixIcons.Symbol.Delete.toImageVector(), over) {
+                        if (dragged == null) ui.performTopAction(selected)
                     }
                 }
             }
@@ -269,13 +275,15 @@ fun EditControls(ui: Interactions, state: HomeState, catalog: Catalog, onPick: (
                 Text(stringResource(R.string.done), color = Color.White, fontWeight = FontWeight.Medium, fontSize = 16.sp)
             }
         }
-        Crossfade(showPages, Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            animationSpec = tween(206), label = "Desktop thumbnails") { thumbnails ->
-            if (thumbnails) {
-                Box(Modifier.fillMaxWidth().height(116.dp).padding(bottom = 14.dp), contentAlignment = Alignment.Center) {
-                    EditThumbnails(ui, state, catalog, onPick)
-                }
-            } else EditEntries(ui)
+        if (ui.folderId == null) {
+            Crossfade(showPages, Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                animationSpec = tween(206), label = "Desktop thumbnails") { thumbnails ->
+                if (thumbnails) {
+                    Box(Modifier.fillMaxWidth().height(116.dp).padding(bottom = 14.dp), contentAlignment = Alignment.Center) {
+                        EditThumbnails(ui, state, catalog, onPick)
+                    }
+                } else EditEntries(ui)
+            }
         }
     }
 }
@@ -286,7 +294,11 @@ private fun EditAction(label: Int, icon: ImageVector, over: Boolean = false, act
     WorkspaceGlass(Modifier.fillMaxSize().semantics { contentDescription = title }.pressScale(action),
         17.dp, ContinuousCapsule, editButtonGlass) {
         if (over) Spacer(Modifier.fillMaxSize().background(Color(0xFFE83739), ContinuousCapsule))
-        val name = if (label == R.string.new_folder) "group" else "delete"
+        val name = when (label) {
+            R.string.new_folder -> "group"
+            R.string.uninstall -> "uninstall"
+            else -> "delete"
+        }
         Illustration("menu_on_top_${name}_new.svg", Modifier.align(Alignment.Center).size(28.dp), 112) {
             Icon(icon, null, Modifier.align(Alignment.Center).size(23.dp), tint = Color.White)
         }
@@ -356,15 +368,21 @@ fun QuickSettings(ui: Interactions, state: HomeState, pager: PagerState, first: 
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PreferencesGroup {
                 PreferenceRow(stringResource(R.string.transition)) { ui.panel = Panel.EFFECTS }
-                PreferenceRow(stringResource(R.string.set_home_page)) { ui.panel = Panel.PAGES }
-                val choices = state.settingChoices(Preference.NO_WORD)
-                GlassDropdownPreference(
-                    backdrop = LocalPanelBackdrop.current,
-                    title = stringResource(R.string.no_word),
-                    items = choices.map { settingLabel(Preference.NO_WORD, it) },
-                    selectedIndex = choices.indexOf(state.get(Preference.NO_WORD)).coerceAtLeast(0),
-                    onSelectedIndexChange = { ui.home.set(Preference.NO_WORD, choices[it]) },
-                )
+                if (!ui.tablet) PreferenceRow(stringResource(R.string.set_home_page)) { ui.panel = Panel.PAGES }
+                if (ui.tablet) {
+                    ToggleRow(stringResource(R.string.no_word), state.get(Preference.NO_WORD) == "all") { enabled ->
+                        ui.home.set(Preference.NO_WORD, if (enabled) "all" else "off")
+                    }
+                } else {
+                    val choices = state.settingChoices(Preference.NO_WORD)
+                    GlassDropdownPreference(
+                        backdrop = LocalPanelBackdrop.current,
+                        title = stringResource(R.string.no_word),
+                        items = choices.map { settingLabel(Preference.NO_WORD, it) },
+                        selectedIndex = choices.indexOf(state.get(Preference.NO_WORD)).coerceAtLeast(0),
+                        onSelectedIndexChange = { ui.home.set(Preference.NO_WORD, choices[it]) },
+                    )
+                }
                 ToggleSetting(state, Preference.FILL, R.string.fill_gaps)
                 ToggleSetting(state, Preference.LOCK, R.string.lock_layout)
             }
@@ -385,10 +403,12 @@ private fun EffectPicker(ui: Interactions, state: HomeState, pager: PagerState, 
     var current by remember { mutableStateOf(state.get(Preference.EFFECT)) }
     var shown by remember { mutableStateOf(true) }
     val origin = remember(pager) { pager.currentPage }
-    val list = rememberLazyListState()
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = choices.indexOf(current).coerceAtLeast(0))
     var play by remember { mutableIntStateOf(0) }
+    val latestChoice by rememberUpdatedState(current)
     DisposableEffect(ui, pager) {
         onDispose {
+            ui.home.set(Preference.EFFECT, latestChoice)
             ui.previewEffect = null
             if (play > 0 && origin in 0 until pager.pageCount) pager.requestScrollToPage(origin)
         }
@@ -416,7 +436,12 @@ private fun EffectPicker(ui: Interactions, state: HomeState, pager: PagerState, 
             Text(stringResource(R.string.transition), color = MiuixTheme.colorScheme.onSurfaceVariantActions,
                 fontSize = 14.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
             GlassCard(Modifier.fillMaxWidth()) {
-                LazyRow(state = list, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+                LazyRow(
+                    state = list,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     items(choices, key = { it }) { choice ->
                         val active = choice == current
                         val shape = RoundedRectangle(12.dp)

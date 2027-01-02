@@ -1,7 +1,10 @@
 package com.miui.home.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -45,6 +50,7 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
 import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun EditThumbnails(ui: Interactions, state: HomeState, catalog: Catalog, onPick: (Long) -> Unit) {
@@ -142,11 +148,15 @@ fun PagePicker(ui: Interactions, state: HomeState, catalog: Catalog, onPick: (Lo
         else space.reorderScreen(moved, target).screens
     }
     fun select(id: Long) {
-        if (state.locked) return
+        if (state.locked) {
+            ui.home.toast(R.string.locked)
+            return
+        }
         ui.home.layout { if (id in it.screens) it.copy(defaultScreen = id) else it }
-        ui.panel = Panel.NONE
         onPick(id)
     }
+    val primary = MiuixTheme.colorScheme.primary
+    val homeIcon = launcherIllustration("default_screen_home_icon.svg", 64)
     Column(Modifier.fillMaxSize().background(Color.Black.copy(.13f))
         .clickable(interactionSource = null, indication = null, onClick = ui::back).systemBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
@@ -163,6 +173,22 @@ fun PagePicker(ui: Interactions, state: HomeState, catalog: Catalog, onPick: (Lo
                 val active = id == space.defaultScreen
                 val dragging = origin == id
                 val position = if (dragging) Modifier else Modifier.animateItem()
+                val shape = RoundedRectangle(22.dp)
+                val borderColor by animateColorAsState(
+                    if (active) primary else Color.Transparent,
+                    tween(260),
+                    label = "Default screen border",
+                )
+                val barColor by animateColorAsState(
+                    if (active) primary else ink.copy(alpha = if (ink == Color.Black) .08f else .14f),
+                    tween(260),
+                    label = "Default screen bar",
+                )
+                val iconTint by animateColorAsState(
+                    if (active) Color.White else ink.copy(alpha = .65f),
+                    tween(260),
+                    label = "Default screen icon",
+                )
                 Box(position.zIndex(if (dragging) 2f else 0f).fillMaxWidth().aspectRatio(.55f)
                     .graphicsLayer {
                         if (dragging) {
@@ -207,17 +233,38 @@ fun PagePicker(ui: Interactions, state: HomeState, catalog: Catalog, onPick: (Lo
                             if (destination != null) target = destination.index
                             delta = if (cell == null) movement else point - Offset(cell.offset.x.toFloat(), cell.offset.y.toFloat())
                         }
-                    }.clip(RoundedRectangle(22.dp)).clickable { select(id) }) {
-                    Glass(Modifier.fillMaxSize(), radius = 22.dp, opacity = .24f, light = true, blur = 28.dp) {
-                        PageContents(ui, state, catalog, id, Modifier.fillMaxSize().padding(
-                            start = 13.dp, end = 13.dp, top = 11.dp, bottom = 29.dp)) { select(id) }
-                        if (!state.locked && space.canDeletePage(id)) {
-                            Icon(MiuixIcons.Symbol.Delete.toImageVector(), stringResource(R.string.delete_empty_page),
-                                Modifier.align(Alignment.Center).size(48.dp)
-                                    .clickable { ui.home.layout { it.deleteEmptyPage(id) } }.padding(11.dp), tint = ink)
-                        } else if (active) {
-                            Icon(MiuixIcons.Symbol.HomeScreen.toImageVector(), stringResource(R.string.default_page),
-                                Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp).size(16.dp), tint = Color.White)
+                    }.semantics { selected = active }.clip(shape).border(2.5.dp, borderColor, shape).clickable { select(id) }) {
+                    Glass(Modifier.fillMaxSize(), radius = 22.dp, opacity = if (active) .32f else .22f, light = ink == Color.Black, blur = 28.dp) {
+                        Column(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                PageContents(ui, state, catalog, id, Modifier.fillMaxSize().padding(
+                                    start = 13.dp, end = 13.dp, top = 11.dp, bottom = 6.dp)) { select(id) }
+                                if (!state.locked && space.canDeletePage(id)) {
+                                    Icon(MiuixIcons.Symbol.Delete.toImageVector(), stringResource(R.string.delete_empty_page),
+                                        Modifier.align(Alignment.Center).size(48.dp)
+                                            .clickable { ui.home.layout { it.deleteEmptyPage(id) } }.padding(11.dp), tint = ink)
+                                }
+                            }
+                            Box(
+                                Modifier.fillMaxWidth().height(32.dp).background(barColor),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (homeIcon != null) {
+                                    Image(
+                                        homeIcon.asImageBitmap(),
+                                        stringResource(R.string.default_page),
+                                        Modifier.size(18.dp),
+                                        colorFilter = ColorFilter.tint(iconTint),
+                                    )
+                                } else {
+                                    Icon(
+                                        MiuixIcons.Symbol.HomeScreen.toImageVector(),
+                                        stringResource(R.string.default_page),
+                                        Modifier.size(18.dp),
+                                        tint = iconTint,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

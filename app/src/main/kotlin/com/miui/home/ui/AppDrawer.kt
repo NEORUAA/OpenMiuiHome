@@ -71,8 +71,10 @@ import com.miui.home.widget.WeatherCard
 import java.time.LocalDateTime
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -125,6 +127,12 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
                 val now = LocalDateTime.now()
                 apps.associate { it.key to ui.home.apps.colorIndex(it, now) }
             }
+        }
+    }
+    val availableColors = remember(colors) { colors.values.toSet() }
+    LaunchedEffect(availableColors, colors) {
+        if (selectedColor != 0 && colors.isNotEmpty() && selectedColor !in availableColors) {
+            selectedColor = 0
         }
     }
     val filtered = remember(apps, query, searching, selectedColor, colors) {
@@ -227,22 +235,53 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
             if (searching) {
                 SideEffect { ui.drawerScrolled = { true } }
                 val results = if (query.isEmpty()) suggested else filtered
+                val matchedPins = remember(pins, query) {
+                    if (query.isEmpty()) emptyList()
+                    else pins.filter { it.title.contains(query, true) || it.pkg.contains(query, true) }
+                }
+                val hasMarket = remember(ui.activity) {
+                    val probe = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=")).setPackage("com.xiaomi.market")
+                    ui.activity.packageManager.resolveActivity(probe, 0) != null
+                }
                 LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
                     modifier = Modifier.fillMaxSize().systemBarsPadding().windowInsetsPadding(searchInsets).padding(bottom = 74.dp)
                         .drawerFade(grid, fadeEnd = true),
                     contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 58.dp, bottom = 12.dp),
                     verticalArrangement = if (query.isEmpty()) Arrangement.Bottom else Arrangement.spacedBy(10.dp)) {
                     items(results, key = { it.key.key }) { tile(it) }
-                    if (query.isNotEmpty()) {
-                        items(pins.filter { it.title.contains(query, true) || it.pkg.contains(query, true) },
-                            key = { it.marker }) { PhonePinTile(ui, it, ink) }
+                    if (matchedPins.isNotEmpty()) {
+                        items(matchedPins, key = { it.marker }) { PhonePinTile(ui, it, ink) }
                     }
-                    if (query.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(stringResource(R.string.drawer_market), Modifier.fillMaxWidth().clickable {
-                            val request = Uri.Builder().scheme("market").authority("search")
-                                .appendQueryParameter("q", query).build()
-                            ui.activity.open(Intent(Intent.ACTION_VIEW, request).setPackage("com.xiaomi.market"))
-                        }.padding(18.dp), color = ink)
+                    if (query.isNotEmpty() && results.isEmpty() && matchedPins.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            val noneAsset = if (light) "all_apps_search_none_light.webp" else "all_apps_search_none_dark.webp"
+                            Column(
+                                Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Illustration(noneAsset, Modifier.size(120.dp)) {}
+                                Text(stringResource(R.string.no_results), color = ink.copy(alpha = .6f), fontSize = 14.sp)
+                            }
+                        }
+                    }
+                    if (query.isNotEmpty() && hasMarket) item(span = { GridItemSpan(maxLineSpan) }) {
+                        val cardFill = if (light) Color.Black.copy(alpha = .06f) else Color.White.copy(alpha = .10f)
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)
+                                .background(cardFill, RoundedRectangle(16.dp))
+                                .clickable {
+                                    val request = Uri.Builder().scheme("market").authority("search")
+                                        .appendQueryParameter("q", query).build()
+                                    ui.activity.open(Intent(Intent.ACTION_VIEW, request).setPackage("com.xiaomi.market"))
+                                }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(MiuixIcons.Symbol.Search.toImageVector(), null, Modifier.size(18.dp), tint = ink.copy(alpha = .75f))
+                            Text(stringResource(R.string.drawer_market), Modifier.weight(1f), color = ink, fontSize = 15.sp, maxLines = 1)
+                            Icon(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(16.dp), tint = ink.copy(alpha = .45f))
+                        }
                     }
                 }
             } else {
@@ -299,7 +338,8 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
                         }
                         if (group == null && selectedColor == 0 && content.isNotEmpty()) {
                             DrawerIndex(ui, list, content, if (tips.isEmpty()) 0 else tips.size + 1, columns, ink,
-                                state.get(Preference.DRAWER_SCROLL) == "letters") { choosing = it }
+                                hasTips = tips.isNotEmpty(),
+                                letters = state.get(Preference.DRAWER_SCROLL) == "letters") { choosing = it }
                         }
                     }
                 }
@@ -316,7 +356,7 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
             if (!searching) DrawerBottomGradient(barHeight, background)
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(searchInsets)
                 .padding(horizontal = 28.dp, vertical = 8.dp)) {
-                if (colorsEnabled) DrawerFilters(selectedColor, ink, { color, center ->
+                if (colorsEnabled) DrawerFilters(selectedColor, availableColors, ink, light, { color, center ->
                     revealOrigin = center
                     selectedColor = color
                 }, { searching = true })
@@ -357,14 +397,14 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
 @Composable
 private fun BoxScope.DrawerIndex(
     ui: Interactions, grid: LazyGridState, entries: List<AppEntry>, start: Int, columns: Int, ink: Color,
-    letters: Boolean, onTracking: (Boolean) -> Unit,
+    hasTips: Boolean, letters: Boolean, onTracking: (Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val sections = remember(entries, start) {
+    val sections = remember(entries, start, hasTips) {
         val first = linkedMapOf<Char, Int>()
         entries.forEachIndexed { index, entry -> first.putIfAbsent(entry.initial, index + start) }
         buildList {
-            add('#' to 0)
+            if (hasTips) add('#' to 0)
             // LetterScrollBar.defaultIndexItem keeps the Latin rail stable across app changes.
             for (c in 'A'..'Z') add(c to (first[c] ?: -1))
             first.filterKeys { it != '#' && it !in 'A'..'Z' }.forEach { (c, index) -> add(c to index) }
@@ -378,23 +418,26 @@ private fun BoxScope.DrawerIndex(
         }
     }
     var held by remember(sections) { mutableIntStateOf(-1) }
+    var heldLabel by remember(sections) { mutableStateOf<Char?>(null) }
     var pointer by remember { mutableFloatStateOf(0f) }
     val trackHeight = if (letters) Modifier.heightIn(max = (sections.size * 18).dp) else Modifier.fillMaxHeight()
     val railInset = 78.dp + with(LocalDensity.current) { ui.geometry.status.toDp() }
+    val totalItems = start + entries.size
     Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = railInset),
         contentAlignment = Alignment.CenterEnd) {
         DisposableEffect(ui) { onDispose { ui.drawerIndex = androidx.compose.ui.geometry.Rect.Zero } }
         Box(Modifier.then(trackHeight).fillMaxHeight().width(28.dp)
             .onGloballyPositioned { ui.drawerIndex = it.boundsInRoot() }
-            .pointerInput(sections, letters, columns) {
+            .pointerInput(sections, letters, columns, totalItems, start) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
                     fun jump(y: Float) {
                         val height = size.height.coerceAtLeast(1).toFloat()
                         val progress = (y / height).coerceIn(0f, 1f)
+                        val rows = ((totalItems + columns - 1) / columns).coerceAtLeast(1)
                         val index = if (letters) (sections.size * progress).toInt().coerceIn(sections.indices)
-                            else (progress * entries.lastIndex / columns).roundToInt()
+                            else (progress * (rows - 1)).roundToInt().coerceIn(0, rows - 1)
                         pointer = y.coerceIn(0f, height)
                         if (index == held) return
                         ui.home.haptics.play(com.miui.home.HomeHaptics.Effect.SECTION)
@@ -403,7 +446,13 @@ private fun BoxScope.DrawerIndex(
                             // An empty letter lands on the next populated section, or the end.
                             val next = (index..sections.lastIndex).firstOrNull { sections[it].second >= 0 }
                             if (next == null) start + entries.lastIndex else sections[next].second
-                        } else index * columns
+                        } else (index * columns).coerceAtMost((totalItems - 1).coerceAtLeast(0))
+                        heldLabel = if (letters) {
+                            sections.getOrNull(index)?.first
+                        } else {
+                            val appIndex = (position - start).coerceIn(0, entries.lastIndex)
+                            entries.getOrNull(appIndex)?.initial
+                        }
                         scope.launch { grid.scrollToItem(position) }
                     }
                     try {
@@ -418,6 +467,7 @@ private fun BoxScope.DrawerIndex(
                     } finally {
                         onTracking(false)
                         held = -1
+                        heldLabel = null
                     }
                 }
             }) {
@@ -431,12 +481,6 @@ private fun BoxScope.DrawerIndex(
                         }
                     }
                 }
-                sections.getOrNull(held)?.let { (letter, _) ->
-                    Box(Modifier.offset { IntOffset((-54).dp.roundToPx(), (pointer - 30.dp.toPx()).roundToInt()) }
-                        .requiredSize(60.dp).background(Color.White, ContinuousCapsule), contentAlignment = Alignment.Center) {
-                        Text(letter.toString(), color = Color(0xFF3482FF), fontSize = 26.sp)
-                    }
-                }
             } else Spacer(Modifier.fillMaxSize().drawBehind {
                 val info = grid.layoutInfo
                 val visible = info.visibleItemsInfo.size
@@ -448,6 +492,15 @@ private fun BoxScope.DrawerIndex(
                 drawLine(ink.copy(if (held < 0) .28f else .55f), Offset(x, top), Offset(x, top + height),
                     if (held < 0) 3.dp.toPx() else 5.dp.toPx(), StrokeCap.Round)
             })
+            heldLabel?.let { letter ->
+                Box(
+                    Modifier.offset { IntOffset((-54).dp.roundToPx(), (pointer - 30.dp.toPx()).roundToInt()) }
+                        .requiredSize(60.dp).background(Color.White, ContinuousCapsule),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(letter.toString(), color = Color(0xFF3482FF), fontSize = 26.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
 }

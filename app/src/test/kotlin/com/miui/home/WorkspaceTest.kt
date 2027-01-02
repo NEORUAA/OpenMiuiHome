@@ -1950,6 +1950,36 @@ class WorkspaceTest {
     }
 
     @Test
+    fun topActionDistinguishesClassicUninstallDrawerRemoveAndSystemApps() {
+        val app = Item(1, "App", type = ItemType.APP, cell = Cell(1, 0, 0, DESKTOP))
+        val widget = Item(2, "Widget", type = ItemType.WIDGET, cell = Cell(1, 0, 0, DESKTOP), spanX = 2, spanY = 2)
+        val folder = Item(3, "Folder", type = ItemType.FOLDER, cell = Cell(1, 0, 0, DESKTOP))
+
+        // Classic mode: user app -> uninstall, system app -> none, widget -> remove, folder -> none.
+        assertEquals(com.miui.home.ui.TopAction.UNINSTALL, com.miui.home.ui.topActionForItem(app, drawer = false, locked = false, uninstallable = true))
+        assertEquals(com.miui.home.ui.TopAction.NONE, com.miui.home.ui.topActionForItem(app, drawer = false, locked = false, uninstallable = false))
+        assertEquals(com.miui.home.ui.TopAction.REMOVE, com.miui.home.ui.topActionForItem(widget, drawer = false, locked = false, uninstallable = false))
+        assertEquals(com.miui.home.ui.TopAction.NONE, com.miui.home.ui.topActionForItem(folder, drawer = false, locked = false, uninstallable = true))
+
+        // Drawer mode: apps and widgets remove from Home screen; locked blocks all.
+        assertEquals(com.miui.home.ui.TopAction.REMOVE, com.miui.home.ui.topActionForItem(app, drawer = true, locked = false, uninstallable = false))
+        assertEquals(com.miui.home.ui.TopAction.NONE, com.miui.home.ui.topActionForItem(app, drawer = true, locked = true, uninstallable = true))
+
+        assertEquals(
+            com.miui.home.ui.TopAction.UNINSTALL,
+            com.miui.home.ui.combineTopActions(listOf(com.miui.home.ui.TopAction.REMOVE, com.miui.home.ui.TopAction.UNINSTALL)),
+        )
+        assertEquals(
+            com.miui.home.ui.TopAction.REMOVE,
+            com.miui.home.ui.combineTopActions(listOf(com.miui.home.ui.TopAction.NONE, com.miui.home.ui.TopAction.REMOVE)),
+        )
+        assertEquals(
+            com.miui.home.ui.TopAction.NONE,
+            com.miui.home.ui.combineTopActions(listOf(com.miui.home.ui.TopAction.NONE)),
+        )
+    }
+
+    @Test
     fun overviewSettleCarriesVelocityAndOvershootsNaturally() {
         val motion = TransitionMotion(opening = true, relativeY = .5f, overview = true)
         assertEquals(0f, motion.overviewSettle(0f), 0.0001f)

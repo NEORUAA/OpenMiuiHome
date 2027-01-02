@@ -132,23 +132,33 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
         val drawerPage = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK) finish()
         }
-        var category by remember { mutableStateOf<DrawerCategory?>(null) }
+        var editingCategory by remember { mutableStateOf<DrawerCategory?>(null) }
+        var confirmingCategory by remember { mutableStateOf<DrawerCategory?>(null) }
         var removeShortcut by remember { mutableStateOf<AppEntry?>(null) }
         val groups = if (titleId == R.string.drawer_cats) drawerCategories(catalog) else emptyList()
         var privacy by rememberSaveable { mutableStateOf(false) }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        var resumeRevision by remember { mutableIntStateOf(0) }
+        DisposableEffect(lifecycle) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) resumeRevision++
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
+        }
         fun openPrivacy() {
             val target = privacySettings()
             if (target == null) privacy = true else launchSettings(target)
         }
         if (privacy) {
             BackHandler { privacy = false }
-            SettingsScaffold(stringResource(R.string.blur_preview), { privacy = false }) {
+            SettingsScaffold(stringResource(R.string.blur_preview), { privacy = false }, tablet = tablet) {
                 privacyApps(state, catalog)
             }
             return
         }
-        if (titleId == R.string.drawer_cats && category?.id == 0) {
-            CategoryEditor(requireNotNull(category), groups, catalog) { category = null }
+        if (titleId == R.string.drawer_cats && editingCategory != null) {
+            CategoryEditor(requireNotNull(editingCategory), groups, catalog) { editingCategory = null }
             return
         }
         val wideMargins = when (titleId) {
@@ -178,7 +188,7 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
             expandTitle = titleId == R.string.recents_style || titleId == R.string.search_settings,
             bottomBar = {
             if (titleId == R.string.drawer_cats && state.enabled(Preference.DRAWER_CATEGORIES)) {
-                ResetCategories { category = DrawerCategory(-1, "", emptySet()) }
+                ResetCategories { confirmingCategory = DrawerCategory(-1, "", emptySet()) }
             }
         }, dialogs = {
             iconColors?.Popup()
@@ -201,15 +211,15 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
                     }
                 }
             }
-            if (titleId == R.string.drawer_cats) CategoryConfirmation(category, onConfirm = {
-                if (category?.id == -1) {
+            if (titleId == R.string.drawer_cats) CategoryConfirmation(confirmingCategory, onConfirm = {
+                if (confirmingCategory?.id == -1) {
                     setResult(RESULT_OK)
                     finish()
                 }
-            }) { category = null }
+            }) { confirmingCategory = null }
         }) {
             when (titleId) {
-                R.string.home -> homeSettings(state, ::openPrivacy)
+                R.string.home -> homeSettings(state, resumeRevision, ::openPrivacy)
                 R.string.mode -> modeSettings(state, drawerOnly) { action ->
                     drawerPage.launch(Intent("$packageName.action.$action").setPackage(packageName))
                 }
@@ -238,7 +248,7 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
                     }
                     if (state.enabled(Preference.DRAWER_CATEGORIES)) item {
                         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CategoryList(groups, catalog) { category = it }
+                            CategoryList(groups, catalog, onEdit = { editingCategory = it }, onDelete = { confirmingCategory = it })
                         }
                     }
                 }
@@ -294,7 +304,7 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
     @Composable
     protected open fun AdditionalSettings(state: HomeState, catalog: Catalog) = Unit
 
-    private fun LazyListScope.homeSettings(state: HomeState, openPrivacy: () -> Unit) {
+    private fun LazyListScope.homeSettings(state: HomeState, resumeRevision: Int, openPrivacy: () -> Unit) {
         settingsCard {
             Choice(state, Preference.APPEARANCE, R.string.appearance_style)
         }
@@ -307,8 +317,18 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
                 ToggleSetting(state, Preference.DOCK_ASSISTANT, R.string.nav_assistant, singleLineMargin)
             } else {
                 val assistantOn = state.enabled(Preference.ASSISTANT)
-                PreferenceRow(stringResource(R.string.personal_assistant),
-                    stringResource(if (assistantOn) R.string.on else R.string.off)) {
+                val assistantSummary = remember(resumeRevision, assistantOn) {
+                    if (!assistantOn) R.string.off
+                    else if (internationalBuild) {
+                        val saved = runCatching { Settings.System.getString(contentResolver, SWITCH_PA_KEY) }.getOrNull()
+                        when (saved) {
+                            PA_NONE -> R.string.personal_assistant_none
+                            PA_GOOGLE -> R.string.personal_assistant_google
+                            else -> R.string.personal_assistant
+                        }
+                    } else R.string.on
+                }
+                PreferenceRow(stringResource(R.string.personal_assistant), stringResource(assistantSummary)) {
                     val target = if (BuildConfig.FLAVOR == "system" && !internationalBuild) assistantSettings() else null
                     when {
                         target != null -> launchSettings(target)
@@ -316,10 +336,12 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
                         else -> home.set(Preference.ASSISTANT, (!assistantOn).toString())
                     }
                 }
+                if (!state.drawer) Choice(state, Preference.UP, R.string.up)
                 Choice(state, Preference.DOWN, R.string.down)
                 PreferenceRow(stringResource(R.string.search_settings),
                     settingLabel(Preference.SEARCH, state.get(Preference.SEARCH))) {
-                    route(SearchSettingsActivity::class.java)
+                    if (state.locked) home.toast(R.string.locked)
+                    else route(SearchSettingsActivity::class.java)
                 }
                 Choice(state, Preference.SPEED, R.string.speed)
             }
@@ -335,14 +357,20 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
             } else {
                 Choice(state, Preference.NO_WORD, R.string.no_word)
                 PreferenceRow(stringResource(R.string.grid), settingLabel(Preference.GRID, state.get(Preference.GRID))) {
-                    launchSettings(Intent(Intent.ACTION_MAIN).setClass(this@SettingsScreen, Launcher::class.java)
-                        .addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        .putExtra(Launcher.GRID_PICKER, true))
+                    if (state.locked) {
+                        home.toast(R.string.locked)
+                    } else {
+                        launchSettings(Intent(Intent.ACTION_MAIN).setClass(this@SettingsScreen, Launcher::class.java)
+                            .addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            .putExtra(Launcher.GRID_PICKER, true))
+                    }
                 }
             }
         }
         settingsCard(R.string.other) {
-            val gestures = Settings.Global.getInt(contentResolver, "force_fsg_nav_bar", 0) == 1
+            val gestures = remember(resumeRevision) {
+                Settings.Global.getInt(contentResolver, "force_fsg_nav_bar", 0) == 1
+            }
             PreferenceRow(stringResource(R.string.system_navigation),
                 stringResource(if (gestures) R.string.gesture_navigation else R.string.buttons_navigation)) {
                 launchSettings(Intent("${packageName}.action.navigation_bar_type_settings").setPackage(packageName))
@@ -407,7 +435,7 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
             if (BuildConfig.FLAVOR == "standalone" || internationalBuild) {
                 ToggleSetting(state, Preference.AUTO_SEARCH, R.string.drawer_search)
             }
-        } else if (BuildConfig.FLAVOR == "standalone") settingsCard {
+        } else if (!tablet) settingsCard {
             Choice(state, Preference.UP, R.string.up)
         }
     }
@@ -487,12 +515,19 @@ abstract class SettingsScreen(private val titleId: Int) : ComponentActivity() {
                     title = stringResource(R.string.search_settings),
                     insideMargin = singleLineMargin,
                     checked = style != "0",
-                    onCheckedChange = { home.set(Preference.SEARCH, if (it) "2" else "0") },
+                    enabled = !state.locked,
+                    onCheckedChange = {
+                        if (state.locked) home.toast(R.string.locked)
+                        else home.set(Preference.SEARCH, if (it) "2" else "0")
+                    },
                 )
             }
             androidx.compose.animation.AnimatedVisibility(style != "0") {
                 val types = if (internationalBuild) listOf("2", "4", "1") else listOf("2", "3", "1")
-                StylePreviews(Preference.SEARCH, types, style) { home.set(Preference.SEARCH, it) }
+                StylePreviews(Preference.SEARCH, types, style) {
+                    if (state.locked) home.toast(R.string.locked)
+                    else home.set(Preference.SEARCH, it)
+                }
             }
             if (BuildConfig.FLAVOR == "standalone") PreferencesGroup(Modifier.padding(12.dp)) {
                 Choice(state, Preference.UP, R.string.up)

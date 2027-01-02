@@ -407,7 +407,7 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
                         traveling && swap -> motion.artworkMix
                         else -> 1f
                     }
-                }.then(action), item, badge, downloads[entry?.packageName]?.percent,
+                }.then(action), item, if (ui.editing && !metrics.ios) 0 else badge, downloads[entry?.packageName]?.percent,
                     badgeAlpha = if (fadeBadge) ({ motion.artworkMix }) else null)
                 if (ui.editing && !closing) {
                     EditHandle(ui, item, Rect(0f, 0f, metrics.icon, metrics.icon), metrics)
@@ -467,7 +467,7 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
                 .width(contentWidth + 8.dp).height(gridHeight + (header / metrics.density).dp)
                 .border(1.dp, Color.White.copy(alpha = .32f), RoundedRectangle(18.dp)))
         }
-        val editable = ui.editing
+        val editable = ui.editing || state.simple
         val margin = if (editable) minOf(4.dp, inset) else 0.dp
         Column(Modifier.align(Alignment.TopCenter).width(contentWidth)
             .offset { IntOffset(0, (layout.gridTop - header).roundToInt()) }) {

@@ -510,7 +510,9 @@ open class Launcher : ComponentActivity() {
             .putExtra("mirim_service_boost", true)
             .putExtra("voice_assist_start_from_key", "home_search")
             .putExtra("from", source)
-        if (runCatching { startService(intent) }.getOrNull() == null) home.toast(R.string.not_available)
+        val started = runCatching { startForegroundService(intent) }.getOrNull()
+            ?: runCatching { startService(intent) }.getOrNull()
+        if (started == null) home.toast(R.string.not_available)
     }
 
     fun showNotifications() {

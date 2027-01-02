@@ -182,9 +182,35 @@ fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
         val fontScale = LocalDensity.current.fontScale.coerceIn(.9f, 1.25f)
         val text = rememberTextMeasurer()
         val menuDensity = Density(density, fontScale)
-        val widest = remember(shortcutData, text, menuDensity) {
-            shortcutData.maxOfOrNull { (shortcut) -> text.measure(shortcut.shortLabel.toString(),
-                TextStyle(fontSize = 16.sp), maxLines = 1, density = menuDensity).size.width / density } ?: 0f
+        val rowLabels = buildList {
+            when {
+                item.isStack -> {
+                    if (editable) add(stringResource(R.string.edit_widget))
+                    add(stringResource(R.string.extract_widget))
+                    add(stringResource(R.string.expand_stack))
+                    add(stringResource(R.string.edit_stack))
+                    add(stringResource(R.string.remove_stack))
+                }
+                item.isFolder -> {
+                    add(stringResource(R.string.open_app))
+                    add(stringResource(R.string.edit))
+                }
+                item.isWidget -> {
+                    if (editable) add(stringResource(R.string.edit))
+                    if (replace) add(stringResource(R.string.replace_widget))
+                    add(stringResource(R.string.remove))
+                }
+                else -> {
+                    if (widgets && entry != null) add(stringResource(R.string.show_widgets))
+                    if (floating) add(stringResource(R.string.floating_window))
+                    shortcutData.forEach { (shortcut, _) -> add(shortcut.shortLabel.toString()) }
+                }
+            }
+        }
+        val widest = remember(rowLabels, text, menuDensity) {
+            rowLabels.maxOfOrNull { label ->
+                text.measure(label, TextStyle(fontSize = 16.sp), maxLines = 1, density = menuDensity).size.width / density
+            } ?: 0f
         }
         val width = minOf(maxOf(200f, widest + 80f), metrics.size.width * .75f / density).dp
         val side = minOf(24 * density, ((metrics.size.width - width.value * density) / 2f).coerceAtLeast(0f))
