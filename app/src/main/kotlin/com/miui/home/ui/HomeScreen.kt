@@ -958,14 +958,16 @@ private fun WorkspaceSurface(
     val homeSlice = if (assistantPage && overlay != null && !showTasks) {
         Modifier.iosAssistantHomeSlice(activity, overlay)
     } else Modifier
+    val miuixScale = if (!metrics.ios) Modifier.drawWithContent {
+        val s = if (fixedBackdrop) 1f else sceneScale()
+        if (s != 1f) scale(s, s, center) { this@drawWithContent.drawContent() } else drawContent()
+    } else Modifier
     CompositionLocalProvider(LocalIosIconStyle provides iosStyle) {
-    Box(Modifier.fillMaxSize().then(gestures).then(handoff).then(homeSlice).then(switcherFilter).graphicsLayer {
+    Box(Modifier.fillMaxSize().then(gestures).then(handoff).then(homeSlice).then(switcherFilter).then(miuixScale).graphicsLayer {
         if (!metrics.ios) {
             val progress = if (sceneBlur) 0f else backgroundBlur()
             setHomeBlur(22f * progress)
             alpha = (1f - .55f * progress) * (activity.userPresent?.opacity ?: 1f)
-            scaleX = if (fixedBackdrop) 1f else sceneScale()
-            scaleY = scaleX
         }
     }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
         val editDim = if (!metrics.ios && LocalWorkspaceMaterial.current.glass) .20f else .13f

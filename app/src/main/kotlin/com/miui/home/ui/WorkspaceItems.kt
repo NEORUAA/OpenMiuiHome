@@ -459,7 +459,7 @@ internal fun WidgetSurface(
             }
             item.type == ItemType.WIDGET -> {
                 val page = if (item.onDesktop) item.cell.screen else {
-                    ui.launcherState.workspace.items.firstOrNull { it.id == item.cell.container }?.cell?.screen
+                    ui.launcherState.workspace.itemsById[item.cell.container]?.cell?.screen
                 }
                 HostedWidget(item, ui.activity.widgets, width, height, face, visible && page == ui.activePage && !ui.editing,
                     geometry = ui.geometry)

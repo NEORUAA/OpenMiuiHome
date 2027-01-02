@@ -137,6 +137,9 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                 var sampleRequested by remember { mutableStateOf(false) }
                 val requestSample = remember { { sampleRequested = true } }
                 val loadWallpaper = !nativeMiuix || sampleRequested
+                androidx.compose.runtime.SideEffect {
+                    wallpaperMotion.samplesLocally = iosActive || loadWallpaper
+                }
                 val image = wallpaperSample(
                     fullSize = iosActive || !systemBackdrop,
                     blurOnly = !iosActive && systemBackdrop,
@@ -161,10 +164,9 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                             val wallpaperDimmed by remember(homeState) {
                                 derivedStateOf { homeState.value?.enabled(Preference.IOS_WALLPAPER_DIM) == true }
                             }
-                            val wallpaperDimAlpha by animateFloatAsState(
+                            val wallpaperDimAlpha by rememberLazyFloat(
                                 targetValue = if (wallpaperDimmed) 0.34f else 0f,
                                 animationSpec = tween(280),
-                                label = "iOS root wallpaper dim",
                             )
                             IosWallpaperBackdropHost(
                                 wallpaperImage = image,

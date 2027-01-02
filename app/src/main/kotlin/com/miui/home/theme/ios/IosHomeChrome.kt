@@ -96,12 +96,11 @@ import com.miui.home.ui.Geometry
 import com.miui.home.ui.Interactions
 import com.miui.home.ui.LocalHomeInk
 import com.miui.home.ui.Panel
+import com.miui.home.ui.rememberLazyFloat
 import com.miui.home.ui.SuppressStatusBarIcons
 import com.miui.home.ui.at
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.icons.SfIcon
-import io.github.neoruaa.glasmio.ui.GlasmioPageControl
-import io.github.neoruaa.glasmio.ui.GlasmioPageControlBackgroundStyle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -245,21 +244,19 @@ internal fun IosSearchAndPageIndicator(
     }
     val showDots = ui.editing || !showSearchPill || paging || scrubbing
     if (homePageCount <= 1 && !showSearchPill && !ui.editing) return
-    val mode by animateFloatAsState(
+    val mode by rememberLazyFloat(
         targetValue = if (showDots) 0f else 1f,
         animationSpec = if (showDots) spring(.6529f, 39.47842f / (.4558f * .4558f))
             else spring(1.2883f, 39.47842f / (.3598f * .3598f)),
-        label = "iOS page indicator morph",
     )
     val renderDots by remember(showDots) { derivedStateOf { showDots || mode < .35f } }
-    val pillScale by animateFloatAsState(
+    val pillScale by rememberLazyFloat(
         targetValue = when {
             scrubbing -> 1.06f
             pressing && showSearchPill && !showDots -> 0.94f
             else -> 1f
         },
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
-        label = "iOS page indicator scale",
     )
     val unit = metrics.unit / metrics.density
     val hitHeight = (44f * unit).dp
@@ -384,7 +381,6 @@ internal fun IosSearchAndPageIndicator(
                     scrubbing = scrubbing,
                     ink = ink,
                     unit = unit,
-                    onPageChange = { target -> scrollToHomePage(target, haptic = true) },
                 )
             }
             if (metrics.tablet || !showSearchPill && !ui.editing) {
@@ -478,32 +474,57 @@ private fun IosPageControlDots(
     scrubbing: Boolean,
     ink: Color,
     unit: Float,
-    onPageChange: (Int) -> Unit,
 ) {
-    val lastHomePage = (homePageCount - 1).coerceAtLeast(0)
+    val numberOfPages = homePageCount.coerceAtLeast(1)
+    val lastHomePage = numberOfPages - 1
     val currentHomePage = (pager.currentPage - pageOffset).coerceIn(0, lastHomePage)
-    val offsetFraction by remember(pager, pageOffset, homePageCount, scrubbing) {
-        derivedStateOf {
-            if (scrubbing || pager.currentPage - pageOffset !in 0 until homePageCount) 0f
+    val selectedPage = (scrubPage ?: currentHomePage).coerceIn(0, lastHomePage)
+    val visibleCount = minOf(numberOfPages, 3)
+    val firstPage = (selectedPage - maxOf(visibleCount / 2, visibleCount - 4))
+        .coerceIn(0, numberOfPages - visibleCount)
+    val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    val unselectedTint = ink.copy(alpha = 0.38f)
+    // Match GlasmioPageControl Minimal geometry exactly while reading pager.currentPageOffsetFraction
+    // purely in Canvas draw phase so 120Hz paging causes zero per-frame recompositions or applyChanges.
+    Canvas(
+        modifier = Modifier
+            .requiredWidth(46.dp)
+            .height(44.dp)
+            .graphicsLayer {
+                scaleX = unit * 14f / 17.667f
+                scaleY = scaleX
+            },
+    ) {
+        val indicatorSize = 9.667.dp.toPx()
+        val maxPitch = 17.667.dp.toPx()
+        val plateAxis = minOf(size.width, maxPitch * (visibleCount - 1) + indicatorSize)
+        val travel = (plateAxis - indicatorSize).coerceAtLeast(0f)
+        val pitch = minOf(maxPitch, travel / (visibleCount - 1).coerceAtLeast(1))
+        val rawOffset = if (scrubbing || pager.currentPage - pageOffset !in 0 until homePageCount) 0f
             else pager.currentPageOffsetFraction
+        val offset = if (rawOffset.isFinite()) rawOffset.coerceIn(-1f, 1f) else 0f
+        val baseRadius = 4.dp.toPx()
+        val hasEarlier = firstPage > 0
+        val hasLater = firstPage + visibleCount - 1 < lastHomePage
+        val centerY = size.height * 0.5f
+        for (slot in 0 until visibleCount) {
+            val page = firstPage + slot
+            val selected = page == selectedPage
+            val earlierDist = if (hasEarlier) slot else visibleCount
+            val laterDist = if (hasLater) visibleCount - 1 - slot else visibleCount
+            val edgeDist = minOf(earlierDist, laterDist)
+            val dotScale = when {
+                selected -> 1f
+                edgeDist == 0 -> .446f
+                else -> 1f
+            }
+            val emphasis = (1f - abs((page - selectedPage) - offset)).coerceIn(0f, 1f)
+            val tint = androidx.compose.ui.graphics.lerp(unselectedTint, ink, emphasis)
+            val physicalSlot = if (ltr) slot else visibleCount - 1 - slot
+            val centerX = size.width * 0.5f + (physicalSlot - (visibleCount - 1) * 0.5f) * pitch
+            drawCircle(color = tint, radius = baseRadius * dotScale, center = Offset(centerX, centerY))
         }
     }
-    GlasmioPageControl(
-        // Three 9.667dp slots at Glasmio's 17.667dp pitch. Keep the real page
-        // count so the selection window can follow pages four and beyond.
-        modifier = Modifier.requiredWidth(46.dp).graphicsLayer {
-            scaleX = unit * 14f / 17.667f
-            scaleY = scaleX
-        },
-        numberOfPages = homePageCount.coerceAtLeast(1),
-        currentPage = scrubPage ?: currentHomePage,
-        pageOffset = offsetFraction,
-        onPageChange = onPageChange,
-        allowsContinuousInteraction = false,
-        backgroundStyle = GlasmioPageControlBackgroundStyle.Minimal,
-        currentPageIndicatorTintColor = ink,
-        pageIndicatorTintColor = ink.copy(alpha = 0.38f),
-    )
 }
 
 private val JitterEasing = CubicBezierEasing(0.36f, 0f, 0.63f, 1f)

@@ -649,7 +649,7 @@ internal fun SystemMamlWidget(
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val systemUiFlags by context.home.systemUiFlags.collectAsStateWithLifecycle()
     val page = if (item.onDesktop) item.cell.screen else {
-        ui.launcherState.workspace.items.firstOrNull { it.id == item.cell.container }?.cell?.screen
+        ui.launcherState.workspace.itemsById[item.cell.container]?.cell?.screen
     }
     val shadeExpanded = preview == null && com.miui.home.recents.systemShadeVisible(systemUiFlags)
     val active = pageVisible && !shadeExpanded && lifecycle.isAtLeast(Lifecycle.State.STARTED) &&

@@ -66,6 +66,7 @@ class WallpaperMotion(private val app: HomeApplication) {
     private val spring = WallpaperSpring { app.state.value?.iosHome == true }
     private val choreographer by lazy { Choreographer.getInstance() }
     private var frameTime = 0L
+    @Volatile internal var samplesLocally = true
     var scale by mutableFloatStateOf(1f)
         private set
     var scrolling by mutableStateOf(false)
@@ -254,8 +255,15 @@ class WallpaperMotion(private val app: HomeApplication) {
     fun animateTo(target: Float, following: Boolean = false) {
         if (keyguardOwnsWallpaper) return
         if (!following) setScene(target, immediate = false)
-        // WM owns the real surface. The local spring supplies the sampled
-        // backdrop and drives setWallpaperZoomOut only on older systems.
+        // WM owns the real surface. Skip the local 120Hz Choreographer spring when
+        // HyperOS drives wallpaper zoom directly and no local wallpaper sample reads scale.
+        if (commands && !samplesLocally) {
+            choreographer.removeFrameCallback(tick)
+            moving = false
+            spring.reset(target)
+            scale = 1f + (1f - wallpaperZoom(baseScale, target)) * .2f
+            return
+        }
         spring.aim(target, following)
         startFrames()
     }
