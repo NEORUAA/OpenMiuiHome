@@ -294,7 +294,7 @@ private fun StackContent(
                                 if (dragging == member.id) dragging = null
                             }
                         })
-                    val name = widgetTitle(member, catalog)
+                    val name = widgetTitle(member, catalog, ui.activity.widgets)
                     val label = stringResource(R.string.stack_remove_member, name)
                     if (editor != null) {
                         IosEditRemoveBadge(Modifier.align(Alignment.TopStart).offset((-10).dp, (-10).dp), label) {
@@ -328,7 +328,7 @@ private fun StackContent(
     }
     if (panel.editing && active == null) StackActions(ui, stack, members.size, panel)
     val candidate = members.firstOrNull { it.id == removing?.id }
-    val name = candidate?.let { widgetTitle(it, catalog) }.orEmpty()
+    val name = candidate?.let { widgetTitle(it, catalog, ui.activity.widgets) }.orEmpty()
     fun remove() {
         if (candidate != null) ui.home.layout { it.removeStackMember(panel.id, candidate.id) }
         removing = null

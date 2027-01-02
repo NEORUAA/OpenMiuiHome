@@ -5,6 +5,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.view.SurfaceControl
 import androidx.compose.ui.geometry.Offset
@@ -25,10 +26,30 @@ import java.lang.reflect.Proxy
 import java.time.LocalDateTime
 import kotlin.math.ceil
 
+internal enum class IconTile(val code: Float) {
+    Center(0f), Top(1f), Extend(2f);
+
+    companion object {
+        // FloatingIconLayer starts centered. setupStretchType selects one of the two top modes.
+        fun select(width: Int, height: Int, screenWidth: Int, screenHeight: Int, icon: Boolean,
+            defaultIcon: Boolean = true, irregular: Boolean = false, sparse: Boolean = false): IconTile {
+            if (width <= 0 || height <= 0 || screenWidth <= 0 || screenHeight <= 0) return Center
+            if (screenWidth.toLong() * height > width.toLong() * screenHeight) return Top
+            val cut = if (icon) irregular || !defaultIcon else sparse
+            return if (cut) Top else Extend
+        }
+    }
+}
+
+// DeviceConfig.updateIsDefaultIcon treats zero and a missing setting as the default icon theme.
+internal fun HomeApplication.defaultFlightIcon() = runCatching {
+    Settings.Global.getInt(contentResolver, "is_default_icon", 0) == 0
+}.getOrDefault(true)
+
 /** HyperOS Folme V3 encodes eight window springs, eight corner axes and thirteen constants. */
 internal fun surfaceParameters(
     start: WindowSample, end: WindowPose, side: Int, opening: Boolean, speed: Float, height: Int = side,
-    ios: Boolean = false, relativeY: Float = 0.5f, widget: Boolean = false,
+    ios: Boolean = false, relativeY: Float = 0.5f, tile: IconTile = IconTile.Extend,
 ): FloatArray {
     val params = FloatArray(170)
     var index = 0
@@ -109,7 +130,7 @@ internal fun surfaceParameters(
     constant(0f) // Rotation
     constant(0f) // Large icon
     // LayerSnapshot.executeIconAnim: type 2 scales to width and grows the bottom crop.
-    constant(if (widget) 0f else 2f)
+    constant(tile.code)
     constant(0f) // Has source
     return params
 }
@@ -197,7 +218,7 @@ internal class SurfaceAnimation private constructor(
         lastFrame = initial
         onFrame = frame
         onEnd = complete
-        val parameters = surfaceParameters(initial, target, width, opening, speed, height, ios, relativeY, layer.widget)
+        val parameters = surfaceParameters(initial, target, width, opening, speed, height, ios, relativeY, layer.tile)
         transaction.setVisibility(window, true)
         if (this.overlayIcon) {
             if (overlayTx == null) overlayTx = SurfaceControl.Transaction()
@@ -403,13 +424,13 @@ internal class SurfaceAnimation private constructor(
 }
 
 /** The Home leash shares the task's transition root. Fixed rotation is below it. */
-internal class IconSurface private constructor(val icon: SurfaceControl, val image: Bitmap, val widget: Boolean) {
+internal class IconSurface private constructor(val icon: SurfaceControl, val image: Bitmap, val tile: IconTile) {
     val width = image.width
     val height = image.height
-    private val geometry = WindowSurface(Rect(0, 0, width, height), iconExtension = !widget)
+    private val geometry = WindowSurface(Rect(0, 0, width, height), iconExtension = tile != IconTile.Center)
 
     fun place(tx: SurfaceControl.Transaction, pose: WindowPose) {
-        geometry.place(tx, icon, pose, centered = widget)
+        geometry.place(tx, icon, pose, centered = tile == IconTile.Center)
     }
 
     fun rotate(tx: SurfaceControl.Transaction, pose: WindowPose, turn: WindowRotation) {
@@ -448,7 +469,7 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val ima
             transaction: SurfaceControl.Transaction, target: HomeTransitions.IconTarget?,
         ): IconSurface? {
             val widget = target?.widget
-            val bitmap = if (widget != null) widget.image ?: return null else {
+            val bitmap = if (widget != null) widget.surfaceImage ?: return null else {
                 val entry = target?.entry ?: app.catalog.value.first(pkg) ?: return null
                 app.apps.cachedIcon(entry, LocalDateTime.now()) ?: return null
             }
@@ -456,13 +477,26 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val ima
             if (side <= 0 || !parent.isValid) return null
             val width = if (widget != null) bitmap.width else side
             val display = app.resources.displayMetrics
-            val height = if (widget != null) bitmap.height else {
-                val aspect = display.heightPixels.toFloat() / display.widthPixels.coerceAtLeast(1)
-                ceil(side * aspect.coerceAtLeast(1f)).toInt()
+            val viewport = app.transitions.motion.viewport
+            val screenWidth = viewport.width.takeIf { it > 0 } ?: display.widthPixels
+            val screenHeight = viewport.height.takeIf { it > 0 } ?: display.heightPixels
+            val contentHeight = if (widget != null) bitmap.height else side
+            val iconSource = widget == null || widget.largeIconMasked != null
+            val tile = when {
+                widget == null && app.state.value?.iosHome == true -> IconTile.Extend
+                !iconSource && !widget.useWidgetMask -> IconTile.Center
+                else -> IconTile.select(width, contentHeight, screenWidth, screenHeight,
+                    icon = iconSource, defaultIcon = !iconSource || app.defaultFlightIcon(),
+                    irregular = widget?.largeIconMasked == false, sparse = widget?.extendSurface == false)
+            }
+            val height = if (tile != IconTile.Extend) contentHeight else {
+                val aspect = screenHeight.toFloat() / screenWidth.coerceAtLeast(1)
+                maxOf(contentHeight, ceil(width * aspect).toInt())
             }
             var layer: SurfaceControl? = null
             return runCatching {
-                val scaled = if (widget == null) surfaceIcon(bitmap, side, height) else bitmap
+                val scaled = if (widget != null && tile != IconTile.Extend) bitmap
+                    else surfaceIcon(bitmap, width, height, contentHeight)
                 val hardware = if (scaled.config == Bitmap.Config.HARDWARE) scaled
                     else scaled.copy(Bitmap.Config.HARDWARE, false) ?: return null
                 val buffer = hardware.hardwareBuffer
@@ -473,7 +507,7 @@ internal class IconSurface private constructor(val icon: SurfaceControl, val ima
                     layer = icon
                     transaction.setBuffer(icon, it).setCrop(icon, Rect(0, 0, width, height))
                         .setLayer(icon, Int.MAX_VALUE)
-                    IconSurface(icon, hardware, widget != null)
+                    IconSurface(icon, hardware, tile)
                 }
             }.onFailure {
                 layer?.release()

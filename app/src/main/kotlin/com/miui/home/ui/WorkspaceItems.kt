@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -67,8 +68,10 @@ import com.miui.home.theme.ios.iosLabelOutsets
 import com.miui.home.theme.ios.rememberIosWidgetStyle
 import com.miui.home.widget.*
 import java.time.LocalDateTime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -144,12 +147,8 @@ fun HomePage(
                 -4, 100 -> stringResource(R.string.installing)
                 else -> download.title ?: item.title
             }
-        } else if (item.isStack) {
-            widgetTitle(front, catalog)
-        } else if (front.type == ItemType.WIDGET) {
-            val widgets = ui.activity.widgets
-            if (showTitle) remember(front, widgets.revision) { widgets.title(front) }
-            else itemTitle(front, entry)
+        } else if (item.isStack || front.type == ItemType.WIDGET) {
+            widgetTitle(front, catalog, ui.activity.widgets)
         } else itemTitle(front, entry)
         val expanded = expandedFolder == item.id
         val hidden = ui.stackPanel?.id == item.id || dragHidden || ui.menuAnchor?.id == item.id
@@ -185,6 +184,10 @@ fun HomePage(
                 contentDescription = title
                 onLongClick { ui.longPress(item); true }
             }
+        // Capture the artwork inside the light effect so the moving outline never stretches the bevel.
+        val surface = if (item.isWidget && !metrics.ios && LocalWorkspaceMaterial.current.enabled) {
+            modifier.workspaceWidgetLight(ui, item, front, width, height)
+        } else modifier
         when {
             item.isFolder -> {
                 val children = rememberVisibleChildren(state, catalog, item.id)
@@ -192,13 +195,13 @@ fun HomePage(
                     (destination.height / metrics.density).dp, metrics, modifier,
                     ui, if (badgeEnabled) badges else emptyMap()) { ui.open(item) }
             }
-            item.isStack -> WidgetStack(ui, item, front, width, height, now, weather, modifier.captureWidget(ui, item))
-            item.isWidget -> WidgetSurface(ui, item, width, height, now, weather, modifier.captureWidget(ui, item))
+            item.isStack -> WidgetStack(ui, item, front, width, height, now, weather, surface.captureWidget(ui, item))
+            item.isWidget -> WidgetSurface(ui, item, width, height, now, weather, surface.captureWidget(ui, item))
             else -> {
                 val source = if (item.isLargeIcon || item.isAppPair) modifier.captureWidget(ui, item) else modifier
                 val count = if (badgeEnabled && entry != null) badges[badgeKey(entry.packageName, item.profile)] ?: 0 else 0
                 val tap = if (metrics.ios) source.shortcutPress(ui, item) else source.shortcutTap(ui, item, pressed)
-                AppIcon(entry, width, tap, item, count, download?.percent)
+                AppIcon(entry, width, tap, item, count, download?.percent, interaction = ui)
             }
         }
         if (showTitle && !hidden && (!expanded || folderExpansion != null) && resize == null) {
@@ -244,6 +247,26 @@ fun HomePage(
 }
 
 @Composable
+private fun Modifier.workspaceWidgetLight(ui: Interactions, item: Item, front: Item, width: Dp, height: Dp): Modifier {
+    val motion = ui.home.transitions.motion
+    val host = ui.mamlHosts[front.id]
+    if (host != null) {
+        if (host.bloomLayers.isNotEmpty()) {
+            LaunchedEffect(host, motion, item.id) {
+                snapshotFlow { motion.widgetBloom(item.id) }.collect { host.setBloom(it) }
+            }
+            DisposableEffect(host) { onDispose { host.setBloom(1f) } }
+        }
+        return this
+    }
+    // Only the built-in WeatherCard needs a replacement for its missing MAML layer.
+    val fallback = front.isWeather() && !front.isClock()
+    if (!fallback && (front.type != ItemType.WIDGET || ui.activity.widgets.outlines[front.widgetId] != true)) return this
+    val radius = if (fallback) minOf(width, height) * .16f else workspaceRadius(front, width, height)
+    return widgetHighlight(width, height, radius, fallback) { motion.widgetBloom(item.id) }
+}
+
+@Composable
 private fun Modifier.captureWidget(ui: Interactions, item: Item): Modifier {
     val layer = rememberGraphicsLayer()
     DisposableEffect(ui, item.id, layer) {
@@ -283,7 +306,20 @@ fun FloatingWidget(ui: Interactions, item: Item, modifier: Modifier) {
 }
 
 @Composable
-internal fun widgetTitle(member: Item, catalog: Catalog): String {
+internal fun widgetTitle(member: Item, catalog: Catalog, widgets: WidgetController): String {
+    if (member.type == ItemType.WIDGET) {
+        return key(member.widgetId, member.provider, member.profile) {
+            val fallback = remember(member, catalog) {
+                val pkg = member.provider?.substringBefore('/')
+                val entry = catalog.entries.firstOrNull { it.key.profile == member.profile && it.packageName == pkg }
+                member.widgetDisplayName(entry?.title)
+            }
+            val name by produceState<String?>(null, fallback, catalog, widgets.revision, LocalConfiguration.current.locales) {
+                value = withContext(Dispatchers.IO) { widgets.displayName(member, fallback) }
+            }
+            name?.takeIf { it.isNotBlank() } ?: fallback
+        }
+    }
     val appName = remember(member.intent, member.provider, catalog) {
         val name = member.parsedIntent()?.getStringExtra("appName")
         val pkg = member.themePackage() ?: member.provider?.substringBefore('/')

@@ -23,10 +23,62 @@ import com.miui.home.recents.HomeTransitions
 import com.miui.home.ui.Interactions
 import com.miui.home.ui.workspaceRadius
 import com.miui.home.widget.MamlLayer
+import com.miui.home.widget.themePackage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+
+// MamlWidgetInfoModel.isTransparentWidget excludes the browser even when its layout opts out of clipping.
+internal fun transparentMamlWidget(disableCutRoundCorner: Boolean, appPackage: String?) =
+    disableCutRoundCorner && appPackage != "com.android.browser"
+
+// BitmapUtils.edgeSparseFromPixels checks the least transparent of three rows at each edge.
+internal fun fillWidgetEdges(pixels: IntArray, width: Int, height: Int): Boolean {
+    fun sparse(first: Int, stride: Int) = (0 until minOf(3, height)).all { row ->
+        val offset = first + row * stride
+        var clear = 0
+        for (x in 0 until width) if (pixels[offset + x] ushr 24 < 150) clear++
+        clear * 10 > width * 3
+    }
+    val bottom = (height - 1) * width
+    if (sparse(0, width) || sparse(bottom, -width)) return false
+    // The moving window supplies the corners. Extend the first interior color to each edge.
+    fun fill(rows: IntProgression, stride: Int, first: Int) {
+        for (x in 0 until width) {
+            for (row in rows) {
+                var index = row * width + x
+                if (pixels[index] ushr 24 < 150) continue
+                val color = pixels[index + stride]
+                while (true) {
+                    pixels[index] = color
+                    if (index == first + x) break
+                    index -= stride
+                }
+                break
+            }
+        }
+    }
+    // fillTopEdge skips row zero. fillBottomEdge includes the last row and the midpoint.
+    fill(1 until height / 2, width, 0)
+    if (height > 1) fill(height - 1 downTo height / 2, -width, bottom)
+    return true
+}
+
+private fun Bitmap.extendedWidget(): Bitmap? {
+    val copy = copy(Bitmap.Config.ARGB_8888, true) ?: return null
+    try {
+        val pixels = IntArray(width * height)
+        copy.getPixels(pixels, 0, width, 0, 0, width, height)
+        if (!fillWidgetEdges(pixels, width, height)) return null
+        copy.setPixels(pixels, 0, width, 0, 0, width, height)
+        return copy.copy(Bitmap.Config.HARDWARE, false)
+    } finally {
+        copy.recycle()
+    }
+}
 
 /** The task can outlive the composition that supplied its preview. */
 internal class WidgetSnapshot(
@@ -34,9 +86,16 @@ internal class WidgetSnapshot(
     val memberId: Long,
     private val host: Rect,
     private val radius: Float,
+    val useWidgetMask: Boolean,
+    val largeIconMasked: Boolean?,
 ) {
     var image by mutableStateOf<Bitmap?>(null)
         private set
+    // SurfaceFlinger can fill a dense MAML snapshot even when its local painter must keep the raw layer.
+    private var filledImage: Bitmap? = null
+    val surfaceImage get() = filledImage ?: image
+    val extendBottom get() = filledImage != null && image === filledImage
+    val extendSurface get() = filledImage != null
     var bounds = host
         private set
     private var layer: MamlLayer? = null
@@ -47,15 +106,32 @@ internal class WidgetSnapshot(
 
     // The intent resolves its target layer after DOWN. The snapshot may
     // already be ready, or arrive after this layer was selected.
-    fun select(target: MamlLayer) {
+    fun select(target: MamlLayer, original: Bitmap?) {
         val area = target.frame(host)
         if (area.isEmpty) return
         layer = target
         bounds = area
-        if (area != host) image?.let(::capture)
+        if (area != host) {
+            filledImage = null
+            (original ?: image)?.let(::capture)
+        }
     }
 
-    fun capture(bitmap: Bitmap) {
+    suspend fun prepareImage(bitmap: Bitmap, allowExtension: Boolean, keepRawLayer: Boolean) {
+        val filled = if (allowExtension) withContext(Dispatchers.Default) {
+            try {
+                bitmap.extendedWidget()
+            } catch (_: IllegalArgumentException) {
+                // Some hardware buffers cannot be copied into a software bitmap.
+                null
+            }
+        } else null
+        // The intent may select a smaller MAML layer while the edges are being filled.
+        filledImage = filled?.takeIf { bounds == host }
+        capture(if (keepRawLayer) bitmap else filledImage ?: bitmap)
+    }
+
+    private fun capture(bitmap: Bitmap) {
         if (bounds == host) {
             image = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap else bitmap.copy(Bitmap.Config.HARDWARE, false)
             return
@@ -75,6 +151,8 @@ internal class WidgetLaunch(private val ui: Interactions) {
     private val activity = ui.activity
     private val transitions = activity.home.transitions
     private var pending: WidgetSnapshot? = null
+    // A MAML command can select a subregion after the full-card copy has been extended.
+    private var pendingOriginal: Bitmap? = null
     private val expire = Runnable { cancel() }
     private var capture: Job? = null
 
@@ -95,19 +173,27 @@ internal class WidgetLaunch(private val ui: Interactions) {
         val metrics = ui.geometry
         val side = minOf(bounds.width(), bounds.height()).toFloat()
         val padRadius = metrics.iosMetrics?.padWidgetCornerRadius
-        val radius = if (item.isWidget && padRadius != null) {
+        val member = if (item.isStack) ui.launcherState.stackTop(item.id) ?: item else item
+        val host = if (metrics.ios) null else ui.mamlHosts[member.id]
+        val noClip = !metrics.ios && (host?.clipCorners == false || member.id in ui.unclippedThemeWidgets)
+        val radius = if (transparentMamlWidget(noClip, if (noClip) member.themePackage() else null)) {
+            0f
+        } else if (item.isWidget && padRadius != null) {
             padRadius
         } else if (item.isStandardWidget) {
             activity.resources.getDimension(android.R.dimen.system_app_widget_background_radius)
         } else workspaceRadius(item, side, metrics.unit, metrics.grid.columns == 5,
             activity.resources.configuration.smallestScreenWidthDp >= 600, activity.assistant.overlap)
-        val source = WidgetSnapshot(item.id, memberId(item), bounds, radius)
+        val largeMask = if (!metrics.ios && item.isLargeIcon) item.id !in ui.unmaskedLargeIcons else null
+        val source = WidgetSnapshot(item.id, member.id, bounds, radius, !metrics.ios && item.isWidget, largeMask)
         pending = source
         activity.window.decorView.postDelayed(expire, 2000L)
         capture = activity.lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val bitmap = layer.toImageBitmap().asAndroidBitmap()
-                source.capture(bitmap)
+                val bitmap = (host?.withoutBloom { layer.toImageBitmap() } ?: layer.toImageBitmap()).asAndroidBitmap()
+                if (host != null && pending === source) pendingOriginal = bitmap
+                // Classify the original pixels once. The return display can differ from the launch display.
+                source.prepareImage(bitmap, source.useWidgetMask, noClip || host?.hasGlassLayer == true)
                 if (BuildConfig.DEBUG) Log.d(TAG, "Captured ${item.id} ${bitmap.width}x${bitmap.height}")
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -129,6 +215,7 @@ internal class WidgetLaunch(private val ui: Interactions) {
         if (pending == null) return
         activity.window.decorView.removeCallbacks(expire)
         pending = null
+        pendingOriginal = null
         capture?.cancel()
         capture = null
     }
@@ -179,6 +266,7 @@ internal class WidgetLaunch(private val ui: Interactions) {
         }
         activity.window.decorView.removeCallbacks(expire)
         pending = null
+        pendingOriginal = null
         capture = null
         return source
     }
@@ -216,9 +304,10 @@ internal class WidgetLaunch(private val ui: Interactions) {
             it.isWidget && it.onDesktop && it.cell.screen == ui.activePage &&
                 location(it)?.contains(bounds.centerX(), bounds.centerY()) == true
         } ?: return original
+        val raw = pendingOriginal.takeIf { pending?.itemId == item.id && pending?.memberId == memberId(item) }
         val source = takeSource(item) ?: return original
         if (!layer.isNullOrEmpty()) {
-            ui.mamlHosts[source.memberId]?.launchLayer(layer)?.let(source::select)
+            ui.mamlHosts[source.memberId]?.launchLayer(layer)?.let { source.select(it, raw) }
         }
         val rect = source.bounds
         val animation = transitions.widgetOptions(source) ?: ActivityOptions.makeScaleUpAnimation(

@@ -264,7 +264,7 @@ class HomeApplication : Application() {
         if (widgets.isEmpty()) return
         val bound = runCatching { widgetHost.appWidgetIds.toSet() }.getOrNull() ?: return
         for (item in widgets) {
-            if (item.widgetId in bound) continue
+            if (item.widgetId in bound || !state.canRestoreWidget(item)) continue
             runCatching {
                 val name = item.provider?.let(ComponentName::unflattenFromString) ?: return@runCatching
                 val user = getSystemService<UserManager>()?.getUserForSerialNumber(item.profile) ?: return@runCatching
@@ -275,8 +275,9 @@ class HomeApplication : Application() {
                 try {
                     if (!manager.bindAppWidgetIdIfAllowed(id, user, name, info.bindingOptions(this))) return@runCatching
                     change { current ->
-                        if (current.mode != state.mode || item !in current.workspace.items) current
-                        else if (item.widgetId > 0) current.remapWidgets(mapOf(item.widgetId to id))
+                        if (current.layoutKey != state.layoutKey || item !in current.workspace.items ||
+                            !current.canRestoreWidget(item)) return@change current
+                        if (item.widgetId > 0) current.remapWidgets(mapOf(item.widgetId to id))
                         else current.copy(workspace = current.workspace.copy(items = current.workspace.items.map {
                             if (it.id == item.id) it.copy(widgetId = id) else it
                         }))

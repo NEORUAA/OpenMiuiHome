@@ -4,6 +4,8 @@ import android.app.Activity
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.appwidget.AppWidgetManager
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -150,6 +153,17 @@ private fun View.applyWidgetTint(root: Boolean) {
     }
 }
 
+// The launcher ignores full-size backgrounds and small decorations when testing the host outline.
+internal fun insetWidgetContent(
+    width: Int, height: Int, x: Int, y: Int, w: Int, h: Int, unit: Float,
+): Boolean {
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > width || y + h > height) return false
+    if (width - w <= .5f * unit && height - h <= .5f * unit) return false
+    if (width - w > unit && height - h > unit) return false
+    return w.toLong() * h * 4 >= width.toLong() * height * 3 &&
+        kotlin.math.abs(x + w * .5f - width * .5f) <= unit && kotlin.math.abs(y + h * .5f - height * .5f) <= unit
+}
+
 private class LauncherAppWidgetHostView(
     context: Context,
     private val glass: Boolean,
@@ -201,14 +215,32 @@ private class LauncherAppWidgetHostView(
         return true
     }
 
+    var reportOutline: ((Boolean) -> Unit)? = null
+    var logicalPixel = 1f
+
+    private fun hasInsetContent(child: View, x: Int, y: Int): Boolean {
+        if (child.visibility != View.VISIBLE) return false
+        if ((child is ImageView || child.background != null) &&
+            insetWidgetContent(width, height, x, y, child.width, child.height, logicalPixel)) return true
+        if (child is ViewGroup) for (index in 0 until child.childCount) {
+            val next = child.getChildAt(index)
+            if (hasInsetContent(next, x + next.left - child.scrollX, y + next.top - child.scrollY)) return true
+        }
+        return false
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         // The outer margin on a fixed-size root can push the last line out
         // of the host even though the provider's content fits the slot.
-        val child = getChildAt(0) ?: return
+        val child = getChildAt(0) ?: run {
+            reportOutline?.invoke(false)
+            return
+        }
         if (child.top > 0 && child.bottom > height && child.height <= height) {
             child.offsetTopAndBottom(-child.top)
         }
+        reportOutline?.invoke(!hasInsetContent(child, child.left, child.top))
     }
 
     private fun applyWidgetMasks() {
@@ -286,6 +318,7 @@ class WidgetController(
     private var attached = false
     val binding get() = pending != null
     val revision get() = host.revision
+    internal val outlines = mutableStateMapOf<Int, Boolean>()
     private val bind = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == Activity.RESULT_OK) configure() else cancel()
     }
@@ -463,7 +496,7 @@ class WidgetController(
                         val widget = Item(
                             id = 0, title = title, type = ItemType.WIDGET, provider = provider,
                             profile = profile, widgetId = id,
-                            spanX = columns, spanY = rows, label = title, flags = flags
+                            spanX = columns, spanY = rows, flags = flags
                         )
                         state.copy(workspace = space.add(widget, page))
                     }
@@ -478,19 +511,16 @@ class WidgetController(
         }
     }
 
-    fun title(item: Item): String {
-        item.label?.takeIf { it.isNotBlank() }?.let { return it }
-        val info = info(item)
-        if (info != null) {
-            val appName = runCatching {
-                activity.getSystemService<android.content.pm.LauncherApps>()!!
-                    .getApplicationInfo(info.provider.packageName, 0, info.profile)
-                    .loadLabel(activity.packageManager).toString()
-            }.getOrNull()
-            if (!appName.isNullOrBlank()) return appName
-        }
-        return item.parsedIntent()?.getStringExtra("appName") ?: item.title
-    }
+    internal fun displayName(item: Item, fallback: String): String = runCatching {
+        val info = info(item) ?: return fallback
+        val label = if (info.miuiMetadata(activity)?.getBoolean("usingLabelAsName") == true) {
+            info.loadLabel(activity.packageManager)
+        } else null
+        if (!label.isNullOrBlank()) return label
+        val app = activity.getSystemService<LauncherApps>()?.getApplicationInfo(info.provider.packageName, 0, info.profile)
+            ?.loadLabel(activity.packageManager)?.toString()
+        app?.takeIf { it.isNotBlank() } ?: fallback
+    }.getOrDefault(fallback)
 
     fun info(item: Item): AppWidgetProviderInfo? {
         if (item.widgetId <= 0 || item.widgetId !in host.appWidgetIds) return null
@@ -512,6 +542,11 @@ class WidgetController(
         private const val RECONFIGURE = 1025
     }
 }
+
+internal fun Item.widgetDisplayName(applicationName: String?): String =
+    applicationName?.takeIf { it.isNotBlank() }
+        ?: parsedIntent()?.getStringExtra("appName")?.takeIf { it.isNotBlank() }
+        ?: label?.takeIf { it.isNotBlank() } ?: title
 
 @Composable
 internal fun WidgetBackground(modifier: Modifier, radius: Dp, dark: Boolean = androidx.compose.foundation.isSystemInDarkTheme()) {
@@ -577,6 +612,7 @@ fun HostedWidget(
         val supportsBlur = metadata?.getBoolean("supportBackgroundBlur") == true ||
             remember(item.intent) { item.parsedIntent()?.getBooleanExtra("widget_support_blur", false) == true }
         val blur = material.enabled && supportsBlur
+        val outline = deliveryHost == null && !ios && material.enabled && metadata != null && !glass && !supportsBlur
         if (metadata != null || supportsBlur) androidx.compose.runtime.LaunchedEffect(item.widgetId, info, material, supportsBlur) {
             val app = context.home
             app.scope.launch {
@@ -610,7 +646,21 @@ fun HostedWidget(
                 },
                 modifier = Modifier.fillMaxSize().clip(clipShape)
                     .then(if (viewport != null) Modifier.hostViewport(viewport) else Modifier),
+                onRelease = { view ->
+                    if (view is LauncherAppWidgetHostView && view.reportOutline != null) {
+                        view.reportOutline = null
+                        controller.outlines.remove(item.widgetId)
+                    }
+                },
                 update = { view ->
+                    if (view is LauncherAppWidgetHostView) {
+                        view.logicalPixel = geometry?.unit ?: context.resources.displayMetrics.density
+                        if (outline != (view.reportOutline != null)) {
+                            if (!outline) controller.outlines.remove(item.widgetId)
+                            view.reportOutline = if (outline) ({ controller.outlines[item.widgetId] = it }) else null
+                            view.requestLayout()
+                        }
+                    }
                     val dimensions = android.util.SizeF(width.value, height.value)
                     if (view.tag != dimensions) {
                         val options = if (metadata != null || supportsBlur) material.options(supportsBlur) else Bundle()

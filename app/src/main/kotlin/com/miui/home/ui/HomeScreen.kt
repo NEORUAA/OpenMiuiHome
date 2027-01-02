@@ -189,6 +189,7 @@ fun HomeScreen(activity: Launcher) {
             val geometry = rememberGeometry(available, shown, relays = relays, mirror = mirror, recentDock = recentDock,
                 split = split)
             ui.geometry = geometry
+            SideEffect { home.transitions.motion.viewport = geometry.size }
             val resize = ui.resizing
             val layout = if (resize == null || !ui.editing || resize.preview.grid != original) shown
                 else shown.copy(workspace = resize.preview)

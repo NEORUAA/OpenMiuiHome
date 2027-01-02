@@ -193,6 +193,30 @@ class IosThemeTest {
     }
 
     @Test
+    fun savedAppearanceCannotRebindADeletedWidgetFromTheProviderAlone() {
+        val original = Item(1, "Game", type = ItemType.WIDGET, widgetId = 35,
+            provider = "game/.Status", cell = Cell(1, 0, 0))
+        val main = Workspace(Grid(4, 6), items = listOf(original))
+        val state = HomeState(main, mapOf(Preference.APPEARANCE to "ios"))
+        for (grid in listOf(null, Grid(6, 4, 9))) {
+            val saved = state.withIosLayout(grid).primaryLayout()
+            val active = saved.withIosLayout(grid)
+            assertTrue(active.canRestoreWidget(original))
+            val removed = saved.copy(workspace = main.remove(setOf(original.id), false))
+            val old = removed.withIosLayout(grid)
+            assertFalse(old.canRestoreWidget(old.workspace.items.single()))
+            assertTrue(old.ownsWidget(original.widgetId))
+            assertTrue(old.canRestoreWidget(original.copy(widgetId = -2)))
+            for (other in listOf(original.copy(widgetId = 36), original.copy(profile = 2),
+                original.copy(provider = "game/.Other"))) {
+                val changed = saved.copy(workspace = main.copy(items = listOf(other)))
+                assertFalse(changed.withIosLayout(grid).canRestoreWidget(original))
+            }
+        }
+        assertTrue(state.canRestoreWidget(original))
+    }
+
+    @Test
     fun tabletProjectionRotatesWidgetsAndKeepsPrimaryAndPhoneLayoutsSeparate() {
         val landscape = iosPadGrid(1133f, 744f)
         val portrait = iosPadGrid(744f, 1133f)

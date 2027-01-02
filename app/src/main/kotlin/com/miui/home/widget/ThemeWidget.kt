@@ -152,6 +152,12 @@ fun ThemeWidget(ui: Interactions, item: Item, time: LocalDateTime, weather: Weat
             }
         }
         val current = rememberUpdatedState(frame)
+        if (!ios && preview == null && visible && rendering?.clipCorners == false) {
+            DisposableEffect(ui, item.id) {
+                ui.unclippedThemeWidgets.add(item.id)
+                onDispose { ui.unclippedThemeWidgets.remove(item.id) }
+            }
+        }
         val content = if (rendering?.clipCorners == false) Modifier else {
             Modifier.clip(clipShape)
         }

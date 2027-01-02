@@ -62,6 +62,7 @@ import com.miui.home.ui.isClock
 import com.miui.home.ui.LocalHomeInk
 import com.miui.home.ui.LocalWorkspaceMaterial
 import com.miui.home.ui.widgetBloom
+import com.miui.home.ui.widgetShader
 import java.lang.reflect.Proxy
 import com.miui.home.ui.workspaceRadius
 import dalvik.system.DelegateLastClassLoader
@@ -71,7 +72,9 @@ import java.util.Locale
 import java.util.zip.ZipFile
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -190,7 +193,7 @@ internal class SystemMaml private constructor(
         private val setPass = View::class.java.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
         private val material = View::class.java.getDeclaredField("mMaterialType").apply { isAccessible = true }
 
-        private fun bindBloom(token: Any, view: View, radius: Float) {
+        private fun bindBloom(token: Any, view: View, radius: Float, host: Host) {
             val config = holder.type.getDeclaredField("bloomStrokeConfig").apply { isAccessible = true }
                 .get(token) ?: return
             fun field(name: String) = config.javaClass.getDeclaredField(name).apply { isAccessible = true }
@@ -207,11 +210,17 @@ internal class SystemMaml private constructor(
             // Keep the engine's expression evaluator. Its View renderer applies a
             // color power to the whole layer, while the launcher uses a light mask.
             single.setBoolean(config, false)
-            view.foreground = object : ColorDrawable() {
+            val lightMask = object : ColorDrawable() {
+                private var shader: android.graphics.RuntimeShader? = null
                 private var previous: FloatArray? = null
                 private var width = 0
                 private var height = 0
                 private var fallback = false
+
+                fun applyLight(amount: Float) {
+                    val active = shader ?: return
+                    if (!fallback) view.setRenderEffect(if (amount <= 0f) null else active.widgetBloom(amount))
+                }
 
                 override fun draw(canvas: Canvas) {
                     if (fallback || !canvas.isHardwareAccelerated) return
@@ -223,13 +232,15 @@ internal class SystemMaml private constructor(
                         if (!shown) {
                             if (previous != null) view.setRenderEffect(null)
                             previous = null
+                            shader = null
                             return
                         }
                         if (light.contentEquals(previous) && width == view.width && height == view.height) return
                         width = view.width
                         height = view.height
                         val values = light.copyOf()
-                        view.setRenderEffect(widgetBloom(width, height, radius, values))
+                        shader = widgetShader(width, height, radius, values)
+                        applyLight(host.bloomAlpha)
                         previous = values
                     } catch (error: Exception) {
                         fallback = true
@@ -243,9 +254,11 @@ internal class SystemMaml private constructor(
                     }
                 }
             }
+            view.foreground = lightMask
+            host.bloomLayers.add(lightMask::applyLight)
         }
 
-        fun bind(root: Any, radius: Float) {
+        fun bind(root: Any, radius: Float, host: Host) {
             val layers = elements.invoke(root) as? Map<*, *> ?: return
             for (ref in layers.values) {
                 val layer = (ref as? WeakReference<*>)?.get() ?: continue
@@ -254,10 +267,11 @@ internal class SystemMaml private constructor(
                 val view = getView.invoke(layer) as? View ?: continue
                 if (view.foreground != null) continue
                 if (hasGlass.invoke(token) != true) {
-                    runCatching { bindBloom(token, view, radius) }
+                    runCatching { bindBloom(token, view, radius, host) }
                         .onFailure { Log.d(TAG, "Using native MAML light", it) }
                     continue
                 }
+                host.hasGlassLayer = true
                 if (ownsBlur.getBoolean(token)) continue
                 val passWindow = config.get(token)?.let { pass.getBoolean(it) } == true
                 view.foreground = object : ColorDrawable() {
@@ -414,6 +428,44 @@ internal class SystemMaml private constructor(
         val view get() = requireNotNull(current)
         var clipCorners = true
             private set
+        internal val bloomLayers = mutableListOf<(Float) -> Unit>()
+        private var capturing = 0
+        private var lightAmount = 1f
+        internal val bloomAlpha get() = if (capturing > 0) 0f else lightAmount
+
+        internal fun setBloom(amount: Float) {
+            if (lightAmount == amount) return
+            lightAmount = amount
+            bloomLayers.forEach { it(bloomAlpha) }
+        }
+
+        // Keep the host light out of the snapshot, including when a tap is interrupted.
+        internal suspend fun <T> withoutBloom(capture: suspend () -> T): T {
+            if (bloomLayers.isEmpty()) return capture()
+            capturing++
+            try {
+                bloomLayers.forEach { it(0f) }
+                // Wait for AndroidView to publish its unlit RenderNode before copying the Compose layer.
+                val target = current
+                if (target != null && target.isAttachedToWindow && target.isHardwareAccelerated) {
+                    val observer = target.viewTreeObserver
+                    val frame = CompletableDeferred<Unit>()
+                    val committed = Runnable { frame.complete(Unit) }
+                    observer.registerFrameCommitCallback(committed)
+                    try {
+                        target.invalidate()
+                        withTimeoutOrNull(100L) { frame.await() }
+                    } finally {
+                        if (observer.isAlive) observer.unregisterFrameCommitCallback(committed)
+                    }
+                }
+                return capture()
+            } finally {
+                capturing--
+                bloomLayers.forEach { it(bloomAlpha) }
+            }
+        }
+        internal var hasGlassLayer = false
         var hasBackgroundBlur = false
             private set
 
@@ -439,7 +491,8 @@ internal class SystemMaml private constructor(
             }
             val configured = preview ?: item.readVariables(options)
             for ((name, value) in values + configured) setString(name, value)
-            runCatching { materials?.bind(root, radius) }.onFailure { Log.w(TAG, "Cannot attach layer material", it) }
+            runCatching { materials?.bind(root, radius, this) }
+                .onFailure { Log.w(TAG, "Cannot attach layer material", it) }
         }
 
         // MamlView holds its external listener weakly. Legacy clock archives
@@ -575,6 +628,7 @@ internal class SystemMaml private constructor(
             val root = root ?: return
             val child = current
             current = null
+            bloomLayers.clear()
             commandListener = null
             runCatching {
                 keep.invoke(root, false)

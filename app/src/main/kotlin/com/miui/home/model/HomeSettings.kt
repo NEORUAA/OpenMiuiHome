@@ -250,6 +250,16 @@ data class HomeState(
         return copy(preferences = preferences + (key to list.joinToString("\n")))
     }
 
+    // A saved projection can outlive a deleted host binding. Only a shared instance
+    // can be restored automatically. Unbound local copies still offer manual setup.
+    internal fun canRestoreWidget(item: Item): Boolean {
+        if (layoutOverride == null || item.widgetId < -1) return true
+        return savedLayouts[mode]?.items?.any {
+            it.type == ItemType.WIDGET && it.widgetId == item.widgetId &&
+                it.provider == item.provider && it.profile == item.profile
+        } == true
+    }
+
     fun ownsWidget(id: Int) = id > 0 && (workspace.items.any { it.type == ItemType.WIDGET && it.widgetId == id } ||
         savedLayouts.values.any { layout -> layout.items.any { it.type == ItemType.WIDGET && it.widgetId == id } })
 

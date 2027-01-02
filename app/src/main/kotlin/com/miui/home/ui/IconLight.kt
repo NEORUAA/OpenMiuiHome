@@ -18,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Dp
@@ -83,14 +86,14 @@ internal fun IconImage(
     })
 }
 
-internal fun surfaceIcon(bitmap: Bitmap, side: Int, height: Int): Bitmap {
+internal fun surfaceIcon(bitmap: Bitmap, side: Int, height: Int, contentHeight: Int = side): Bitmap {
     val picture = Picture()
     val canvas = picture.beginRecording(side, height)
     // Only the moving outline owns corners and highlights. Baking the desktop
     // bevel into this texture would leave a bright seam across the extension.
     val scale = side.toFloat()
     val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-        shader = iconShader(bitmap, Size(scale, scale))
+        shader = iconShader(bitmap, Size(scale, contentHeight.toFloat()))
     }
     canvas.drawRect(0f, 0f, scale, height.toFloat(), paint)
     picture.endRecording()
@@ -192,8 +195,42 @@ half4 main(float2 point) {
 }
 """
 
-internal fun widgetBloom(width: Int, height: Int, radius: Float, token: FloatArray): RenderEffect {
-    val shader = RuntimeShader(WIDGET_LIGHT).apply {
+// MiuiWidgetBloomStrokeWrapper uses a physical-pixel light profile, independent of display density.
+private val widgetLight = floatArrayOf(30f, 3f, -.6f, .7f, -.05f, 1.8f, 1.6f, .7f, 0f, 1f, 0f, 0f)
+
+// Glass_Stroke_Regular from the built-in 2x2 card, used only without a live renderer.
+private val fallbackCardLight = floatArrayOf(24f, 3f, -.6f, .7f, -.05f, 1.8f, 1.2f, .7f, 0f, 1f, 0f, 0f)
+
+@Composable
+internal fun Modifier.widgetHighlight(
+    width: Dp, height: Dp, radius: Dp, fallbackCard: Boolean, strength: () -> Float,
+): Modifier {
+    val density = LocalDensity.current
+    val token = if (fallbackCard) fallbackCardLight else widgetLight
+    val shader = remember(width, height, radius, density, token) {
+        with(density) {
+            runCatching { widgetShader(width.roundToPx(), height.roundToPx(), radius.toPx(), token) }
+                .onFailure { Log.w("HomeLight", "Cannot shade widget", it) }.getOrNull()
+        }
+    } ?: return this
+    val full = remember(shader) { shader.widgetBloom(1f).asComposeRenderEffect() }
+    return graphicsLayer {
+        val amount = strength()
+        renderEffect = when {
+            amount <= 0f -> null
+            amount >= 1f -> full
+            else -> shader.widgetBloom(amount).asComposeRenderEffect()
+        }
+    }
+}
+
+internal fun RuntimeShader.widgetBloom(amount: Float): RenderEffect {
+    setFloatUniform("bloomAlpha", amount)
+    return RenderEffect.createRuntimeShaderEffect(this, "image")
+}
+
+internal fun widgetShader(width: Int, height: Int, radius: Float, token: FloatArray) =
+    RuntimeShader(WIDGET_LIGHT).apply {
         setFloatUniform("halfSize", width * .5f, height * .5f)
         setFloatUniform("radius", radius.coerceIn(0f, minOf(width, height) * .5f))
         setFloatUniform("edgePx", token[0])
@@ -205,8 +242,6 @@ internal fun widgetBloom(width: Int, height: Int, radius: Float, token: FloatArr
         setFloatUniform("mainLength", token[9])
         setFloatUniform("transparent", token[11])
     }
-    return RenderEffect.createRuntimeShaderEffect(shader, "image")
-}
 
 // The launcher combines the two directional lights as a mask. Its non-icon
 // path applies the mask to luminance and preserves every unlit pixel.
@@ -219,6 +254,7 @@ uniform float angleRange;
 uniform float ambient;
 uniform float mainLength;
 uniform float transparent;
+uniform float bloomAlpha;
 """ + LIGHT_GEOMETRY + """
 float beam(float incidence, float intensity) {
     float angle = acos(clamp(incidence, -1.0, 1.0));
@@ -231,12 +267,14 @@ half4 main(float2 point) {
     float2 p = point - halfSize;
     float d = distanceToEdge(p);
     if (d >= 0.0 || d < -edgePx || pixel.a <= .001) return pixel;
-    float3 normal = bevelNormal(p);
+    float3 normal = -d >= edgePx * .85 ? float3(0.0, 0.0, 1.0) : bevelNormal(p);
     float3 axis = direction / max(length(direction), .0001);
     float light = beam(dot(normal, axis), strength.x)
         + beam(dot(normal, axis * float3(-1.0, -1.0, 1.0)), strength.y);
-    light = clamp(light + ambient * length(normal.xy), 0.0, 1.0);
+    light = clamp(clamp(light, 0.0, 1.0) + ambient * clamp(length(normal.xy), 0.0, 1.0), 0.0, 1.0);
     light *= smoothstep(0.0, profile(2.5), profile(-d)) * (1.0 - smoothstep(-1.0, 1.0, d));
+    // The mask fades before the nonlinear luminance response.
+    light *= bloomAlpha;
     if (transparent < .5) light *= pixel.a;
     if (light <= .0001) return pixel;
     float3 rgb = pixel.rgb;

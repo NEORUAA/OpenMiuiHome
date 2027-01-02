@@ -12,6 +12,12 @@ import com.miui.home.launcher.PhonePin
 import com.miui.home.launcher.osmosis.LayoutTransfer
 import com.miui.home.launcher.osmosis.message
 import com.miui.home.model.*
+import com.miui.home.launcher.fillWidgetEdges
+import com.miui.home.launcher.transparentMamlWidget
+import com.miui.home.widget.widgetDisplayName
+import com.miui.home.widget.insetWidgetContent
+import com.miui.home.recents.IconTile
+import com.miui.home.recents.WidgetBloomTimeline
 import com.miui.home.recents.DockSide
 import com.miui.home.recents.RecentFling
 import com.miui.home.recents.RecentLayout
@@ -792,8 +798,14 @@ class WorkspaceTest {
         // The compositor's tileType follows the large-icon flag in the V3 constants.
         val tileType = 16 * 9 + 11 * 2 + 1
         assertEquals(2f, params[tileType], 0f)
-        val widget = surfaceParameters(incoming, large, 372, true, 1f, height = 186, widget = true)
+        val widget = surfaceParameters(incoming, large, 372, true, 1f, height = 186, tile = IconTile.Center)
         assertEquals(0f, widget[tileType], 0f)
+        for (opening in listOf(true, false)) {
+            val sparse = surfaceParameters(incoming, large, 372, opening, 1f, height = 186, tile = IconTile.Top)
+            assertEquals(1f, sparse[tileType], 0f)
+            val filled = surfaceParameters(incoming, large, 372, opening, 1f, height = 810, tile = IconTile.Extend)
+            assertEquals(2f, filled[tileType], 0f)
+        }
         assertEquals(large.cornerRatios.topLeft, params[8 * 9 + 2], .00001f)
         assertEquals(large.cornerRatios.bottomRight, params[12 * 9 + 2], .00001f)
         assertEquals(130f, large.corners.topLeft, .001f)
@@ -801,6 +813,110 @@ class WorkspaceTest {
         assertEquals(0f, windowOpacity(.2f), .0001f)
         assertEquals(.5f, windowOpacity(.3f), .0001f)
         assertEquals(1f, windowOpacity(.4f), .0001f)
+    }
+
+    @Test
+    fun widgetLightRestoresLinearlyAfterTheLastCoveringLayerLeaves() {
+        val light = WidgetBloomTimeline()
+        assertEquals(1f, light.alpha(1, false), 0f)
+        assertEquals(0f, light.alpha(1, true), 0f)
+        assertTrue(light.start(1, 1_000_000_000L))
+        assertEquals(0f, light.alpha(1, false), 0f)
+        for (ms in listOf(100L, 200L, 300L, 400L)) {
+            light.advance(1_000_000_000L + ms * 1_000_000)
+            assertEquals(ms / 400f, light.alpha(1, false), .0001f)
+            if (ms == 200L) assertFalse(light.start(2, 1_200_000_000L))
+        }
+        assertEquals(.5f, light.alpha(2, false), 0f)
+        assertEquals(0f, light.alpha(2, true), 0f)
+        assertFalse(light.start(2, 1_400_000_000L))
+        assertEquals(0f, light.alpha(2, false), 0f)
+        assertFalse(light.advance(1_800_000_000L))
+        assertEquals(1f, light.alpha(2, false), 0f)
+    }
+
+    @Test
+    fun transparentWidgetRadiusDependsOnTheMamlFlagAndPackageExclusion() {
+        assertFalse(transparentMamlWidget(false, "com.miui.weather2"))
+        assertTrue(transparentMamlWidget(true, "com.miui.weather2"))
+        assertTrue(transparentMamlWidget(true, null))
+        assertFalse(transparentMamlWidget(true, "com.android.browser"))
+        assertTrue(transparentMamlWidget(true, "com.android.browser.other"))
+    }
+
+    @Test
+    fun insetWidgetImagesSuppressTheOuterLightOnlyWhenCenteredAndNearlyFullWidthOrHeight() {
+        fun inset(x: Int, y: Int, w: Int, h: Int) = insetWidgetContent(400, 200, x, y, w, h, 2f)
+        assertFalse(inset(0, 0, 400, 200))
+        assertFalse(inset(0, 0, 399, 200))
+        assertTrue(inset(0, 25, 400, 150))
+        assertTrue(inset(52, 0, 300, 200))
+        assertFalse(inset(53, 0, 300, 200))
+        assertFalse(inset(0, 26, 400, 148))
+        assertFalse(inset(2, 2, 396, 196))
+        assertFalse(inset(-1, 20, 400, 160))
+    }
+
+    @Test
+    fun installedWidgetNameSupersedesThePickerLabelWithoutLosingTheOfflineFallback() {
+        val widget = Item(1, "Player", type = ItemType.WIDGET, label = "Playback controls (4×2)")
+        assertEquals("Music", widget.widgetDisplayName("Music"))
+        assertEquals("Playback controls (4×2)", widget.widgetDisplayName(null))
+        assertEquals("Player", widget.copy(label = null).widgetDisplayName(" "))
+    }
+
+    @Test
+    fun widgetSnapshotPreservesThePenultimateRowAndFillsOnlyThroughTheLastSolidPixel() {
+        val rows = IntArray(80) { 0xff000000.toInt() + it / 10 }
+        rows[71] = 0
+        rows[61] = 0
+        assertTrue(fillWidgetEdges(rows, 10, 8))
+        assertEquals(rows[20], rows[0])
+        assertEquals(rows[20], rows[10])
+        assertEquals(0xff000006.toInt(), rows[60])
+        assertEquals(rows[60], rows[70])
+        assertEquals(rows[41], rows[71])
+        assertEquals(rows[41], rows[51])
+        assertTrue(fillWidgetEdges(intArrayOf(-1), 1, 1))
+    }
+
+    @Test
+    fun flightTileUsesCurrentAspectRatioAndTheCorrectSourceFlags() {
+        fun tile(width: Int = 480, height: Int = 240, landscape: Boolean = false,
+            icon: Boolean = false, defaultIcon: Boolean = true, irregular: Boolean = false, sparse: Boolean = false) =
+            IconTile.select(width, height, if (landscape) 2400 else 1080, if (landscape) 1080 else 2400,
+                icon, defaultIcon, irregular, sparse)
+
+        assertEquals(IconTile.Extend, tile())
+        assertEquals(IconTile.Top, tile(landscape = true))
+        assertEquals(IconTile.Extend, tile(108, 240))
+        assertEquals(IconTile.Top, tile(107, 240))
+        assertEquals(IconTile.Top, tile(sparse = true))
+        assertEquals(IconTile.Extend, tile(defaultIcon = false))
+        assertEquals(IconTile.Top, tile(icon = true, defaultIcon = false))
+        assertEquals(IconTile.Top, tile(icon = true, irregular = true))
+        assertEquals(IconTile.Extend, tile(icon = true, sparse = true))
+        assertEquals(IconTile.Center, IconTile.select(0, 0, 1080, 2400, false))
+    }
+
+    @Test
+    fun wideWidgetKeepsItsContentAndFillsRoundedEdgesUnlessEitherEndIsSparse() {
+        val color = 0xff234567.toInt()
+        val card = IntArray(100) { color }
+        for (y in listOf(0, 1, 2, 7, 8, 9)) {
+            for (x in 0..2) card[y * 10 + x] = 149 shl 24
+            card[y * 10 + 3] = 150 shl 24
+        }
+        val sparse = card.copyOf()
+        for (y in 7..9) sparse[y * 10 + 3] = 149 shl 24
+        val original = sparse.copyOf()
+        assertFalse(fillWidgetEdges(sparse, 10, 10))
+        assertTrue(original.contentEquals(sparse))
+        card[55] = 0
+        assertTrue(fillWidgetEdges(card, 10, 10))
+        assertEquals(color, card.first())
+        assertEquals(color, card[90])
+        assertEquals(0, card[55])
     }
 
     @Test

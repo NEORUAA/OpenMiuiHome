@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.core.animation.doOnEnd
 import com.miui.home.model.AppEntry
 import com.miui.home.theme.ios.LibraryIcon
@@ -98,6 +99,32 @@ internal fun WindowSample.scaledAround(cx: Float, cy: Float, scale: Float, scale
     )
 }
 
+// Surface flights may end before Compose ever observes the hidden card. Keep the
+// handoff time independent of the host view and of other widgets in flight.
+internal class WidgetBloomTimeline {
+    private val starts = mutableStateMapOf<Long, Long>()
+    private var frame by mutableLongStateOf(0L)
+    private val duration = 400_000_000L
+
+    fun start(itemId: Long, now: Long): Boolean {
+        val idle = starts.isEmpty()
+        starts[itemId] = now
+        return idle
+    }
+
+    fun advance(now: Long): Boolean {
+        frame = now
+        starts.entries.removeAll { now - it.value >= duration }
+        return starts.isNotEmpty()
+    }
+
+    fun alpha(itemId: Long, covered: Boolean): Float {
+        if (covered) return 0f
+        val start = starts[itemId] ?: return 1f
+        return ((frame - start).toFloat() / duration).coerceIn(0f, 1f)
+    }
+}
+
 @Stable
 class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
     private class ReturnIcon(val cx: Float, val cy: Float, val target: HomeTransitions.IconTarget?, val animation: ValueAnimator) {
@@ -121,6 +148,7 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
         var returning by mutableStateOf<ReturnIcon?>(null)
     }
 
+    internal var viewport by mutableStateOf(IntSize.Zero)
     private val layers = mutableStateListOf<Layer>()
     private var driver: Any? = null
     private var autoDriverToken: Any? = null
@@ -355,7 +383,9 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
         layer.itemId = target?.itemId
         layer.libraryIcon = target?.libraryIcon
         layer.entry = target?.entry
+        val previousWidget = layer.widget
         layer.widget = if (pkg == null || task) null else target?.widget
+        if (previousWidget !== layer.widget) releaseWidget(previousWidget)
         layer.pkg = pkg
         layer.pose = pose
         layer.amount = amount.coerceIn(0f, 1f)
@@ -404,6 +434,21 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
         it.itemId == itemId && it.widget?.image != null && it.widget?.partialLayer == null
     }
 
+    private val bloom = WidgetBloomTimeline()
+    private val bloomFrames = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (bloom.advance(frameTimeNanos)) Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    internal fun widgetBloom(itemId: Long) = bloom.alpha(itemId, coversWidget(itemId))
+
+    private fun releaseWidget(widget: WidgetSnapshot?) {
+        if (widget == null || !widget.useWidgetMask || widget.image == null || widget.partialLayer != null ||
+            coversWidget(widget.itemId)) return
+        if (bloom.start(widget.itemId, System.nanoTime())) Choreographer.getInstance().postFrameCallback(bloomFrames)
+    }
+
     internal fun hiddenLayer(memberId: Long): String? {
         for (layer in layers) {
             val widget = layer.widget ?: continue
@@ -436,6 +481,7 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
             it.cancel()
         }
         layers.remove(layer)
+        releaseWidget(layer.widget)
         if (driver === token || driver === autoFrames && autoDriverToken === token) {
             if (driver === autoFrames) Choreographer.getInstance().removeFrameCallback(autoFrames)
             driver = null
@@ -486,6 +532,10 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
     private fun WidgetOverlay(layer: Layer, source: WidgetSnapshot) {
         val bitmap = source.image ?: return
         val density = LocalDensity.current
+        if (source.useWidgetMask || source.largeIconMasked != null) {
+            FlightImage(layer, bitmap, with(density) { source.bounds.width().toDp() })
+            return
+        }
         val width = with(density) { source.bounds.width().toDp() }
         val height = with(density) { source.bounds.height().toDp() }
         Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
@@ -546,14 +596,16 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
     fun IconOverlay(catalog: Catalog, size: Dp) {
         for (layer in layers) {
             if (layer.surfaceIcon || layer.returning != null) continue
-            val transferred = layer.transferredIcon
-            if (transferred != null) {
-                key(layer.token) { FlightImage(layer, transferred, size) }
-                continue
-            }
+            // Transferred textures can already contain repeated rows. Always use the original
+            // widget dimensions and local snapshot for the handoff to the desktop painter.
             val widget = layer.widget
             if (widget != null) {
                 key(layer.token) { WidgetOverlay(layer, widget) }
+                continue
+            }
+            val transferred = layer.transferredIcon
+            if (transferred != null) {
+                key(layer.token) { FlightImage(layer, transferred, size) }
                 continue
             }
             val pkg = layer.pkg ?: continue
@@ -571,7 +623,16 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
 
     @Composable
     private fun FlightImage(layer: Layer, image: Bitmap, size: Dp) {
-        val widget = layer.widget != null
+        val widget = layer.widget
+        val iconSource = widget == null || widget.largeIconMasked != null
+        val window = viewport
+        val defaultIcon = remember(layer.token, iconSource) {
+            !iconSource || app == null || app.state.value?.iosHome == true || app.defaultFlightIcon()
+        }
+        val cutAtBottom = app?.state?.value?.iosHome != true && IconTile.select(
+            image.width, image.height, window.width, window.height,
+            icon = iconSource, defaultIcon = defaultIcon, irregular = widget?.largeIconMasked == false,
+            sparse = widget?.extendBottom == false) == IconTile.Top
         val shader = remember(image) { iconShader(image) }
         val paint = remember(shader) { Paint(Paint.ANTI_ALIAS_FLAG).also { it.shader = shader } }
         val matrix = remember { Matrix() }
@@ -594,17 +655,19 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
                 if (pose != null && pose.alpha < 1f && pose.width >= 1f && pose.height >= 1f) {
                     val bounds = Size(pose.width, pose.height)
                     val mask = continuousPath(bounds, pose.radius)
-                    // Widgets cover their frame. App icons keep the full width and extend below.
+                    // Match the compositor when Home takes over the last frames.
                     val fitWidth = bounds.width / image.width
-                    val factor = if (widget) maxOf(fitWidth, bounds.height / image.height) else fitWidth
-                    matrix.setScale(factor, factor)
-                    if (widget) matrix.postTranslate(
-                        (bounds.width - image.width * factor) * .5f,
-                        (bounds.height - image.height * factor) * .5f,
-                    )
+                    matrix.setScale(fitWidth, fitWidth)
                     shader.setLocalMatrix(matrix)
                     scale(this.size.width / bounds.width, this.size.height / bounds.height, Offset.Zero) {
-                        drawIntoCanvas { it.nativeCanvas.drawPath(mask.asAndroidPath(), paint) }
+                        drawIntoCanvas {
+                            val canvas = it.nativeCanvas
+                            // _paintCutting keeps the image at the top, without repeating the last row.
+                            val save = canvas.save()
+                            if (cutAtBottom) canvas.clipRect(0f, 0f, bounds.width, image.height * fitWidth)
+                            canvas.drawPath(mask.asAndroidPath(), paint)
+                            canvas.restoreToCount(save)
+                        }
                     }
                 }
             }

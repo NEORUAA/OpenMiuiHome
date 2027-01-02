@@ -176,6 +176,7 @@ fun AppIcon(
     dynamic: Boolean = true,
     badgeAlpha: (() -> Float)? = null,
     highlight: Boolean = item != null,
+    interaction: Interactions? = null,
 ) {
     val context = LocalContext.current
     val assets = context.home.apps
@@ -252,6 +253,12 @@ fun AppIcon(
         }
         loaded
     } else null
+    if (interaction != null && large != null && artwork?.masked == false) {
+        DisposableEffect(interaction, large.id) {
+            interaction.unmaskedLargeIcons.add(large.id)
+            onDispose { interaction.unmaskedLargeIcons.remove(large.id) }
+        }
+    }
     val market = entry?.let { assets.marketIcons.lookup(it.packageName) }
     val background = assets.iconBackground
     val cached = remember(entry, item?.icon, minute, large, market, background) {
