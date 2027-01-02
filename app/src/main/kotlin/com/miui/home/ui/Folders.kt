@@ -318,12 +318,6 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
     val downloads by ui.home.downloads.collectAsStateWithLifecycle()
     val rows = layout.rows
     val gridHeight = (layout.gridHeight / metrics.density).dp
-    val folders = remember(state.workspace) {
-        state.workspace.items.filter { it.isFolder }.sortedWith(
-            compareBy<Item> { if (it.inDock) Int.MAX_VALUE else state.workspace.screens.indexOf(it.cell.screen) }
-                .thenBy { it.cell.y }.thenBy { it.cell.x }
-        )
-    }
     val contentWidth = (layout.gridWidth / metrics.density).dp
     val ordered = folderPreview(folder, children, catalog)
     val scrolling = preview.size > columns * rows || rowHeight * rows > gridHeight
@@ -439,14 +433,9 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
             val finish = zone.finishRename
             if (finish != null) finish() else ui.folderId = null
         }
-        .pointerInput(folders, folder.id) {
-            var drag = 0f
-            detectHorizontalDragGestures(onDragStart = { drag = 0f }, onDragEnd = {
-                if (ui.drag == null && kotlin.math.abs(drag) > 48.dp.toPx()) {
-                    val next = folders.indexOf(folder) + if (drag < 0) 1 else -1
-                    folders.getOrNull(next)?.let { ui.folderId = it.id }
-                }
-            }) { _, amount -> drag += amount }
+        .pointerInput(folder.id) {
+            // Cancel taps on a horizontal swipe without changing the open folder.
+            detectHorizontalDragGestures { change, _ -> change.consume() }
         }
     Box(Modifier.fillMaxSize().onPlaced { zone.surface = it }.then(input), contentAlignment = Alignment.Center) {
         if (source != null && slots != null && moving == null) {
