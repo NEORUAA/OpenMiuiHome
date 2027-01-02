@@ -430,7 +430,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 openedOverview = false
                 app.overviewMotion.close(animateWallpaper = false)
             }
-            dispose(releaseBars = toHome != true)
+            if (toHome == false) RecentsNavigation.setRecentsBehindSystemBars(false)
+            dispose()
             if (shouldFallbackOnInterrupt(remote, wasFinishing, wasAttached, consumed, toHome, goal)) {
                 fallback(goal)
             }
@@ -628,7 +629,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                         finishGeneration++
                         finishing = false
                         controller?.finish(goal != Destination.APP)
-                        dispose(releaseBars = goal == Destination.APP)
+                        dispose()
                         return
                     }
                 }
@@ -1641,7 +1642,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             val control = controller
             val toHome = goal != Destination.APP
             if (control != null && side != null && !docking && control.finishSplit(taskId, toHome)) {
-                dispose(releaseBars = !toHome)
+                dispose()
                 return
             }
             if (control != null && app.splitScreen.supportsDock && !docking) {
@@ -1652,7 +1653,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 val sent = control.finishAfterMerge(toHome, seen) { accepted, currentMergeId ->
                     if (released || !finishing || finishGeneration != generation) return@finishAfterMerge
                     if (accepted) {
-                        dispose(releaseBars = !toHome)
+                        dispose()
                     } else if (currentMergeId >= 0 && currentMergeId != seen && finishRetries < MAX_MERGE_FINISH_RETRIES) {
                         // A rejected finish is normally followed by onTasksAppeared. If that callback
                         // was dropped or contained no app/home task, retry finishing so Shell never stalls.
@@ -1666,14 +1667,14 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                         }, 120L)
                     } else {
                         control.finish(toHome)
-                        dispose(releaseBars = !toHome)
+                        dispose()
                     }
                 }
                 if (sent) {
                     main.postDelayed({
                         if (!released && finishing && finishGeneration == generation) {
                             control.finish(toHome)
-                            dispose(releaseBars = !toHome)
+                            dispose()
                         }
                     }, 450L)
                     return
@@ -1681,7 +1682,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 finishing = false
             }
             val finished = control?.finish(toHome) == true
-            dispose(releaseBars = !toHome)
+            dispose()
             if (!finished) fallback(goal)
         }
 
@@ -1756,7 +1757,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 }
                 finishGeneration++
                 controller?.finish(toHome)
-                dispose(releaseBars = !toHome)
+                dispose()
                 return
             }
             if (openedOverview || fromTask) {
@@ -1764,8 +1765,9 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                 app.overviewMotion.close(animateWallpaper = false)
             }
             if (controller != null) app.wallpaperMotion.animateTo(WallpaperMotion.APP)
+            RecentsNavigation.setRecentsBehindSystemBars(false)
             controller?.finish(false)
-            dispose(releaseBars = true)
+            dispose()
         }
 
         private fun clearPreview() {
@@ -1786,7 +1788,7 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             finishAnimation = null
         }
 
-        private fun dispose(releaseBars: Boolean = false) {
+        private fun dispose() {
             if (released) return
             released = true
             finishGeneration++
@@ -1808,11 +1810,10 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
                     lastReturn = SystemClock.uptimeMillis()
                 }
                 session = null
-                RecentsNavigation.update(
-                    runner,
-                    RecentsNavigation.IDLE,
-                    releaseBars = releaseBars || destination == null || destination == Destination.APP,
-                )
+                RecentsNavigation.update(runner, RecentsNavigation.IDLE)
+                if (destination == Destination.HOME || destination == Destination.OVERVIEW) {
+                    RecentsNavigation.setRecentsBehindSystemBars(true)
+                }
             }
             clearDock()
             stopAnimator()

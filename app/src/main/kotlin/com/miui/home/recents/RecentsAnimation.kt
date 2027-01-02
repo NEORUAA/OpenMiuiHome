@@ -215,13 +215,15 @@ internal object RecentsNavigation {
         }.getOrNull()
     }
 
-    fun update(runner: IBinder, state: Int, releaseBars: Boolean = false) {
+    fun setRecentsBehindSystemBars(behind: Boolean) {
+        runCatching { systemBars?.invoke(manager, behind) }
+            .onFailure { Log.w("HomeSwipe", "Cannot transfer system bar ownership", it) }
+    }
+
+    fun update(runner: IBinder, state: Int) {
         // ActionPerformer hands the bars to Home when the gesture commits.
         // A re-grab or reversal returns control to the app before its first frame.
-        if (state != IDLE || releaseBars) {
-            runCatching { systemBars?.invoke(manager, state == CLOSE) }
-                .onFailure { Log.w("HomeSwipe", "Cannot transfer system bar ownership", it) }
-        }
+        if (state != IDLE) setRecentsBehindSystemBars(state == CLOSE)
         val method = update ?: return
         val intercept = state != IDLE
         runCatching { method.invoke(manager, intercept, intercept, state, -1, runner) }
