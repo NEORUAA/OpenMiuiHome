@@ -399,7 +399,7 @@ internal class SystemMaml private constructor(
     inner class Host(
         private val root: Any?, val options: List<ThemeOption>,
         private val settings: File?, private val values: Map<String, String>,
-        val photos: List<Uri>,
+        val photos: List<WidgetPhoto>,
     ) {
         private var current: View? = null
         private var resumed: Boolean? = null

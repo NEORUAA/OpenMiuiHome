@@ -321,6 +321,8 @@
     <string name="edit_widget">编辑小部件</string>
     <string name="widget_add_photo">添加图片</string>
     <string name="widget_photo_position">第 %1$d 张图片，共 %2$d 张</string>
+    <string name="widget_photo_crop_hint">拖动或缩放以调整显示范围</string>
+    <string name="widget_photo_reset_crop">重置范围</string>
     <string name="extract_widget">移出小部件</string>
     <string name="unstack">拆分堆叠</string>
     <string name="next_widget">下一个小部件</string>

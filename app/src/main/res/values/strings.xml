@@ -325,6 +325,8 @@
     <string name="edit_widget">Edit widget</string>
     <string name="widget_add_photo">Add photos</string>
     <string name="widget_photo_position">Photo %1$d of %2$d</string>
+    <string name="widget_photo_crop_hint">Drag or pinch to adjust framing</string>
+    <string name="widget_photo_reset_crop">Reset framing</string>
     <string name="extract_widget">Move out of stack</string>
     <string name="unstack">Unstack</string>
     <string name="next_widget">Next widget</string>

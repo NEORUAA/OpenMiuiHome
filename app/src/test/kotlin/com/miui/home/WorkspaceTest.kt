@@ -76,8 +76,13 @@ import com.miui.home.recents.BackMotionHistory
 import com.miui.home.recents.BackRelease
 import com.miui.home.widget.MamlExpression
 import com.miui.home.widget.MamlSize
+import com.miui.home.widget.PhotoCrop
 import com.miui.home.widget.WidgetRetry
 import com.miui.home.widget.acceptDrmResult
+import com.miui.home.widget.decodePhotoCrops
+import com.miui.home.widget.encodePhotoCrops
+import com.miui.home.widget.movePhoto
+import com.miui.home.widget.moveSelectedPhotoIndex
 import com.miui.home.widget.preferNativeGalleryWidget
 import com.miui.home.widget.DeliveryData
 import com.miui.home.widget.Suggestion
@@ -1413,6 +1418,52 @@ class WorkspaceTest {
         assertTrue(preferNativeGalleryWidget(signatureMatches = false, providerOpenAllowed = true))
         assertFalse(preferNativeGalleryWidget(signatureMatches = false, providerOpenAllowed = false))
         assertFalse(preferNativeGalleryWidget(signatureMatches = false, providerOpenAllowed = null))
+
+        // Per-photo widget crop math, focal zoom anchoring, persistence, and drag reorder.
+        val centered = PhotoCrop().drawBounds(1000, 1000, 200f, 300f)
+        assertEquals(-50f, centered.left, 0.01f)
+        assertEquals(0f, centered.top, 0.01f)
+        assertEquals(300f, centered.width, 0.01f)
+        assertEquals(300f, centered.height, 0.01f)
+        val leftAligned = PhotoCrop(1f, 1f, 0f).drawBounds(1000, 1000, 200f, 300f)
+        assertEquals(0f, leftAligned.left, 0.01f)
+        val rightAligned = PhotoCrop(1f, -1f, 0f).drawBounds(1000, 1000, 200f, 300f)
+        assertEquals(200f, rightAligned.left + rightAligned.width, 0.01f)
+        val clamped = PhotoCrop(Float.NaN, 3f, -5f).normalized()
+        assertEquals(PhotoCrop(1f, 1f, -1f), clamped)
+
+        val panned = PhotoCrop().transform(1000, 1000, 200f, 300f, 1f, 25f, 0f, 100f, 150f)
+        assertEquals(1f, panned.scale, 0.001f)
+        assertEquals(0.5f, panned.offsetX, 0.001f)
+        assertEquals(0f, panned.offsetY, 0.001f)
+        val zoomed = PhotoCrop().transform(1000, 1000, 200f, 300f, 2f, 0f, 0f, 50f, 75f)
+        assertEquals(2f, zoomed.scale, 0.001f)
+        val beforeBounds = PhotoCrop().drawBounds(1000, 1000, 200f, 300f)
+        val afterBounds = zoomed.drawBounds(1000, 1000, 200f, 300f)
+        val imgAnchorXBefore = (50f - beforeBounds.left) / beforeBounds.width
+        val imgAnchorXAfter = (50f - afterBounds.left) / afterBounds.width
+        val imgAnchorYBefore = (75f - beforeBounds.top) / beforeBounds.height
+        val imgAnchorYAfter = (75f - afterBounds.top) / afterBounds.height
+        assertEquals(imgAnchorXBefore, imgAnchorXAfter, 0.002f)
+        assertEquals(imgAnchorYBefore, imgAnchorYAfter, 0.002f)
+        val zoomedOut = zoomed.transform(1000, 1000, 200f, 300f, 0.1f, 0f, 0f, 100f, 150f)
+        assertEquals(1f, zoomedOut.scale, 0.001f)
+        assertTrue(zoomedOut.offsetX in -1f..1f && zoomedOut.offsetY in -1f..1f)
+
+        val crops = listOf(PhotoCrop(1.75f, -0.4f, 0.6f), PhotoCrop())
+        val decoded = decodePhotoCrops(encodePhotoCrops(crops), 3)
+        assertEquals(3, decoded.size)
+        assertEquals(1.75f, decoded[0].scale, 0.001f)
+        assertEquals(-0.4f, decoded[0].offsetX, 0.001f)
+        assertEquals(0.6f, decoded[0].offsetY, 0.001f)
+        assertTrue(decoded[1].isDefault && decoded[2].isDefault)
+        assertEquals(listOf(PhotoCrop(), PhotoCrop()), decodePhotoCrops("corrupt", 2))
+
+        assertEquals(listOf("b", "c", "a"), listOf("a", "b", "c").movePhoto(0, 2))
+        assertEquals(listOf("c", "a", "b"), listOf("a", "b", "c").movePhoto(2, 0))
+        assertEquals(2, moveSelectedPhotoIndex(selected = 0, from = 0, to = 2))
+        assertEquals(0, moveSelectedPhotoIndex(selected = 1, from = 0, to = 2))
+        assertEquals(2, moveSelectedPhotoIndex(selected = 1, from = 2, to = 0))
         assertEquals(.78f, tabletWidgetScale(797f))
         assertEquals(.7875f, tabletWidgetScale(800f))
         assertEquals(.6125f, tabletWidgetScale(653f))
