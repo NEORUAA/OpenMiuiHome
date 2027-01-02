@@ -1053,7 +1053,7 @@ private fun WorkspaceSurface(
                     }.pageEffect(pager, index, effect, metrics, direction)
                         .then(pageContent)) {
                         HomePage(ui, state, catalog, id, metrics, now, weather, showingFolder?.id,
-                            folderExpansion = if (metrics.ios) ({ folderMotion.plate }) else null)
+                            folderExpansion = { folderMotion.plate })
                         if (gridPreview) Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {})
                     }
                 }

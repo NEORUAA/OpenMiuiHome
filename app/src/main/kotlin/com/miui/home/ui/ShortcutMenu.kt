@@ -81,6 +81,18 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
+internal fun shortcutMenuFade(speed: Float) = tween<Float>((200 * speed).roundToInt(), easing = LinearEasing)
+
+internal fun sourceLabelAlpha(overlay: Float) = 1f - overlay.coerceIn(0f, 1f)
+
+@Composable
+internal fun Interactions.bindMenuOpacity(opacity: State<Float>) {
+    DisposableEffect(this, opacity) {
+        menuOpacity = opacity
+        onDispose { if (menuOpacity === opacity) menuOpacity = null }
+    }
+}
+
 @Composable
 fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
     if (ui.geometry.ios) {
@@ -132,11 +144,11 @@ fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
     val visible = ui.menu != null
     val transition = remember { Animatable(0f) }
     val clarity = remember { Animatable(0f) }
+    ui.bindMenuOpacity(clarity.asState())
     LaunchedEffect(visible) {
         val response = .33f * state.durationScale
         launch {
-            clarity.animateTo(if (visible) 1f else 0f,
-                tween((200 * state.durationScale).roundToInt(), easing = LinearEasing))
+            clarity.animateTo(if (visible) 1f else 0f, shortcutMenuFade(state.durationScale))
         }
         transition.animateTo(if (visible) 1f else 0f,
             spring(.82f, 39.47842f / (response * response), visibilityThreshold = .002f))

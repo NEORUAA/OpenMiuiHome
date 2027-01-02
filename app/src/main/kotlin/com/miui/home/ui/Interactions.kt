@@ -181,6 +181,9 @@ class Interactions internal constructor(
     internal var pressedPreviewId by mutableStateOf<Long?>(null)
     internal var holdingMenu by mutableStateOf(false)
     internal var menuAnchor by mutableStateOf<Item?>(null)
+    // The floating artwork outlives the menu fade. The caption stays in its source cell.
+    internal var menuOpacity by mutableStateOf<androidx.compose.runtime.State<Float>?>(null)
+    internal val menuLabelAlpha get() = sourceLabelAlpha(menuOpacity?.value ?: 0f)
     var customize by mutableStateOf<Item?>(null)
     var drag by mutableStateOf<Drag?>(null)
     internal var settlingDrop by mutableStateOf<SettlingDrop?>(null)

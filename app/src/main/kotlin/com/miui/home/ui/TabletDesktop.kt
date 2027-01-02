@@ -346,7 +346,8 @@ internal fun LaptopApps(
                 Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {
                     if (query.isNotEmpty()) field.clearText() else host.homePressed()
                 }) {
-                    HomePage(ui, active, catalog, id, metrics, now, weather, visibleFolder?.id) { item, rect ->
+                    HomePage(ui, active, catalog, id, metrics, now, weather, visibleFolder?.id,
+                        folderExpansion = { motion.plate }) { item, rect ->
                         val progress = rows.progress(item.cell.y)
                         val delta = launch - rect.center
                         translationX = delta.x * (1f - progress)

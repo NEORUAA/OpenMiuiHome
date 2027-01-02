@@ -473,14 +473,19 @@ private fun DrawerIcon(
     val iconOnly = ui.launcherState.get(Preference.NO_WORD) == "all"
     val height = (ui.geometry.rowHeight / ui.geometry.unit).dp
     val label = if (iconOnly) 0.dp else 19.dp
-    Column(Modifier.fillMaxWidth().height(height).graphicsLayer {
-        val open = ui.menuAnchor?.id == -1L && ui.drawerMenuBounds == target.bounds
-        alpha = if (open) 0f else 1f
-    }.then(action).padding(top = ((height - icon - label) / 2).coerceAtLeast(0.dp)),
+    val menuSource = ui.menuAnchor?.id == -1L && ui.drawerMenuBounds == target.bounds
+    Column(Modifier.fillMaxWidth().height(height).then(action)
+        .padding(top = ((height - icon - label) / 2).coerceAtLeast(0.dp)),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        AppIcon(entry, icon, Modifier.onGloballyPositioned { target.bounds = it.boundsInRoot() },
+        val artwork = Modifier.onGloballyPositioned { target.bounds = it.boundsInRoot() }
+        AppIcon(entry, icon, if (menuSource) artwork.graphicsLayer { alpha = 0f } else artwork,
             badge = count, progress = progress, highlight = true)
-        if (!iconOnly) IconLabel(entry.title, ui.geometry.text, color = ink, newInstall = newInstall, shadow = false)
+        if (!iconOnly) {
+            val caption = if (menuSource) Modifier.graphicsLayer {
+                alpha = ui.menuLabelAlpha
+            } else Modifier
+            IconLabel(entry.title, ui.geometry.text, caption, color = ink, newInstall = newInstall, shadow = false)
+        }
     }
 }
 

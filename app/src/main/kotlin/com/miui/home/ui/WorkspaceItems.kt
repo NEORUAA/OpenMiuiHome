@@ -93,7 +93,7 @@ internal fun rememberVisibleChildren(state: HomeState, catalog: Catalog, contain
 fun HomePage(
     ui: Interactions, state: HomeState, catalog: Catalog, page: Long, metrics: Geometry,
     now: LocalDateTime, weather: Weather?, expandedFolder: Long?,
-    folderExpansion: (() -> Float)? = null,
+    folderExpansion: () -> Float,
     entrance: (androidx.compose.ui.graphics.GraphicsLayerScope.(Item, Rect) -> Unit)? = null,
 ) {
     val space = state.workspace
@@ -151,8 +151,9 @@ fun HomePage(
             widgetTitle(front, catalog, ui.activity.widgets)
         } else itemTitle(front, entry)
         val expanded = expandedFolder == item.id
-        val hidden = ui.stackPanel?.id == item.id || dragHidden || ui.menuAnchor?.id == item.id
-        val faded = hidden || expanded
+        val menuSource = ui.menuAnchor?.id == item.id
+        val hidden = ui.stackPanel?.id == item.id || dragHidden
+        val faded = hidden || expanded || menuSource
         val width = (rect.width / metrics.density).dp
         val height = (rect.height / metrics.density).dp
         if (merging) {
@@ -204,7 +205,7 @@ fun HomePage(
                 AppIcon(entry, width, tap, item, count, download?.percent, interaction = ui)
             }
         }
-        if (showTitle && !hidden && (!expanded || folderExpansion != null) && resize == null) {
+        if (showTitle && !hidden && resize == null) {
             val textWidth = metrics.cellWidth * item.spanX - 8f
             val position = Modifier.offset {
                 IntOffset((rect.center.x - textWidth / 2).roundToInt(), (rect.bottom + metrics.labelGap).roundToInt())
@@ -219,10 +220,11 @@ fun HomePage(
                     transformOrigin = TransformOrigin(.5f, (rect.center.y - rect.bottom - metrics.labelGap) / size.height.coerceAtLeast(1f))
                     entrance(item, rect)
                 } else ui.activity.userPresent?.project(this, item.id, center - cellCenter)
-                if (expanded && folderExpansion != null) alpha *= 1f - folderExpansion()
+                if (expanded) alpha *= sourceLabelAlpha(folderExpansion())
+                if (menuSource) alpha *= ui.menuLabelAlpha
                 if (metrics.ios && alpha < 1f) outsets = iosLabelOutsets
             }
-            val label = if (expanded) position else position.itemBounds(ui, item, label = true)
+            val label = if (expanded || menuSource) position else position.itemBounds(ui, item, label = true)
                 .clickable(interactionSource = null, indication = null) { ui.open(item) }
                 .semantics { onLongClick { ui.longPress(item); true } }
             IconLabel(title, metrics.text, label, newInstall = item.isNewInstall)

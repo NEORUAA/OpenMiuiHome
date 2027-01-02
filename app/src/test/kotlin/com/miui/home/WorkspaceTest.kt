@@ -41,6 +41,8 @@ import com.miui.home.ui.dampedPinchScale
 import com.miui.home.ui.editProjection
 import com.miui.home.ui.FolderLayout
 import com.miui.home.ui.FolderMotion
+import com.miui.home.ui.shortcutMenuFade
+import com.miui.home.ui.sourceLabelAlpha
 import com.miui.home.ui.Geometry
 import com.miui.home.ui.UnlockProjection
 import com.miui.home.ui.folderCellBounds
@@ -1327,6 +1329,34 @@ class WorkspaceTest {
         assertEquals(.09940f, preview.getValueFromNanos(100_000_000L), .0001f)
         assertEquals(.9f, down.getValueFromNanos(down.durationNanos), 0f)
         assertEquals(1f, up.getValueFromNanos(up.durationNanos), 0f)
+    }
+
+    @Test
+    fun sourceLabelReturnsBeforeMenuOrFolderOverlayIsRemoved() {
+        for (speed in listOf(.75f, 1f, 1.5f)) {
+            val fade = TargetBasedAnimation(shortcutMenuFade(speed), Float.VectorConverter, 1f, 0f)
+            fun label(ms: Long) = sourceLabelAlpha(fade.getValueFromNanos((ms * speed * 1_000_000).toLong()))
+            assertEquals(0f, label(0), 0f)
+            assertEquals(.5f, label(100), .001f)
+            assertEquals(1f, label(200), .001f)
+        }
+        val folder = FolderMotion()
+        folder.seek(1f)
+        fun label() = sourceLabelAlpha(folder.plate)
+        assertEquals(0f, label(), 0f)
+        val back = folder.predictiveClose()
+        back(.5f)
+        assertEquals(.5f, label(), .001f)
+        back(0f)
+        assertEquals(0f, label(), .001f)
+        folder.retarget(false)
+        folder.step(.1f)
+        val midway = label()
+        assertTrue(midway in .1f.. .95f)
+        folder.retarget(true)
+        assertEquals(midway, label(), .001f)
+        folder.seek(0f)
+        assertEquals(1f, label(), 0f)
     }
 
     @Test

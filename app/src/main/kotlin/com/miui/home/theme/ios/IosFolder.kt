@@ -568,12 +568,13 @@ private fun IosFolderLayout.Content(
                                                 val miniatureScale = slot.width / iconPx
                                                 scaleX = miniatureScale + (1f - miniatureScale) * progress
                                                 scaleY = scaleX
-                                                alpha = if (ui.menuAnchor?.id == face.id) 0f else 1f
                                             }
                                             .then(jiggle),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        Box(Modifier.size(iconDp)) {
+                                        val menuSource = ui.menuAnchor?.id == face.id
+                                        val artwork = Modifier.size(iconDp)
+                                        Box(if (menuSource) artwork.graphicsLayer { alpha = 0f } else artwork) {
                                             if (crossfade && miniature != null && !motion.expanded) {
                                                 AppIcon(catalog.resolve(miniature), iconDp,
                                                     Modifier.graphicsLayer { alpha = 1f - motion.plate },
@@ -595,7 +596,7 @@ private fun IosFolderLayout.Content(
                                             Spacer(Modifier.height(5.dp))
                                             IconLabel(itemTitle(item, entry), metrics.text,
                                                 Modifier.graphicsLayer {
-                                                    val a = motion.plate.coerceIn(0f, 1f)
+                                                    val a = motion.plate.coerceIn(0f, 1f) * (if (menuSource) ui.menuLabelAlpha else 1f)
                                                     outsets = iosLabelOutsets
                                                     alpha = a
                                                     compositingStrategy = if (a > 0.001f && a < 0.999f) {

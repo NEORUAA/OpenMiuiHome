@@ -363,7 +363,7 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
             badges[badgeKey(entry.packageName, item.profile)] ?: 0 else 0
         Column(placement.height(rowHeight).graphicsLayer {
             val cell = zone.bounds
-            if (item.id == moving || ui.menuAnchor?.id == item.id || cell.isEmpty || visibleIndex < 0) {
+            if (item.id == moving || cell.isEmpty || visibleIndex < 0) {
                 alpha = 0f
                 return@graphicsLayer
             }
@@ -388,7 +388,9 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
             val action = if (closing) Modifier else Modifier.shortcutPress(ui, item).semantics {
                 onLongClick { ui.longPress(item); true }
             }
-            Box(Modifier.size(side)) {
+            val menuSource = ui.menuAnchor?.id == item.id
+            val artwork = Modifier.size(side)
+            Box(if (menuSource) artwork.graphicsLayer { alpha = 0f } else artwork) {
                 if (traveling && swap && previewIcon != null) {
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - motion.artworkMix }) {
                         if (miniature) {
@@ -424,7 +426,10 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
                     }.semantics { onLongClick { ui.longPress(item); true } }
                 }
                 IconLabel(itemTitle(item, entry), metrics.text, caption.widthIn(max = contentWidth / columns - 12.dp)
-                    .graphicsLayer { alpha = motion.labelAlpha }.padding(top = 3.dp), newInstall = item.isNewInstall)
+                    .graphicsLayer {
+                        alpha = motion.labelAlpha
+                        if (menuSource) alpha *= ui.menuLabelAlpha
+                    }.padding(top = 3.dp), newInstall = item.isNewInstall)
             }
         }
     }

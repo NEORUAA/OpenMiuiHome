@@ -46,6 +46,7 @@ import com.miui.home.ui.FolderIcon
 import com.miui.home.ui.Interactions
 import com.miui.home.ui.Panel
 import com.miui.home.ui.at
+import com.miui.home.ui.bindMenuOpacity
 import com.miui.home.ui.editWidget
 import com.miui.home.ui.isWeather
 import com.miui.home.ui.itemTitle
@@ -304,6 +305,7 @@ internal fun IosShortcutMenu(
     val visible = ui.menu != null
     val progress = remember { Animatable(0f) }
     val alphaAnim = remember { Animatable(0f) }
+    ui.bindMenuOpacity(alphaAnim.asState())
     val liftScale = remember { Animatable(1f) }
     LaunchedEffect(visible) {
         val openSpring = spring<Float>(dampingRatio = 0.75f, stiffness = 322.3f, visibilityThreshold = 0.002f)
