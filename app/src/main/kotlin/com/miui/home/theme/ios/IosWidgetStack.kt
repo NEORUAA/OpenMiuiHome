@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,6 +49,7 @@ import com.miui.home.model.Item
 import com.miui.home.ui.Interactions
 import com.miui.home.ui.StackWidgetContent
 import com.miui.home.ui.at
+import com.miui.home.ui.rememberLazyFloat
 import com.miui.home.ui.workspaceRadius
 import com.miui.home.widget.Weather
 import kotlinx.coroutines.Job
@@ -255,10 +257,9 @@ internal fun IosWidgetStack(
     val nextAction = stringResource(R.string.next_widget)
     val prevAction = stringResource(R.string.previous_widget)
     val expandAction = stringResource(R.string.expand_stack)
-    val pageControlAlphaState = animateFloatAsState(
+    val pageControlAlphaState = rememberLazyFloat(
         targetValue = if (pageControlVisible || ui.editing) 1f else 0f,
         animationSpec = tween(durationMillis = if (pageControlVisible) 180 else 280),
-        label = "iOS stack page control alpha",
     )
     val showPageControl by remember(pageControlAlphaState) {
         derivedStateOf { pageControlAlphaState.value > 0.01f }
@@ -293,7 +294,10 @@ internal fun IosWidgetStack(
                 shape = shape,
                 kind = IosGlass.Widget,
             ) {
-                Box(Modifier.fillMaxSize().clip(shape)) {
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    clip = showNeighbor || tracking
+                    this.shape = shape
+                }) {
                     if (showNeighbor) {
                         val neighbor = members[neighborIndex]
                         key(neighbor.id) {
@@ -315,10 +319,13 @@ internal fun IosWidgetStack(
                                         scaleX = s
                                         scaleY = s
                                         alpha = 0.75f + 0.25f * travelFrac
-                                    }
-                                    .clip(shape),
+                                    },
                             ) {
-                                StackWidgetContent(ui, neighbor, width, height, now, weather, visible = true)
+                                Box(Modifier.fillMaxSize().graphicsLayer {
+                                    compositingStrategy = CompositingStrategy.Offscreen
+                                }.clip(shape)) {
+                                    StackWidgetContent(ui, neighbor, width, height, now, weather, visible = true)
+                                }
                             }
                         }
                     }
@@ -341,10 +348,13 @@ internal fun IosWidgetStack(
                                     scaleX = s
                                     scaleY = s
                                     alpha = 1f - 0.25f * travelFrac
-                                }
-                                .clip(shape),
+                                },
                         ) {
-                            StackWidgetContent(ui, current, width, height, now, weather, visible = true)
+                            Box(Modifier.fillMaxSize().graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }.clip(shape)) {
+                                StackWidgetContent(ui, current, width, height, now, weather, visible = true)
+                            }
                         }
                     }
                 }

@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.LayerOutsets
@@ -414,11 +415,11 @@ internal fun WidgetStack(
             onArrival = false
         }
     }
-    val spread by animateFloatAsState(
+    val spread by rememberLazyFloat(
         if ((ui.editing || swipe.exposed || ui.mergeTarget == stack.id) && ui.menu == null) 1f else 0f,
-        spring(.85f, 450f), label = "Stack spread",
+        spring(.85f, 450f),
     )
-    val dots by animateFloatAsState(if (onArrival || swipe.exposed || ui.editing) 1f else 0f, label = "Stack indicator")
+    val dots by rememberLazyFloat(if (onArrival || swipe.exposed || ui.editing) 1f else 0f, spring())
     val radius = workspaceRadius(stack, width, height)
     val shape = remember(radius) { RoundedRectangle(radius) }
     val input = Modifier.pointerInput(swipe, ui.editing, ui.menu?.id, cardWidth, cardHeight,
@@ -535,18 +536,26 @@ internal fun WidgetStack(
                         // Mask the card first. The returning layer's blur must
                         // extend beyond its rounded outline as it moves behind.
                         if (alpha > 0f) stackBlur(frame.blurSigma, unit)
-                    }.clip(shape).then(touch)) {
-                        // The swipe changes the live front before persistence completes.
-                        StackWidgetContent(ui, member, width, height, now, weather, visible = rank == 0)
+                    }.then(touch)) {
+                        // Cache the untransformed rounded clip once in an Offscreen layer so
+                        // translating/scaling/tilting frames blit a GPU texture instead of
+                        // re-rasterizing Outline.Generic path masks on CPU every frame.
+                        Box(Modifier.fillMaxSize().graphicsLayer {
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        }.clip(shape)) {
+                            // The swipe changes the live front before persistence completes.
+                            StackWidgetContent(ui, member, width, height, now, weather, visible = rank == 0)
+                        }
                     }
                 }
             }
             Canvas(Modifier.fillMaxSize().zIndex(1f)) {
+                val opacity = dots.coerceIn(0f, 1f)
+                if (opacity <= 0.001f) return@Canvas
                 val count = members.size
                 val selected = ids.indexOf(swipe.first)
                 val gap = 8.dp.toPx()
                 val x = size.width + 10.dp.toPx()
-                val opacity = dots.coerceIn(0f, 1f)
                 for (i in 0 until count) {
                     val y = size.height * .5f + (i - (count - 1) * .5f) * gap
                     drawCircle(ink.copy(alpha = opacity * if (i == selected) 1f else .35f), 2.2.dp.toPx(), Offset(x, y))

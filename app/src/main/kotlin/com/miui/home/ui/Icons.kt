@@ -663,23 +663,23 @@ fun FolderIcon(
     Box(modifier.size(width, height)) {
         val editing = interaction?.editing == true
         val corner = workspaceRadius(folder, width, height)
-        val radius = if (editing) animateDpAsState(corner, spring(.85f, 510f), label = "Folder radius").value
+        val radius = if (editing) rememberLazyDp(corner, spring(.85f, 510f)).value
             else corner
         val folderContent: @Composable BoxScope.() -> Unit = {
             // Keep the glass live while repeated translations reuse the miniature artwork.
             Box(Modifier.fillMaxSize().graphicsLayer {
-                if (slots.small) compositingStrategy = CompositingStrategy.Offscreen
+                compositingStrategy = CompositingStrategy.Offscreen
             }) {
                 repeat(slots.visible) { index ->
                     val goal = slots.icon(index)
-                    val rect = if (editing) animateRectAsState(goal, spring(.85f, 510f), label = "Folder preview").value
+                    val rect = if (editing) rememberLazyRect(goal, spring(.85f, 510f)).value
                         else goal
                     val item = preview[index]
                     val entry = remember(item, catalog) { catalog.resolve(item) }
                     val direct = slots.direct(index) && interaction != null && !interaction.editing && interaction.folderId == null
                     val tint = if (direct && !metrics.ios) {
                         val selected by remember(interaction, item.id) { derivedStateOf { interaction.pressedPreviewId == item.id } }
-                        animateFloatAsState(if (selected) previewPressAlpha else 0f, previewPressSpring, label = "Preview press")
+                        rememberLazyFloat(if (selected) previewPressAlpha else 0f, previewPressSpring)
                     } else null
                     val position = Modifier.offset((rect.left / density).dp, (rect.top / density).dp).graphicsLayer {
                         alpha = if (interaction?.home?.transitions?.motion?.coversIcon(entry?.packageName, item.id) == true) 0f else 1f

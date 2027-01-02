@@ -95,6 +95,7 @@ import com.miui.home.ui.Interactions
 import com.miui.home.ui.folderPreview
 import com.miui.home.ui.itemBounds
 import com.miui.home.ui.itemTitle
+import com.miui.home.ui.rememberLazyOffset
 import com.miui.home.ui.rememberVisibleChildren
 import com.miui.home.ui.shortcutPress
 import com.miui.home.ui.workspaceRadius
@@ -537,8 +538,8 @@ private fun IosFolderLayout.Content(
                                             source.width / gridBounds.width.coerceAtLeast(1f),
                                             source.height / gridBounds.height.coerceAtLeast(1f),
                                         ))
-                                    val target = animateOffsetAsState(
-                                        destination.topLeft, spring(.9f, 420f), label = "Folder placement",
+                                    val target = rememberLazyOffset(
+                                        destination.topLeft, spring(.9f, 420f),
                                     )
                                     val crossfade = zooming && miniature?.id != item?.id
                                     val entry = remember(catalog, face) { catalog.resolve(face) }
@@ -558,6 +559,7 @@ private fun IosFolderLayout.Content(
                                                 )
                                             }
                                             .width(cellWidthDp)
+                                            .then(jiggle)
                                             .graphicsLayer {
                                                 val progress = if (zooming) motion.position(row, col) else 1f
                                                 val centerX = (target.value.x + (iconPx - cellWidthPx) * .5f).roundToInt() + size.width * .5f
@@ -568,8 +570,7 @@ private fun IosFolderLayout.Content(
                                                 val miniatureScale = slot.width / iconPx
                                                 scaleX = miniatureScale + (1f - miniatureScale) * progress
                                                 scaleY = scaleX
-                                            }
-                                            .then(jiggle),
+                                            },
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
                                         val menuSource = ui.menuAnchor?.id == face.id
@@ -660,10 +661,26 @@ private fun IosFolderMorphShell(
     interior: @Composable () -> Unit,
 ) {
     val plateBlock = remember(motion) { { motion.plate.coerceIn(0f, 1f) } }
-    val morphShape = remember(motion, sourceRadiusDp, expandedRadius) {
+    val sourceShape = remember(sourceRadiusDp) { ContinuousRoundedRectangle(sourceRadiusDp) }
+    val expandedShape = remember(expandedRadius) { ContinuousRoundedRectangle(expandedRadius) }
+    val morphShape = remember(motion, sourceRadiusDp, expandedRadius, sourceShape, expandedShape) {
+        var lastTenth = -1
+        var lastShape: ContinuousRoundedRectangle = sourceShape
         {
             val plate = motion.plate.coerceIn(0f, 1f)
-            ContinuousRoundedRectangle((sourceRadiusDp.value + (expandedRadius.value - sourceRadiusDp.value) * plate).dp)
+            when {
+                plate <= 0.001f -> sourceShape
+                plate >= 0.999f -> expandedShape
+                else -> {
+                    val radiusDp = sourceRadiusDp.value + (expandedRadius.value - sourceRadiusDp.value) * plate
+                    val tenth = (radiusDp * 10f).roundToInt()
+                    if (tenth != lastTenth) {
+                        lastTenth = tenth
+                        lastShape = ContinuousRoundedRectangle((tenth / 10f).dp)
+                    }
+                    lastShape
+                }
+            }
         }
     }
     val morphFrame = remember(motion, source, sourceWidthDp, sourceHeightDp, cardWidthDp, cardHeightDp, cardCenterX, cardCenterY, density) {

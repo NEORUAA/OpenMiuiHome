@@ -50,12 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -553,12 +555,26 @@ internal fun Modifier.iosJiggle(item: Item): Modifier {
     // SBIconView samples each begin time independently in hundredths of a second.
     val phases = remember(item.id) { IntArray(3) { Random.nextInt(100) * 10 } }
     val rotation = Math.toDegrees(.03).toFloat() / maxOf(1, item.spanX, item.spanY)
-    return graphicsLayer {
+    // Apply the 120Hz sub-pixel edit jiggle in draw space over an isolated child RenderNode so
+    // LayoutCoordinates never churn: Compose skips 120Hz measureAndLayout and onPositionedCallbacks,
+    // and Glasmio glass nodes inside folders/widgets retain their static wallpaper cache hits.
+    return drawWithContent {
         val time = clock.time
-        val distance = .4f * density * clock.strength
-        translationX = jitterValue(time, phases[0], 134) * distance
-        translationY = jitterValue(time, phases[1], 142) * distance
-        rotationZ = jitterValue(time, phases[2], 128) * rotation * clock.strength
+        val strength = clock.strength
+        if (strength <= 0f) {
+            drawContent()
+            return@drawWithContent
+        }
+        val distance = .4f * density * strength
+        val tx = jitterValue(time, phases[0], 134) * distance
+        val ty = jitterValue(time, phases[1], 142) * distance
+        val deg = jitterValue(time, phases[2], 128) * rotation * strength
+        withTransform({
+            translate(tx, ty)
+            rotate(deg, center)
+        }) {
+            this@drawWithContent.drawContent()
+        }
     }
 }
 

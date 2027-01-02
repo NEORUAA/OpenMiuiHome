@@ -73,7 +73,12 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import com.miui.home.model.toIconBitmap
 import com.miui.home.ui.IconImage
 import com.miui.home.ui.RelayBanner
@@ -576,6 +581,50 @@ private fun ComponentActivity.OverviewContent(
             alertAnimatingCards = if (active) alertAnimatingCards + id else alertAnimatingCards - id
         }
         val sourcePosition = remember(generation, source) { arrayOfNulls<LayoutCoordinates>(1) }
+        val sharedIosShadow = if ((layout.iosDeck || layout.iosGrid) && entries.isNotEmpty()) {
+            val cardW = with(density) { layout.cardWidth.toDp() }
+            val cardH = with(density) { layout.previewHeight(0, entries.size).toDp() }
+            val shadowRadiusDp = (if (layout.iosGrid) IOS_GRID_SHADOW_RADIUS_DP else IOS_DECK_SHADOW_RADIUS_DP).dp
+            val shadowAlpha = if (layout.iosGrid) IOS_GRID_SHADOW_OPACITY else IOS_DECK_SHADOW_ALPHA
+            val shadowOffsetYDp = (if (layout.iosGrid) IOS_GRID_SHADOW_Y_DP else 0f).dp
+            val padDp = shadowRadiusDp * 2 + shadowOffsetYDp
+            val padPx = with(density) { padDp.toPx() }
+            val shadowLayer = rememberGraphicsLayer()
+            val cardShape = corners.shape(density)
+            // Pre-bake the identical resting iOS card drop shadow once at 0.5x into one shared
+            // Offscreen layer so 6+ visible deck cards blit a GPU texture instead of blurring every frame.
+            Box(
+                Modifier
+                    .requiredSize(cardW + padDp * 2, cardH + padDp * 2)
+                    .drawWithContent {
+                        val sample = androidx.compose.ui.unit.IntSize(
+                            (size.width * 0.5f).roundToInt().coerceAtLeast(1),
+                            (size.height * 0.5f).roundToInt().coerceAtLeast(1),
+                        )
+                        val sx = sample.width / size.width
+                        val sy = sample.height / size.height
+                        shadowLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                        shadowLayer.record(size = sample) {
+                            scale(sx, sy, Offset.Zero) { this@drawWithContent.drawContent() }
+                        }
+                    },
+            ) {
+                Spacer(
+                    Modifier
+                        .padding(padDp)
+                        .fillMaxSize()
+                        .dropShadow(cardShape) {
+                            this.radius = shadowRadiusDp.toPx()
+                            color = Color.Black
+                            alpha = shadowAlpha
+                            offset = Offset(0f, shadowOffsetYDp.toPx())
+                        },
+                )
+            }
+            remember(shadowLayer, padPx, layout.cardWidth, layout.previewHeight(0, entries.size)) {
+                SharedIosCardShadow(shadowLayer, padPx, layout.cardWidth, layout.previewHeight(0, entries.size))
+            }
+        } else null
         val drawTask: @Composable (RecentTask, Int, Modifier, () -> Float) -> Unit = { entry, index, modifier, depth ->
             val locked = entry.locked(state)
             val cleaningModifier = if (entry.contains(source)) {
@@ -612,7 +661,7 @@ private fun ComponentActivity.OverviewContent(
                 { if (confirmedLockedDismissId == entry.id) confirmedLockedDismissId = null },
                 depth, layout, corners, visible && !cleaning && pendingLockedDismiss == null,
                 splitStage != null && !entry.dockable, lifts, durationScale,
-                onAlertAnimating) { departing ->
+                onAlertAnimating, sharedIosShadow) { departing ->
                 leaving = if (departing) leaving + entry.id else leaving - entry.id
             }
         }
@@ -915,7 +964,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
     requestLockedDismiss: () -> Unit, confirmLockedDismiss: Boolean, onConfirmLockedDismissHandled: () -> Unit,
     depth: () -> Float, layout: RecentLayout, corners: TaskCorners, interactive: Boolean,
     unsupported: Boolean, lifts: MutableMap<Int, Float>?, durationScale: Float,
-    onAlertAnimating: (Int, Boolean) -> Unit, onLeaving: (Boolean) -> Unit) {
+    onAlertAnimating: (Int, Boolean) -> Unit, sharedShadow: SharedIosCardShadow? = null, onLeaving: (Boolean) -> Unit) {
     val verticalGrid = layout.vertical
     val iosDeck = layout.iosDeck
     val iosCard = iosDeck || layout.iosGrid
@@ -1290,23 +1339,39 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             }
         }
         val shadow = if (iosCard) {
-            Modifier.dropShadow(corners.shape(LocalDensity.current)) {
-                val grid = layout.iosGrid
-                radius = when {
-                    highlighted -> IOS_DECK_TOUCHED_SHADOW_RADIUS_DP
-                    grid -> IOS_GRID_SHADOW_RADIUS_DP
-                    else -> IOS_DECK_SHADOW_RADIUS_DP
-                }.dp.toPx()
-                color = Color.Black
-                alpha = when {
-                    highlighted -> IOS_DECK_TOUCHED_SHADOW_ALPHA
-                    grid -> IOS_GRID_SHADOW_OPACITY
-                    else -> IOS_DECK_SHADOW_ALPHA
+            if (!highlighted && sharedShadow != null) {
+                Modifier.drawBehind {
+                    val layer = sharedShadow.layer
+                    if (!layer.isReleased && layer.size.width > 0 &&
+                        abs(size.width - sharedShadow.widthPx) < 2f && abs(size.height - sharedShadow.heightPx) < 2f
+                    ) {
+                        val pad = sharedShadow.padPx
+                        val sx = (size.width + pad * 2f) / layer.size.width
+                        val sy = (size.height + pad * 2f) / layer.size.height
+                        translate(-pad, -pad) {
+                            scale(sx, sy, Offset.Zero) { drawLayer(layer) }
+                        }
+                    }
                 }
-                offset = when {
-                    highlighted -> Offset(0f, 25.dp.toPx())
-                    grid -> Offset(0f, IOS_GRID_SHADOW_Y_DP.dp.toPx())
-                    else -> Offset.Zero
+            } else {
+                Modifier.dropShadow(corners.shape(LocalDensity.current)) {
+                    val grid = layout.iosGrid
+                    radius = when {
+                        highlighted -> IOS_DECK_TOUCHED_SHADOW_RADIUS_DP
+                        grid -> IOS_GRID_SHADOW_RADIUS_DP
+                        else -> IOS_DECK_SHADOW_RADIUS_DP
+                    }.dp.toPx()
+                    color = Color.Black
+                    alpha = when {
+                        highlighted -> IOS_DECK_TOUCHED_SHADOW_ALPHA
+                        grid -> IOS_GRID_SHADOW_OPACITY
+                        else -> IOS_DECK_SHADOW_ALPHA
+                    }
+                    offset = when {
+                        highlighted -> Offset(0f, 25.dp.toPx())
+                        grid -> Offset(0f, IOS_GRID_SHADOW_Y_DP.dp.toPx())
+                        else -> Offset.Zero
+                    }
                 }
             }
         } else Modifier
@@ -1626,6 +1691,13 @@ internal fun TaskPreviewImage(frame: TaskPreview, title: String?, blurred: Boole
         onDrawBehind { drawRect(fill) }
     })
 }
+
+private class SharedIosCardShadow(
+    val layer: GraphicsLayer,
+    val padPx: Float,
+    val widthPx: Float,
+    val heightPx: Float,
+)
 
 private val sharedTaskSnapshotShader by lazy(LazyThreadSafetyMode.NONE) {
     RuntimeShader(TASK_SNAPSHOT)

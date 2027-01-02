@@ -249,10 +249,9 @@ private fun WorkspaceSurface(
     val iosStyle = if (metrics.ios) {
         ui.iosStylePreview ?: remember(state.preferences) { state.iosIconStyle() }
     } else IosIconStyleState.Default
-    val wallpaperDimAlpha by animateFloatAsState(
+    val wallpaperDimAlpha by rememberLazyFloat(
         targetValue = if (metrics.ios && iosStyle.wallpaperDim) 0.34f else 0f,
         animationSpec = tween(280),
-        label = "iOS wallpaper dim",
     )
     // Continuous iOS Edit Pages zoom progress (`0f` = resting workspace, `1f` = Page Management grid).
     val iosPagesVisible = metrics.ios && ui.panel == Panel.PAGES
@@ -364,8 +363,10 @@ private fun WorkspaceSurface(
         menuOpen -> .4f
         else -> .45f
     } * state.durationScale
-    val menuBlur by animateFloatAsState(if (menuOpen) 1f else 0f,
-        spring(.95f, 39.47842f / (response * response)), label = "Shortcut blur")
+    val menuBlur by rememberLazyFloat(
+        if (menuOpen) 1f else 0f,
+        spring(.95f, 39.47842f / (response * response)),
+    )
     val layer = activity.home.transitions.motion
     val overview = activity.home.overviewMotion
     val drag = overview.drag
@@ -982,15 +983,18 @@ private fun WorkspaceSurface(
         // Capture the surface that actually contains the pressed icon. The modal library
         // sits above the pager and supplies its own visible pods to shortcut-menu glass.
         val captureLibrary = presentingLibrary && ui.menuAnchor != null
-        val miuixPagesAlpha by animateFloatAsState(
+        val miuixPagesAlpha by rememberLazyFloat(
             targetValue = if (!metrics.ios && ui.panel == Panel.PAGES) 0f else 1f,
             animationSpec = tween((220 * state.durationScale).roundToInt()),
-            label = "Miuix page picker desktop fade",
         )
         Box(Modifier.fillMaxSize().then(if (captureLibrary) Modifier else menuSample).then(modalFilter).graphicsLayer {
             // Keep the stationary page at native resolution while its parent animates the blur.
             // Changes from widgets and the search drag continue to invalidate this layer.
-            compositingStrategy = if (cacheWorkspace) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            compositingStrategy = when {
+                cacheWorkspace -> CompositingStrategy.Offscreen
+                !metrics.ios && sceneBlur && folderFilter -> CompositingStrategy.ModulateAlpha
+                else -> CompositingStrategy.Auto
+            }
             if (!metrics.ios) {
                 val foreground = if (ui.menuAnchor != null) 16f else 19f
                 setHomeBlur(maxOf(44f * folderFallback(), 49f * stackBlur(), foreground * menuEffect()))
@@ -1011,7 +1015,7 @@ private fun WorkspaceSurface(
             val stackScale = if (metrics.ios) 1f - .1f * stackBlur() else 1f
             scaleX = overlayScale * folderScale * stackScale * if (fixedBackdrop) sceneScale() else 1f
             scaleY = scaleX
-        }) {
+        }.sceneSource(sceneBlur) { folderFilter && folderMotion.backdrop >= .35f && !pager.isScrollInProgress }) {
             val effect = if (metrics.ios) "slide" else ui.previewEffect ?: state.get(Preference.EFFECT)
             val sliding = effect == "slide"
             var pagesReady by remember(pager) { mutableStateOf(false) }

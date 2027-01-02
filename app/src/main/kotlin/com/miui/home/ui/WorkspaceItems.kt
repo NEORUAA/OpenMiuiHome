@@ -140,6 +140,50 @@ internal fun rememberLazyOffset(
 }
 
 @Composable
+internal fun rememberLazyDp(
+    targetValue: Dp,
+    animationSpec: AnimationSpec<Dp>,
+): State<Dp> {
+    val gate = remember { LazyAnimGate(targetValue) }
+    if (!gate.active) {
+        if (targetValue == gate.initial) {
+            return remember(gate) { mutableStateOf(gate.initial) }
+        }
+        gate.active = true
+    }
+    val animatable = remember(gate) { Animatable(gate.initial, Dp.VectorConverter) }
+    val latestSpec by rememberUpdatedState(animationSpec)
+    LaunchedEffect(gate, targetValue) {
+        if (animatable.value != targetValue || animatable.isRunning) {
+            animatable.animateTo(targetValue, latestSpec)
+        }
+    }
+    return animatable.asState()
+}
+
+@Composable
+internal fun rememberLazyRect(
+    targetValue: Rect,
+    animationSpec: AnimationSpec<Rect>,
+): State<Rect> {
+    val gate = remember { LazyAnimGate(targetValue) }
+    if (!gate.active) {
+        if (targetValue == gate.initial) {
+            return remember(gate) { mutableStateOf(gate.initial) }
+        }
+        gate.active = true
+    }
+    val animatable = remember(gate) { Animatable(gate.initial, Rect.VectorConverter) }
+    val latestSpec by rememberUpdatedState(animationSpec)
+    LaunchedEffect(gate, targetValue) {
+        if (animatable.value != targetValue || animatable.isRunning) {
+            animatable.animateTo(targetValue, latestSpec)
+        }
+    }
+    return animatable.asState()
+}
+
+@Composable
 internal fun rememberVisibleChildren(state: HomeState, catalog: Catalog, container: Long) =
     remember(state.workspace.items, state.hidden, catalog, container) {
         catalog.visibleChildren(state, container)
@@ -174,10 +218,9 @@ fun HomePage(
         val rect = if (ui.activity.pickingGrid) {
             destination
         } else if (ui.editing && (item.isFolder || item.isWidget)) {
-            animateRectAsState(
+            rememberLazyRect(
                 destination,
                 if (dragHidden) snap() else spring(.85f, 510f),
-                label = "Item bounds",
             ).value
         } else {
             val coordinates by rememberLazyOffset(
