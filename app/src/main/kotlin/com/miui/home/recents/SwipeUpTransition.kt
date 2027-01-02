@@ -124,11 +124,11 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
         next.runner = Runner(owner = next)
         val parcel = Parcel.obtain(binder)
         return try {
-            val thread = Context::class.java.getMethod("getIApplicationThread").invoke(service) as IInterface
+            val thread = requireNotNull(getIApplicationThreadMethod).invoke(service) as IInterface
             val pending = PendingIntent.getActivity(service, 0, Intent().setPackage(service.packageName),
                 PendingIntent.FLAG_MUTABLE or Intent.FILL_IN_COMPONENT)
             val options = ActivityOptions.makeBasic()
-            ActivityOptions::class.java.getMethod("setTransientLaunch").invoke(options)
+            requireNotNull(setTransientLaunchMethod).invoke(options)
             parcel.writeInterfaceToken(ShellRecentTasks.DESCRIPTOR)
             parcel.writeTypedObject(pending, 0)
             parcel.writeTypedObject(homeIntent(), 0)
@@ -911,8 +911,8 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
             checkedDock = true
             if (!task.isFullscreenTask() || task.taskId < 0) return
             val split = runCatching {
-                task.javaClass.getField("supportsSplitScreenMultiWindow").getBoolean(task)
-            }.getOrDefault(app.splitScreen.available)
+                supportsSplitScreenField?.getBoolean(task)
+            }.getOrNull() ?: app.splitScreen.available
             val mini = supportsFreeform(service, pkg)
             if (!split && !mini) return
             dock = WindowDock(split, mini).also {
@@ -1845,6 +1845,15 @@ class SwipeUpTransition(private val service: Service, private val showOverview: 
     private companion object {
         const val TAG = "HomeSwipe"
         val barSupported by lazy { runCatching { Class.forName("android.view.IBarFollowAnimationRunner") }.isSuccess }
+        val getIApplicationThreadMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { Context::class.java.getMethod("getIApplicationThread") }.getOrNull()
+        }
+        val setTransientLaunchMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { ActivityOptions::class.java.getMethod("setTransientLaunch") }.getOrNull()
+        }
+        val supportsSplitScreenField by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { android.app.TaskInfo::class.java.getField("supportsSplitScreenMultiWindow") }.getOrNull()
+        }
         const val START_RECENTS = 6
         const val START_RECENTS_HYPER = 9
         const val MAX_MERGE_FINISH_RETRIES = 2

@@ -206,10 +206,7 @@ class HomeApplication : Application() {
         val preloaded = if (cold) scope.async(Dispatchers.IO) { runCatching { database.load() }.getOrNull() } else null
         if (cold && BuildConfig.FLAVOR == "system" && !mamlRuntime.isInitialized()) {
             scope.launch(Dispatchers.IO) {
-                try {
-                    mamlRuntime.value
-                } catch (_: Throwable) {
-                }
+                runCatching { mamlRuntime.value }
             }
         }
         scope.launch {

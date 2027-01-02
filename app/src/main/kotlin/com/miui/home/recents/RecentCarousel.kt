@@ -5,10 +5,8 @@ import com.miui.home.MotionScene
 import android.animation.ValueAnimator
 import android.graphics.Rect
 import android.graphics.RectF
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -32,6 +30,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
 import com.miui.home.HomeApplication
+import com.miui.home.ui.rememberLazyFloat
 import com.miui.home.theme.ios.IOS_DECK_COPLANAR_GAP_DP
 import com.miui.home.theme.ios.IOS_TRANSITION_ICON_ROUNDING
 import com.miui.home.theme.ios.IosDeckDrag
@@ -115,8 +114,8 @@ internal fun RecentCarousel(
     val page by remember(scroll, origin) { derivedStateOf { scroll.floatValue - origin } }
     // Rebase touch coordinates immediately, but let the stack's edge perspective
     // settle together with the card springs instead of snapping to page zero.
-    val displayedOrigin = if (anchored) animateFloatAsState(
-        origin, fillSpring, visibilityThreshold = .001f, label = "Stack origin",
+    val displayedOrigin = if (anchored) rememberLazyFloat(
+        origin, fillSpring, visibilityThreshold = .001f,
     ) else null
     fun cardDepth(rank: Float): Float {
         val adjustment = if (displayedOrigin == null) 0f else origin - displayedOrigin.value
@@ -284,20 +283,17 @@ internal fun RecentCarousel(
                         val enteringAfterRemoval = !layout.iosDeck && !isLeaving && leaving.isNotEmpty() && index > slots[index]
                         val maxStart = if (stack) 4f else 2f
                         val startRank = if (enteringAfterRemoval) origin + minOf(index.toFloat(), page + maxStart) else targetRank
-                        val placement = if (layout.iosDeck) null else remember { Animatable(startRank) }
-                        val enterAlpha = if (layout.iosDeck) null else remember { Animatable(if (enteringAfterRemoval) 0f else 1f) }
-                        if (placement != null) {
-                            LaunchedEffect(targetRank, fillSpring) {
-                                if (placement.value != targetRank) {
-                                    placement.animateTo(targetRank, fillSpring, initialVelocity = placement.velocity)
-                                }
-                            }
-                        }
-                        if (enterAlpha != null) {
-                            LaunchedEffect(fillSpring) {
-                                if (enterAlpha.value < 1f) enterAlpha.animateTo(1f, fillSpring)
-                            }
-                        }
+                        val placement = if (layout.iosDeck) null else rememberLazyFloat(
+                            targetValue = targetRank,
+                            animationSpec = fillSpring,
+                            initialValue = startRank,
+                            preserveVelocity = true,
+                        )
+                        val enterAlpha = if (layout.iosDeck) null else rememberLazyFloat(
+                            targetValue = 1f,
+                            animationSpec = fillSpring,
+                            initialValue = if (enteringAfterRemoval) 0f else 1f,
+                        )
                         val deckPlacement = if (lifts != null) remember(ids, index, lifts, initialPage, layout, origin) {
                             derivedStateOf {
                                 if (lifts.isEmpty()) null else layout.deckPlacement(index, page, ids, lifts)

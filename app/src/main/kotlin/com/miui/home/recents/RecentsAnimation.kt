@@ -40,35 +40,71 @@ internal class LaunchSource(val bounds: Rect, val fromTask: Boolean, val widget:
 }
 
 internal class AnimationTarget(private val remote: Parcelable) {
-    private val type = remote.javaClass
-    val leash = type.getField("leash").get(remote) as SurfaceControl
-    val bounds = type.getField("screenSpaceBounds").get(remote) as Rect
+    private val api = apiFor(remote.javaClass)
+    val leash = api.leash.get(remote) as SurfaceControl
+    val bounds = api.bounds.get(remote) as Rect
     val startBounds: Rect? get() = runCatching {
-        type.getField("startBounds").get(remote) as? Rect
+        api.startBounds?.get(remote) as? Rect
     }.getOrNull()?.takeUnless { it.isEmpty }
         ?: runCatching {
-            type.getField("sourceContainerBounds").get(remote) as? Rect
+            api.sourceContainerBounds?.get(remote) as? Rect
         }.getOrNull()?.takeUnless { it.isEmpty }
     val displayRotation: Int get() = runCatching {
-        val config = type.getField("windowConfiguration").get(remote)
-        config.javaClass.getMethod("getRotation").invoke(config) as Int
+        val config = api.windowConfiguration?.get(remote) ?: return@runCatching -1
+        windowConfigGetRotation?.invoke(config) as? Int ?: -1
     }.getOrDefault(-1)
-    val task = type.getField("taskInfo").get(remote) as? ActivityManager.RunningTaskInfo
-    val id = type.getField("taskId").getInt(remote)
-    val mode = type.getField("mode").getInt(remote)
-    val windowType = runCatching { type.getField("windowType").getInt(remote) }.getOrDefault(-1)
+    val task = api.taskInfo.get(remote) as? ActivityManager.RunningTaskInfo
+    val id = api.taskId.getInt(remote)
+    val mode = api.mode.getInt(remote)
+    val windowType = runCatching { api.windowType?.getInt(remote) }.getOrNull() ?: -1
     val dividerBackground get() = windowType == DIVIDER_BACKGROUND
     val divider get() = windowType == 2034
-    val element = runCatching { type.getField("isElement").getBoolean(remote) }.getOrDefault(false)
-    val elementRadius = if (element) runCatching { type.getField("cornerRadius").getFloat(remote) }.getOrDefault(0f) else 0f
+    val element = runCatching { api.isElement?.getBoolean(remote) }.getOrNull() ?: false
+    val elementRadius = if (element) runCatching { api.cornerRadius?.getFloat(remote) }.getOrNull() ?: 0f else 0f
     // During CLOSE transitions, TaskInfo may clear baseActivity/topActivity while keeping origActivity/baseIntent.
     val component get() = task?.baseActivity ?: task?.topActivity ?: task?.origActivity ?: task?.baseIntent?.component
     val home get() = task?.baseIntent?.hasCategory(Intent.CATEGORY_HOME) == true
-    val userId get() = runCatching { task!!.javaClass.getField("userId").getInt(task) }
-        .getOrDefault(android.os.Process.myUid() / 100000)
+    val userId get() = runCatching { task?.let { taskUserIdField?.getInt(it) } }.getOrNull()
+        ?: (android.os.Process.myUid() / 100000)
 
     fun release() {
-        runCatching { type.getMethod("release").invoke(remote) }.onFailure { leash.release() }
+        runCatching { requireNotNull(api.release).invoke(remote) }.onFailure { leash.release() }
+    }
+
+    private class TargetApi(type: Class<*>) {
+        val leash = type.getField("leash")
+        val bounds = type.getField("screenSpaceBounds")
+        val startBounds = runCatching { type.getField("startBounds") }.getOrNull()
+        val sourceContainerBounds = runCatching { type.getField("sourceContainerBounds") }.getOrNull()
+        val windowConfiguration = runCatching { type.getField("windowConfiguration") }.getOrNull()
+        val taskInfo = type.getField("taskInfo")
+        val taskId = type.getField("taskId")
+        val mode = type.getField("mode")
+        val windowType = runCatching { type.getField("windowType") }.getOrNull()
+        val isElement = runCatching { type.getField("isElement") }.getOrNull()
+        val cornerRadius = runCatching { type.getField("cornerRadius") }.getOrNull()
+        val release = runCatching { type.getMethod("release") }.getOrNull()
+    }
+
+    private companion object {
+        private val windowConfigGetRotation by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { Class.forName("android.app.WindowConfiguration").getMethod("getRotation") }.getOrNull()
+        }
+        private val taskUserIdField by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { android.app.TaskInfo::class.java.getField("userId") }.getOrNull()
+        }
+        @Volatile
+        private var cachedClass: Class<*>? = null
+        @Volatile
+        private var cachedApi: TargetApi? = null
+
+        private fun apiFor(type: Class<*>): TargetApi {
+            if (cachedClass === type) cachedApi?.let { return it }
+            return TargetApi(type).also {
+                cachedApi = it
+                cachedClass = type
+            }
+        }
     }
 }
 
@@ -109,12 +145,12 @@ internal abstract class RecentsAnimationRunner : Binder() {
                     readTargets(data, targets)
                     // Before Android 17 the callback ends at the target array.
                     val info = if (Build.VERSION.SDK_INT >= 37 && data.dataAvail() > 0) data.readTypedObject(infoCreator) else null
-                    val mergeId = runCatching { info?.javaClass?.getMethod("getDebugId")?.invoke(info) as? Int }.getOrNull() ?: -1
+                    val mergeId = runCatching { info?.let { infoGetDebugId?.invoke(it) as? Int } }.getOrNull() ?: -1
                     val token = runCatching {
-                        val miui = info?.javaClass?.getMethod("getMiuiTransitionInfo")?.invoke(info)
-                        miui?.javaClass?.getMethod("getRemoteTransitionToken")?.invoke(miui) as? Long
+                        val miui = info?.let { infoGetMiuiTransitionInfo?.invoke(it) }
+                        miui?.let { miuiTokenMethodFor(it.javaClass)?.invoke(it) as? Long }
                     }.getOrNull() ?: 0L
-                    runCatching { info?.javaClass?.getMethod("releaseAllSurfaces")?.invoke(info) }
+                    runCatching { info?.let { infoReleaseAllSurfaces?.invoke(it) } }
                         .onFailure { Log.d(TAG, "Merged transition already released") }
                     main.post { appeared(targets, mergeId, token) }
                 }.onFailure {
@@ -183,6 +219,27 @@ internal abstract class RecentsAnimationRunner : Binder() {
         @Suppress("UNCHECKED_CAST")
         val infoCreator by lazy {
             Class.forName("android.window.TransitionInfo").getField("CREATOR").get(null) as Parcelable.Creator<Parcelable>
+        }
+        val infoGetDebugId by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { Class.forName("android.window.TransitionInfo").getMethod("getDebugId") }.getOrNull()
+        }
+        val infoGetMiuiTransitionInfo by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { Class.forName("android.window.TransitionInfo").getMethod("getMiuiTransitionInfo") }.getOrNull()
+        }
+        val infoReleaseAllSurfaces by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { Class.forName("android.window.TransitionInfo").getMethod("releaseAllSurfaces") }.getOrNull()
+        }
+        @Volatile
+        private var cachedMiuiInfoClass: Class<*>? = null
+        @Volatile
+        private var cachedMiuiTokenMethod: java.lang.reflect.Method? = null
+
+        fun miuiTokenMethodFor(type: Class<*>): java.lang.reflect.Method? {
+            if (cachedMiuiInfoClass === type) return cachedMiuiTokenMethod
+            return runCatching { type.getMethod("getRemoteTransitionToken") }.getOrNull().also {
+                cachedMiuiTokenMethod = it
+                cachedMiuiInfoClass = type
+            }
         }
         @Suppress("UNCHECKED_CAST")
         val snapshotCreator by lazy {
@@ -362,7 +419,7 @@ internal class RecentsController(private val control: IBinder) {
                 val currentMergeId = if (!accepted && data.dataAvail() > 0) {
                     runCatching { data.readTypedObject(Bundle.CREATOR)?.getInt("merged_info_id", -1) }.getOrNull() ?: -1
                 } else -1
-                Handler(Looper.getMainLooper()).post { result(accepted, currentMergeId) }
+                mainHandler.post { result(accepted, currentMergeId) }
                 return true
             }
         }
@@ -401,5 +458,6 @@ internal class RecentsController(private val control: IBinder) {
         const val WILL_FINISH_HOME = 4
         const val FINISH_SPLIT = 7
         const val FINISH_WITH_MERGE_INFO = 9
+        val mainHandler = Handler(Looper.getMainLooper())
     }
 }

@@ -15,8 +15,11 @@ import com.miui.home.model.Preference
 import com.miui.home.recents.freeformOptions
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import androidx.lifecycle.lifecycleScope
 import android.view.Gravity
@@ -314,6 +317,10 @@ open class Launcher : ComponentActivity() {
     companion object {
         const val GRID_PICKER = "com.miui.home.extra.GRID_PICKER"
         internal const val PREVIEW_CELLS = "show_pre_screen_cells"
+        private val launchHandler: Handler by lazy {
+            val thread = HandlerThread("HomeLaunch", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
+            Handler(thread.looper)
+        }
     }
 
     private var returningIcon: HomeTransitions.IconTarget? = null
@@ -472,16 +479,20 @@ open class Launcher : ComponentActivity() {
     }
 
     private fun startApp(item: Item, entry: AppEntry?, bounds: Rect?, options: ActivityOptions?) {
-        runCatching {
-            MotionScene.LaunchRequest.start().use { home.apps.start(item, entry, bounds, options) }
-            if (entry != null && home.trial == null) {
-                home.markLaunched(entry.key)
-                val usage = home.getSharedPreferences("app_usage", MODE_PRIVATE)
-                usage.edit().putLong(entry.key.key, usage.getLong(entry.key.key, 0) + 1L).apply()
-                home.getSharedPreferences("app_last_open", MODE_PRIVATE).edit()
-                    .putLong(entry.key.key, System.currentTimeMillis()).apply()
-            }
-        }.onFailure { home.toast(R.string.not_available) }
+        val activityBounds = bounds?.let(::Rect)
+        // Dispatch synchronous ATMS/MiRIM Binder IPC off the UI thread so the tap frame never stalls.
+        launchHandler.post {
+            runCatching {
+                MotionScene.LaunchRequest.start().use { home.apps.start(item, entry, activityBounds, options) }
+                if (entry != null && home.trial == null) {
+                    home.markLaunched(entry.key)
+                    val usage = home.getSharedPreferences("app_usage", MODE_PRIVATE)
+                    usage.edit().putLong(entry.key.key, usage.getLong(entry.key.key, 0) + 1L).apply()
+                    home.getSharedPreferences("app_last_open", MODE_PRIVATE).edit()
+                        .putLong(entry.key.key, System.currentTimeMillis()).apply()
+                }
+            }.onFailure { home.toast(R.string.not_available) }
+        }
     }
 
     fun open(intent: Intent): Boolean = runCatching {

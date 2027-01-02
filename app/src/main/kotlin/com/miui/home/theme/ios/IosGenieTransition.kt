@@ -473,6 +473,7 @@ internal class IosGenieTransition private constructor(
                 try { rootNode.discardDisplayList() } catch (_: Throwable) {}
                 try { renderer.setSurface(null) } catch (_: Throwable) {}
                 try { renderer.destroy() } catch (_: Throwable) {}
+                recycleShader(shader)
                 try { surface.release() } catch (_: Throwable) {}
                 try { meshSurfaceControl.release() } catch (_: Throwable) {}
                 synchronized(lock) {
@@ -627,10 +628,30 @@ internal class IosGenieTransition private constructor(
 
         private val threadLock = Any()
         private val activeCount = AtomicInteger(0)
+        private val sharedMainHandler = Handler(Looper.getMainLooper())
+        private val shaderPool = ArrayDeque<RuntimeShader>(3)
+        private val dummyShader by lazy {
+            val pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            BitmapShader(pixel, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
         private var renderThread: HandlerThread? = null
         private var renderHandlerRef: Handler? = null
         private var captureThread: HandlerThread? = null
         private var captureHandlerRef: Handler? = null
+
+        private fun acquireShader(): RuntimeShader = synchronized(shaderPool) {
+            shaderPool.removeLastOrNull() ?: RuntimeShader(IOS_GENIE_BARYCENTRIC_SHADER)
+        }
+
+        private fun recycleShader(shader: RuntimeShader) {
+            runCatching {
+                shader.setInputShader("appTex", dummyShader)
+                shader.setInputShader("iconTex", dummyShader)
+            }
+            synchronized(shaderPool) {
+                if (shaderPool.size < 3) shaderPool.addLast(shader)
+            }
+        }
 
         private fun ensureRenderHandler(): Handler = synchronized(threadLock) {
             val current = renderThread
@@ -773,7 +794,7 @@ internal class IosGenieTransition private constructor(
                 val iconShader = BitmapShader(iconBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
                     filterMode = BitmapShader.FILTER_MODE_LINEAR
                 }
-                val runtime = RuntimeShader(IOS_GENIE_BARYCENTRIC_SHADER).apply {
+                val runtime = acquireShader().apply {
                     setInputShader("appTex", appShader)
                     setInputShader("iconTex", iconShader)
                     setFloatUniform("screenSize", screen.width().toFloat(), screen.height().toFloat())
@@ -787,7 +808,7 @@ internal class IosGenieTransition private constructor(
                 IosGenieTransition(
                     window, Rect(screen), taskId, iconRect, windowRect, hostMin,
                     sc, s, hr, node, runtime, paint, captured, ownedIcon,
-                    rHandler, cHandler, Handler(Looper.getMainLooper()), app.trial?.windowSample,
+                    rHandler, cHandler, sharedMainHandler, app.trial?.windowSample,
                 )
             }.onFailure {
                 Log.w(TAG, "Cannot initialize GPU Genie mesh surface", it)
@@ -820,35 +841,78 @@ internal class IosGenieTransition private constructor(
             return null
         }
 
+        private class ScreenshotBufferApi(cls: Class<*>) {
+            val getHardwareBuffer = runCatching { cls.getMethod("getHardwareBuffer") }.getOrNull()
+            val containsSecureLayers = runCatching { cls.getMethod("containsSecureLayers") }.getOrNull()
+            val getColorSpace = runCatching { cls.getMethod("getColorSpace") }.getOrNull()
+            val asBitmap = runCatching { cls.getMethod("asBitmap") }.getOrNull()
+        }
+
+        @Volatile
+        private var cachedBufferClass: Class<*>? = null
+        @Volatile
+        private var cachedBufferApi: ScreenshotBufferApi? = null
+
+        private fun bufferApiFor(cls: Class<*>): ScreenshotBufferApi {
+            if (cachedBufferClass === cls) cachedBufferApi?.let { return it }
+            return ScreenshotBufferApi(cls).also {
+                cachedBufferApi = it
+                cachedBufferClass = cls
+            }
+        }
+
+        private class TaskSnapshotApi(
+            val getInstance: Method,
+            val takeSnapshot: Method,
+            val getSnapshot: Method,
+            val hasProtectedContent: Method,
+            val wrapToBitmap: Method,
+            val closeBuffer: Method,
+        )
+
+        private val taskSnapshotApi by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching {
+                val managerType = Class.forName("android.window.TaskSnapshotManager")
+                val snapshotType = Class.forName("android.window.TaskSnapshot")
+                TaskSnapshotApi(
+                    getInstance = managerType.getMethod("getInstance"),
+                    takeSnapshot = managerType.getMethod("takeTaskSnapshot", Integer.TYPE, java.lang.Boolean.TYPE),
+                    getSnapshot = managerType.getMethod("getTaskSnapshot", Integer.TYPE, Integer.TYPE),
+                    hasProtectedContent = snapshotType.getMethod("hasProtectedContent"),
+                    wrapToBitmap = snapshotType.getMethod("wrapToBitmap"),
+                    closeBuffer = snapshotType.getMethod("closeBuffer"),
+                )
+            }.getOrNull()
+        }
+
         private fun extractBitmapFromScreenshotBuffer(bufferObj: Any): Bitmap? {
-            val cls = bufferObj.javaClass
-            val hwBuf = runCatching { cls.getMethod("getHardwareBuffer").invoke(bufferObj) as? HardwareBuffer }.getOrNull()
-            val secure = runCatching { cls.getMethod("containsSecureLayers").invoke(bufferObj) as? Boolean }.getOrNull()
+            val api = bufferApiFor(bufferObj.javaClass)
+            val hwBuf = runCatching { api.getHardwareBuffer?.invoke(bufferObj) as? HardwareBuffer }.getOrNull()
+            val secure = runCatching { api.containsSecureLayers?.invoke(bufferObj) as? Boolean }.getOrNull()
             if (secure == true) {
                 try { hwBuf?.close() } catch (_: Throwable) {}
                 return null
             }
             if (hwBuf != null) {
-                val cs = runCatching { cls.getMethod("getColorSpace").invoke(bufferObj) as? ColorSpace }.getOrNull()
+                val cs = runCatching { api.getColorSpace?.invoke(bufferObj) as? ColorSpace }.getOrNull()
                 return hwBuf.use { Bitmap.wrapHardwareBuffer(it, cs) }
             }
-            return runCatching { cls.getMethod("asBitmap").invoke(bufferObj) as? Bitmap }.getOrNull()
+            return runCatching { api.asBitmap?.invoke(bufferObj) as? Bitmap }.getOrNull()
         }
 
         private fun captureViaTaskSnapshot(taskId: Int): Bitmap? {
             if (Build.VERSION.SDK_INT < 37) return null
+            val api = taskSnapshotApi ?: return null
             return runCatching {
-                val type = Class.forName("android.window.TaskSnapshotManager")
-                val instance = type.getMethod("getInstance").invoke(null)
-                val snap = type.getMethod("takeTaskSnapshot", Integer.TYPE, java.lang.Boolean.TYPE)
-                    .invoke(instance, taskId, true)
-                    ?: type.getMethod("getTaskSnapshot", Integer.TYPE, Integer.TYPE).invoke(instance, taskId, 3)
+                val instance = api.getInstance.invoke(null) ?: return@runCatching null
+                val snap = api.takeSnapshot.invoke(instance, taskId, true)
+                    ?: api.getSnapshot.invoke(instance, taskId, 3)
                     ?: return@runCatching null
                 try {
-                    if (snap.javaClass.getMethod("hasProtectedContent").invoke(snap) == true) null
-                    else snap.javaClass.getMethod("wrapToBitmap").invoke(snap) as? Bitmap
+                    if (api.hasProtectedContent.invoke(snap) == true) null
+                    else api.wrapToBitmap.invoke(snap) as? Bitmap
                 } finally {
-                    snap.javaClass.getMethod("closeBuffer").invoke(snap)
+                    api.closeBuffer.invoke(snap)
                 }
             }.getOrNull()
         }
@@ -897,6 +961,7 @@ half4 sampleIcon(float2 uv, float aspect) {
     float2 iuv = float2((uv.x - 0.5) / side + 0.5, uv.y * aspect / side);
     iuv = clamp(iuv, 0.0, 1.0);
     half4 base = iconTex.eval(iuv * iconSize);
+    if (base.a >= 0.999) return base;
     half4 fill = iconTex.eval(clamp(iuv, 0.12, 0.88) * iconSize);
     return base + fill * (1.0 - base.a);
 }

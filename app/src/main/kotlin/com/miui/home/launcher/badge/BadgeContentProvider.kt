@@ -58,7 +58,7 @@ class BadgeStore(private val app: HomeApplication) {
     private val messages = mutableMapOf<String, Int>()
     private var listener: BadgeListener? = null
     private var subscription: Job? = null
-    private var lastLaunch: AppKey? = null
+    @Volatile private var lastLaunch: AppKey? = null
     internal val systemBadges by lazy {
         BuildConfig.FLAVOR == "system" && runCatching {
             app.packageManager.getApplicationInfo("com.android.systemui", PackageManager.GET_META_DATA)

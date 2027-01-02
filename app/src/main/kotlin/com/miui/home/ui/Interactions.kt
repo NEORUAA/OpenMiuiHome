@@ -322,7 +322,7 @@ class Interactions internal constructor(
     // A graphics-layer flight can finish without another layout callback. Resolve the
     // current transform when a gesture starts, especially inside a moving folder.
     internal fun currentBounds(id: Long): Rect? {
-        if (externalDock) launcherState.workspace.items.firstOrNull { it.id == id && it.inDock }
+        if (externalDock) launcherState.workspace.itemsById[id]?.takeIf { it.inDock }
             ?.let { return workspaceBounds(it) }
         val layout = coordinates[id]
         if (layout != null && layout.isAttached) {
@@ -366,7 +366,7 @@ class Interactions internal constructor(
             val entry = icon.source.entry
             if (entry.packageName != pkg || entry.userId != user) return null
             if (component != null && component != entry.key.component &&
-                home.catalog.value.entries.any { it.key.component == component && it.userId == user }) return null
+                home.catalog.value.findByComponentUser(component, user) != null) return null
             val bounds = icon.returnBounds() ?: return null
             return HomeTransitions.IconTarget(bounds, null, true, entry = entry, libraryIcon = icon) { Offset.Zero }
         }
@@ -379,10 +379,10 @@ class Interactions internal constructor(
         val zone = folderZone?.takeIf { it.folder == folder }
         val scene = home.transitions.motion
         var alias: HomeTransitions.IconTarget? = null
-        for (item in space.items) {
+        val candidates = if (folder != null) space.children(folder) else space.items
+        for (item in candidates) {
             if (item.type != ItemType.APP || !catalog.isVisible(item, hidden)) continue
-            if (folder != null && item.cell.container != folder) continue
-            val parent = if (item.cell.container > 0) space.items.firstOrNull { it.id == item.cell.container } else null
+            val parent = if (item.cell.container > 0) space.itemsById[item.cell.container] else null
             val root = parent ?: item
             if (folder == null && !root.inDock && (!root.onDesktop || root.cell.screen != activePage)) continue
             val entry = catalog.resolve(item) ?: continue
@@ -423,7 +423,7 @@ class Interactions internal constructor(
     fun extractWidget(stack: Item, member: Item) {
         menu = null
         home.layout { space ->
-            val current = space.items.firstOrNull { it.id == member.id && it.cell.container == stack.id }
+            val current = space.itemsById[member.id]?.takeIf { it.cell.container == stack.id }
             if (current == null) space else space.moveOut(current.id, stack.cell.screen)
         }
     }
@@ -674,7 +674,8 @@ class Interactions internal constructor(
         val space = state.workspace
         val catalog = home.catalog.value
         val hidden = catalog.hidden(state)
-        val dockCount = space.items.count { it.inDock && it.id != item.id && catalog.isItemVisible(state, it, hidden) }
+        val dockItems = space.children(HOTSEAT)
+        val dockCount = dockItems.count { it.id != item.id && catalog.isItemVisible(state, it, hidden) }
         val hovered = geometry.target(point, page, dockCount, editing) ?: return null
         val calls = space.quickCallPage
         if (calls != null && (item.cell.screen == calls || hovered.screen == calls)) {
@@ -682,8 +683,8 @@ class Interactions internal constructor(
             return DropTarget(hovered, null)
         }
         val hit = if (hovered.container == HOTSEAT) {
-            space.items.firstOrNull {
-                it.inDock && it.id != item.id && catalog.isItemVisible(state, it, hidden) &&
+            dockItems.firstOrNull {
+                it.id != item.id && catalog.isItemVisible(state, it, hidden) &&
                     currentBounds(it.id)?.contains(point) == true
             }
         } else space.items.firstOrNull {

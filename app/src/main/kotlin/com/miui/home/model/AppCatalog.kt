@@ -133,6 +133,21 @@ data class Catalog(
 
     private val keyed = entries.associateBy { it.key }
     private val packages = entries.groupBy { it.packageName to it.key.profile }
+    private val byComponentUser: Map<Pair<ComponentName, Int>, AppEntry> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        HashMap<Pair<ComponentName, Int>, AppEntry>(this.entries.size * 2).apply {
+            for (entry in this@Catalog.entries) putIfAbsent(entry.key.component to entry.userId, entry)
+        }
+    }
+    private val byPackageUser: Map<Pair<String, Int>, AppEntry> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        HashMap<Pair<String, Int>, AppEntry>(this.entries.size * 2).apply {
+            for (entry in this@Catalog.entries) putIfAbsent(entry.packageName to entry.userId, entry)
+        }
+    }
+    private val byPackageFirst: Map<String, AppEntry> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        HashMap<String, AppEntry>(this.entries.size * 2).apply {
+            for (entry in this@Catalog.entries) putIfAbsent(entry.packageName, entry)
+        }
+    }
 
     // A package update can replace its launcher alias. Repair only a unique
     // successor in the same profile, and drop stale duplicate aliases when
@@ -221,11 +236,15 @@ data class Catalog(
     }
 
     fun resolve(item: Item) = if (item.type == ItemType.PIN_APP) null else find(item.appKey())
-    fun first(packageName: String) = entries.firstOrNull { it.packageName == packageName }
+    fun first(packageName: String) = byPackageFirst[packageName]
+    internal fun findByComponentUser(component: ComponentName, userId: Int): AppEntry? =
+        byComponentUser[component to userId]
+    internal fun findByPackageUser(packageName: String, userId: Int): AppEntry? =
+        byPackageUser[packageName to userId]
     fun pairedWith(item: Item): AppEntry? {
         val name = item.secondPackage() ?: return null
         val user = item.parsedIntent()?.getIntExtra("app_pair_user_id", -1) ?: -1
-        return entries.firstOrNull { it.packageName == name && (user < 0 || it.userId == user) }
+        return if (user < 0) byPackageFirst[name] else byPackageUser[name to user]
     }
 }
 
@@ -241,12 +260,14 @@ internal val foldableDevice by lazy {
     }.getOrDefault(false)
 }
 
-internal fun Context.isLauncherTablet(): Boolean = runCatching {
-    Class.forName("miui.os.Build").getField("IS_TABLET").getBoolean(null)
-}.getOrElse {
+private val miuiIsTablet: Boolean? by lazy {
+    runCatching { Class.forName("miui.os.Build").getField("IS_TABLET").getBoolean(null) }.getOrNull()
+}
+
+internal fun Context.isLauncherTablet(): Boolean = miuiIsTablet ?: (
     resources.configuration.smallestScreenWidthDp >= 600 && !foldableDevice &&
         !packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
-}
+)
 
 class AppCatalog(private val context: Context) {
     internal val marketIcons by lazy { MarketIcons(context.home) }

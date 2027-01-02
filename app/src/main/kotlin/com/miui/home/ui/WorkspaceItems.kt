@@ -92,19 +92,26 @@ private class LazyAnimGate<T>(val initial: T, var active: Boolean = false)
 internal fun rememberLazyFloat(
     targetValue: Float,
     animationSpec: AnimationSpec<Float>,
+    initialValue: Float = targetValue,
+    visibilityThreshold: Float = 0.01f,
+    preserveVelocity: Boolean = false,
 ): State<Float> {
-    val gate = remember { LazyAnimGate(targetValue) }
+    val gate = remember { LazyAnimGate(initialValue) }
     if (!gate.active) {
         if (targetValue == gate.initial) {
             return remember(gate) { mutableFloatStateOf(gate.initial) }
         }
         gate.active = true
     }
-    val animatable = remember(gate) { Animatable(gate.initial) }
+    val animatable = remember(gate) { Animatable(gate.initial, visibilityThreshold = visibilityThreshold) }
     val latestSpec by rememberUpdatedState(animationSpec)
     LaunchedEffect(gate, targetValue) {
         if (animatable.value != targetValue || animatable.isRunning) {
-            animatable.animateTo(targetValue, latestSpec)
+            if (preserveVelocity) {
+                animatable.animateTo(targetValue, latestSpec, initialVelocity = animatable.velocity)
+            } else {
+                animatable.animateTo(targetValue, latestSpec)
+            }
         }
     }
     return animatable.asState()

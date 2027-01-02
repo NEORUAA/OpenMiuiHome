@@ -225,6 +225,23 @@ data class Workspace(
     val nextScreen get() = (screens.maxOrNull() ?: 0L) + 1
     val quickCallPage get() = screens.firstOrNull { screenMetadata[it]?.type == QUICK_CALL_SCREEN }
 
+    internal val itemsById: Map<Long, Item> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        HashMap<Long, Item>(items.size * 2).apply {
+            for (item in items) put(item.id, item)
+        }
+    }
+
+    private val childrenByContainer: Map<Long, List<Item>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val grouped = HashMap<Long, ArrayList<Item>>()
+        for (item in items) {
+            grouped.getOrPut(item.cell.container) { ArrayList() }.add(item)
+        }
+        for (list in grouped.values) {
+            if (list.size > 1) list.sortBy { it.cell.x }
+        }
+        grouped
+    }
+
     fun quickCallSlot(): Cell? {
         val page = quickCallPage ?: return null
         for (y in 1 until grid.rows) {
@@ -259,7 +276,7 @@ data class Workspace(
             .arrange(compact = true).trimPages()
     }
 
-    fun children(folder: Long) = items.filter { it.cell.container == folder }.sortedBy { it.cell.x }
+    fun children(folder: Long): List<Item> = childrenByContainer[folder].orEmpty()
 
     /** Adopt an edited stock instance only for a unique, unconfigured copy
      * of the same template. Keep its current cell, stack rank and row ID.

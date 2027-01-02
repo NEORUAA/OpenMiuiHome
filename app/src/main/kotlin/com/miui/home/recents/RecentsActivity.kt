@@ -23,6 +23,7 @@ import com.miui.home.ui.SuppressStatusBarIcons
 import com.miui.home.ui.enableWallpaperEdges
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -615,8 +616,8 @@ private fun ComponentActivity.OverviewContent(
                 leaving = if (departing) leaving + entry.id else leaving - entry.id
             }
         }
-        val verticalEnter = remember { Animatable(if (drag != null) 1f else 0f) }
-        if (vertical && drag == null) {
+        val verticalEnter = if (vertical && drag == null) remember { Animatable(0f) } else null
+        if (verticalEnter != null) {
             LaunchedEffect(generation, durationScale) {
                 verticalEnter.animateTo(
                     1f,
@@ -722,7 +723,7 @@ private fun ComponentActivity.OverviewContent(
                             }
                         }
                     }
-                    val moving = if (drag == null && index < 6) {
+                    val moving = if (verticalEnter != null && index < 6) {
                         // Stock _TaskWidgetState._enterSpringDescription: damping=0.86, response=0.35s.
                         base.graphicsLayer {
                             val t = verticalEnter.value
@@ -951,17 +952,16 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         }
     }
     val scope = rememberCoroutineScope()
-    val velocity = remember(task.id) { VelocityTracker() }
-    val rawVelocity = remember(task.id) { VelocityTracker() }
+    val velocity = remember(task.id) { LazyVelocityTracker() }
+    val rawVelocity = remember(task.id) { LazyVelocityTracker() }
     var killDistance by remember(task.id) { mutableFloatStateOf(0f) }
     var tracking by remember(task.id) { mutableStateOf(false) }
     val paging = if (iosCard) remember(layout) { iosDeckPagingSpring(layout.width / layout.unit) } else null
     val interaction = remember(task.id) { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
+    val pressScale by rememberLazyFloat(
         targetValue = if (!iosCard && pressed && interactive && !leaving) .95f else 1f,
         animationSpec = spring(.86f, 385f / (durationScale * durationScale)),
-        label = "Task press",
     )
     DisposableEffect(lifts, task.id) {
         onDispose {
@@ -1194,23 +1194,20 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
         }
     }
     val highlighted = iosCard && (pressed || tracking)
-    val titleVisibility = if (iosCard) animateFloatAsState(
+    val titleVisibility = if (iosCard) rememberLazyFloat(
         if ((tracking && displacement < 0f) || leaving) 0f else 1f,
         spring(1f, IOS_DECK_KILL_STIFFNESS),
-        label = "Card title visibility",
-    ) else animateFloatAsState(
+    ) else rememberLazyFloat(
         if ((tracking && (if (verticalGrid) abs(displacement) > 0f else displacement < 0f)) || leaving) 0f else 1f,
         tween((150 * durationScale).roundToInt()),
-        label = "Miuix card header visibility",
     )
-    val touchScale = if (iosCard) animateFloatAsState(
+    val touchScale = if (iosCard) rememberLazyFloat(
         targetValue = when {
             !highlighted -> 1f
             layout.iosGrid -> IOS_GRID_TOUCH_SCALE
             else -> IOS_DECK_TOUCHED_SCALE
         },
         animationSpec = spring(IOS_DECK_TOUCH_DAMPING, IOS_DECK_TOUCH_STIFFNESS),
-        label = "IosCardTouchScale",
     ) else null
     val cardLayer = if (touchScale != null) card.graphicsLayer {
         scaleX = touchScale.value
@@ -1275,20 +1272,25 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, false).then(fade),
             )
-            AnimatedVisibility(
-                visible = locked,
-                enter = fadeIn(tween((160 * durationScale).roundToInt())) + scaleIn(
-                    initialScale = .6f,
-                    animationSpec = spring(.8f, 450f / (durationScale * durationScale)),
-                ),
-                exit = fadeOut(tween((120 * durationScale).roundToInt())) + scaleOut(targetScale = .6f),
-            ) {
-                Icon(MiuixIcons.Symbol.Lock.toImageVector(), null, Modifier.size(14.dp).then(fade), tint = Color.White)
+            val hadLock = remember(task.id) { mutableStateOf(locked) }
+            if (locked || hadLock.value) {
+                val lockState = remember(task.id) { MutableTransitionState(hadLock.value) }
+                lockState.targetState = locked
+                hadLock.value = true
+                AnimatedVisibility(
+                    visibleState = lockState,
+                    enter = fadeIn(tween((160 * durationScale).roundToInt())) + scaleIn(
+                        initialScale = .6f,
+                        animationSpec = spring(.8f, 450f / (durationScale * durationScale)),
+                    ),
+                    exit = fadeOut(tween((120 * durationScale).roundToInt())) + scaleOut(targetScale = .6f),
+                ) {
+                    Icon(MiuixIcons.Symbol.Lock.toImageVector(), null, Modifier.size(14.dp).then(fade), tint = Color.White)
+                }
             }
         }
         val shadow = if (iosCard) {
-            val cardShape = WindowCorners(corners.radius).shape()
-            Modifier.dropShadow(cardShape) {
+            Modifier.dropShadow(corners.shape(LocalDensity.current)) {
                 val grid = layout.iosGrid
                 radius = when {
                     highlighted -> IOS_DECK_TOUCHED_SHADOW_RADIUS_DP
@@ -1448,23 +1450,56 @@ internal class RecentMemory(val free: Float, val total: Float, val extra: Float)
     val percent = (usedMiB * 100f / ((total + extra) * 1024f).coerceAtLeast(1f)).toInt().coerceIn(0, 100)
 }
 
+private object RecentMemoryApi {
+    private val hardware by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { Class.forName("miui.util.HardwareInfo") }.getOrNull()
+    }
+    private val totalPhysical by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { hardware?.getMethod("getTotalPhysicalMemory") }.getOrNull()
+    }
+    private val freeMemory by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { hardware?.getMethod("getFreeMemory") }.getOrNull()
+    }
+    private val extendedExtraSize by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { hardware?.getMethod("getExtendedMemoryExtraSize") }.getOrNull()
+    }
+    private val extendedExtraFree by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { hardware?.getMethod("getExtendedMemoryExtraFree") }.getOrNull()
+    }
+    private val systemPropGet by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java) }.getOrNull()
+    }
+
+    fun totalPhysical(): Long? = runCatching { (totalPhysical?.invoke(null) as? Number)?.toLong() }.getOrNull()?.takeIf { it > 0 }
+    fun freeMemory(): Long? = runCatching { (freeMemory?.invoke(null) as? Number)?.toLong() }.getOrNull()?.takeIf { it > 0 }
+    fun extendedExtraSize(): Long? = runCatching { (extendedExtraSize?.invoke(null) as? Number)?.toLong() }.getOrNull()?.takeIf { it > 0 }
+    fun extendedExtraFree(): Long? = runCatching { (extendedExtraFree?.invoke(null) as? Number)?.toLong() }.getOrNull()?.takeIf { it > 0 }
+    fun prop(key: String): String? = runCatching { systemPropGet?.invoke(null, key) as? String }.getOrNull()
+}
+
+private class LazyVelocityTracker {
+    private var tracker: VelocityTracker? = null
+    fun resetTracking() { tracker?.resetTracking() }
+    fun addPosition(timeMillis: Long, position: Offset) {
+        (tracker ?: VelocityTracker().also { tracker = it }).addPosition(timeMillis, position)
+    }
+    fun calculateVelocity(): androidx.compose.ui.unit.Velocity =
+        tracker?.calculateVelocity() ?: androidx.compose.ui.unit.Velocity.Zero
+}
+
 internal fun Context.recentMemory(): RecentMemory {
     val gib = 1_073_741_824f
     val fallback by lazy { ActivityManager.MemoryInfo().also { getSystemService<ActivityManager>()!!.getMemoryInfo(it) } }
-    val hardware = runCatching { Class.forName("miui.util.HardwareInfo") }.getOrNull()
-    fun bytes(method: String) = runCatching { (hardware?.getMethod(method)?.invoke(null) as? Number)?.toLong() }
-        .getOrNull()?.takeIf { it > 0 }
-    val physical = bytes("getTotalPhysicalMemory") ?: fallback.totalMem
-    val free = bytes("getFreeMemory") ?: fallback.availMem
+    val physical = RecentMemoryApi.totalPhysical() ?: fallback.totalMem
+    val free = RecentMemoryApi.freeMemory() ?: fallback.availMem
     val extended = Settings.Global.getInt(contentResolver, "isExternalRamOn", 0) == 1
     val extra = if (extended) {
-        bytes("getExtendedMemoryExtraSize")?.let { it / gib } ?: runCatching {
-            val value = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
-                .invoke(null, "persist.miui.extm.bdsize") as String
+        RecentMemoryApi.extendedExtraSize()?.let { it / gib } ?: runCatching {
+            val value = requireNotNull(RecentMemoryApi.prop("persist.miui.extm.bdsize"))
             value.toFloat() / 1024f
         }.getOrDefault(0f)
     } else 0f
-    val extraFree = if (extended) bytes("getExtendedMemoryExtraFree") ?: 0L else 0L
+    val extraFree = if (extended) RecentMemoryApi.extendedExtraFree() ?: 0L else 0L
     return RecentMemory((free + extraFree) / gib, physical / gib, extra)
 }
 
@@ -1498,6 +1533,22 @@ private fun TaskHeaderIcon(task: RecentTask, depth: () -> Float, size: Dp, iosDe
 // ClipRSuperellipse samples one corner for the whole deck. A full path clip
 // otherwise requires new screen-sized masks as each card is scaled and moved.
 internal class TaskCorners(val radius: Float, val upright: Boolean = false) {
+    private var cachedDensity = Float.NaN
+    private var cachedShape: com.kyant.shapes.UnevenRoundedRectangle? = null
+
+    fun shape(density: androidx.compose.ui.unit.Density): com.kyant.shapes.UnevenRoundedRectangle {
+        val current = cachedShape
+        if (current != null && cachedDensity == density.density) return current
+        val dp = with(density) { radius.toDp() }
+        return com.kyant.shapes.UnevenRoundedRectangle(
+            dp, dp, dp, dp,
+            style = com.kyant.shapes.RoundedCornerStyle.Continuous,
+        ).also {
+            cachedDensity = density.density
+            cachedShape = it
+        }
+    }
+
     val mask: BitmapShader by lazy(LazyThreadSafetyMode.NONE) {
         val side = (radius * 2).roundToInt().coerceAtLeast(1) + 1
         val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ALPHA_8)
@@ -1617,7 +1668,7 @@ internal fun TaskImage(task: RecentTask, frame: TaskPreview?, blurred: Boolean, 
         LocalWorkspaceMaterial.current.enabled -> remember { Modifier.iosFreeformBackdrop() }
         else -> Modifier.background(background)
     }
-    Box(surface.clip(WindowCorners(corners.radius).shape()).drawWithContent {
+    Box(surface.clip(corners.shape(LocalDensity.current)).drawWithContent {
         drawContent()
         val amount = dim()
         if (amount > 0f) drawRect(Color.Black.copy(alpha = amount))

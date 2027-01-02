@@ -77,20 +77,32 @@ data class RecentTask(
     fun blurred(packages: Set<String>) = packageName in packages || panes.any { it.task.packageName in packages }
 }
 
+private val miuiMultiWindowUtilsClass by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    runCatching { Class.forName("android.util.MiuiMultiWindowUtils") }.getOrNull()
+}
+private val packageSupportFreeformMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    runCatching {
+        miuiMultiWindowUtilsClass?.getMethod("packageSupportFreeform", Context::class.java, String::class.java)
+    }.getOrNull()
+}
+private val getFreeformRectMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    runCatching { miuiMultiWindowUtilsClass?.getMethod("getFreeformRect", Context::class.java) }.getOrNull()
+}
+private val setLaunchWindowingModeMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    runCatching { ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Integer.TYPE) }.getOrNull()
+}
+
 internal fun supportsFreeform(context: Context, pkg: String): Boolean {
     if (com.miui.home.BuildConfig.FLAVOR != "system") return false
     return runCatching {
-        Class.forName("android.util.MiuiMultiWindowUtils")
-            .getMethod("packageSupportFreeform", Context::class.java, String::class.java)
-            .invoke(null, context, pkg) == true
+        requireNotNull(packageSupportFreeformMethod).invoke(null, context, pkg) == true
     }.getOrDefault(context.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT))
 }
 
 internal fun freeformOptions(context: Context): ActivityOptions {
     val options = ActivityOptions.makeBasic()
-    ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Integer.TYPE).invoke(options, 5)
-    options.launchBounds = Class.forName("android.util.MiuiMultiWindowUtils")
-        .getMethod("getFreeformRect", Context::class.java).invoke(null, context) as Rect
+    requireNotNull(setLaunchWindowingModeMethod).invoke(options, 5)
+    options.launchBounds = requireNotNull(getFreeformRectMethod).invoke(null, context) as Rect
     return options
 }
 
@@ -258,12 +270,54 @@ class TaskRepository(private val context: Context) {
     private val snapshotRotation by lazy {
         runCatching { Class.forName("android.window.TaskSnapshot").getMethod("getRotation") }.getOrNull()
     }
+    private val snapshotHasProtected by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { Class.forName("android.window.TaskSnapshot").getMethod("hasProtectedContent") }.getOrNull()
+    }
+    private val snapshotWrapToBitmap by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { Class.forName("android.window.TaskSnapshot").getMethod("wrapToBitmap") }.getOrNull()
+    }
+    private val snapshotCloseBuffer by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { Class.forName("android.window.TaskSnapshot").getMethod("closeBuffer") }.getOrNull()
+    }
+    private val snapshotGetColorSpace by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { Class.forName("android.window.TaskSnapshot").getMethod("getColorSpace") }.getOrNull()
+    }
+    private val snapshotGetHardwareBuffer by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { Class.forName("android.window.TaskSnapshot").getMethod("getHardwareBuffer") }.getOrNull()
+    }
+    private val taskSnapshotManagerClass by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { Class.forName("android.window.TaskSnapshotManager") }.getOrNull()
+    }
+    private val taskSnapshotManagerGetInstance by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { taskSnapshotManagerClass?.getMethod("getInstance") }.getOrNull()
+    }
+    private val taskSnapshotManagerTake by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { taskSnapshotManagerClass?.getMethod("takeTaskSnapshot", Integer.TYPE, java.lang.Boolean.TYPE) }.getOrNull()
+    }
+    private val taskSnapshotManagerGet by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { taskSnapshotManagerClass?.getMethod("getTaskSnapshot", Integer.TYPE, Integer.TYPE) }.getOrNull()
+    }
+    private val serviceTakeTaskSnapshot by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { service?.javaClass?.getMethod("takeTaskSnapshot", Integer.TYPE, java.lang.Boolean.TYPE) }.getOrNull()
+    }
+    private val serviceGetTaskSnapshot by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { service?.javaClass?.methods?.firstOrNull { it.name == "getTaskSnapshot" } }.getOrNull()
+    }
+    private val startActivityFromRecentsMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { service?.javaClass?.getMethod("startActivityFromRecents", Integer.TYPE, Bundle::class.java) }.getOrNull()
+    }
+    private val removeTaskMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { service?.javaClass?.getMethod("removeTask", Integer.TYPE) }.getOrNull()
+    }
+    private val getLockedApplicationMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching { processManager?.getMethod("getLockedApplication", Integer.TYPE) }.getOrNull()
+    }
     private val reader = Dispatchers.IO.limitedParallelism(2)
 
     private fun systemLocks(user: Int): Set<String> {
-        val service = processManager ?: return emptySet()
+        val method = getLockedApplicationMethod ?: return emptySet()
         return runCatching {
-            val locked = service.getMethod("getLockedApplication", Integer.TYPE).invoke(null, user) as? List<*>
+            val locked = method.invoke(null, user) as? List<*>
             locked.orEmpty().filterIsInstance<String>().toSet()
         }.getOrDefault(emptySet())
     }
@@ -325,8 +379,8 @@ class TaskRepository(private val context: Context) {
             val labelSource = if (pkg == "com.android.settings" || pkg == "com.miui.securitycenter") {
                 top?.takeIf { it.packageName == pkg } ?: component
             } else base.component?.takeIf { it.packageName == pkg } ?: component
-            val exact = catalog.entries.firstOrNull { it.userId == user && it.key.component == labelSource }
-            val app = exact ?: catalog.entries.firstOrNull { it.packageName == pkg && it.userId == user }
+            val exact = catalog.findByComponentUser(labelSource, user)
+            val app = exact ?: catalog.findByPackageUser(pkg, user)
             val handle = UserHandle.getUserHandleForUid(user * 100000)
             val info = if (app == null) try {
                 launcher?.getApplicationInfo(pkg, 0, handle)
@@ -424,38 +478,35 @@ class TaskRepository(private val context: Context) {
         runCatching {
             // A visible small window may still have its previous fullscreen snapshot.
             // Capture once per visit without replacing the system cache for that task.
-            fun capture(target: Any): Any? {
-                if (!captureRunning && task.windowingMode != 5) return null
-                return runCatching {
-                    target.javaClass.getMethod("takeTaskSnapshot", Integer.TYPE, java.lang.Boolean.TYPE)
-                        .invoke(target, id, captureRunning)
-                }.getOrNull()
-            }
             val snapshot = if (Build.VERSION.SDK_INT >= 37) {
-                val type = Class.forName("android.window.TaskSnapshotManager")
-                val instance = type.getMethod("getInstance").invoke(null) ?: return@withContext null
+                val instance = taskSnapshotManagerGetInstance?.invoke(null) ?: return@withContext null
                 // The running app has no background snapshot yet. Let WM capture
                 // its task before the Shell animation relinquishes the leash.
-                capture(instance) ?: type.getMethod("getTaskSnapshot", Integer.TYPE, Integer.TYPE).invoke(instance, id, 3)
+                val live = if (captureRunning || task.windowingMode == 5) {
+                    runCatching { taskSnapshotManagerTake?.invoke(instance, id, captureRunning) }.getOrNull()
+                } else null
+                live ?: taskSnapshotManagerGet?.invoke(instance, id, 3)
             } else {
                 val target = service ?: return@withContext null
-                val method = target.javaClass.methods.firstOrNull { it.name == "getTaskSnapshot" }
-                    ?: return@withContext null
-                capture(target) ?: if (method.parameterCount == 3) method.invoke(target, id, false, false)
+                val method = serviceGetTaskSnapshot ?: return@withContext null
+                val live = if (captureRunning || task.windowingMode == 5) {
+                    runCatching { serviceTakeTaskSnapshot?.invoke(target, id, captureRunning) }.getOrNull()
+                } else null
+                live ?: if (method.parameterCount == 3) method.invoke(target, id, false, false)
                 else method.invoke(target, id, false)
             } ?: return@withContext null
             val mode = runCatching { snapshotMode?.invoke(snapshot) as? Int }.getOrNull()
             val rotation = runCatching { snapshotRotation?.invoke(snapshot) as? Int }.getOrNull()
             val bitmap = if (Build.VERSION.SDK_INT >= 37) {
                 try {
-                    if (snapshot.javaClass.getMethod("hasProtectedContent").invoke(snapshot) == true) null
-                    else snapshot.javaClass.getMethod("wrapToBitmap").invoke(snapshot) as? Bitmap
+                    if (snapshotHasProtected?.invoke(snapshot) == true) null
+                    else snapshotWrapToBitmap?.invoke(snapshot) as? Bitmap
                 } finally {
-                    snapshot.javaClass.getMethod("closeBuffer").invoke(snapshot)
+                    snapshotCloseBuffer?.invoke(snapshot)
                 }
             } else {
-                val space = snapshot.javaClass.getMethod("getColorSpace").invoke(snapshot) as? ColorSpace
-                val buffer = snapshot.javaClass.getMethod("getHardwareBuffer").invoke(snapshot) as? HardwareBuffer
+                val space = snapshotGetColorSpace?.invoke(snapshot) as? ColorSpace
+                val buffer = snapshotGetHardwareBuffer?.invoke(snapshot) as? HardwareBuffer
                     ?: return@withContext null
                 buffer.use { Bitmap.wrapHardwareBuffer(it, space) }
             }
@@ -530,9 +581,9 @@ class TaskRepository(private val context: Context) {
             if (privileged) context.home.mirror.notifyRecent(task.id, options)
             val result = runCatching {
                 val target = service
-                if (target != null && privileged) {
-                    val status = target.javaClass.getMethod("startActivityFromRecents", Integer.TYPE, Bundle::class.java)
-                        .invoke(target, task.id, options) as Int
+                val method = startActivityFromRecentsMethod
+                if (target != null && method != null && privileged) {
+                    val status = method.invoke(target, task.id, options) as Int
                     return@runCatching status >= 0
                 }
                 manager.moveTaskToFront(task.id, 0)
@@ -606,10 +657,11 @@ class TaskRepository(private val context: Context) {
 
     private fun removeTask(task: RecentTask): Boolean {
         val canRemove = context.checkSelfPermission("android.permission.REMOVE_TASKS") == PackageManager.PERMISSION_GRANTED
-        return if (canRemove && service != null) {
+        val target = service
+        val method = removeTaskMethod
+        return if (canRemove && target != null && method != null) {
             runCatching {
-                val target = requireNotNull(service)
-                target.javaClass.getMethod("removeTask", Integer.TYPE).invoke(target, task.id) as Boolean
+                method.invoke(target, task.id) as Boolean
             }.onFailure { Log.w("HomeOverview", "Window manager could not remove the task", it) }.getOrDefault(false)
         } else false
     }

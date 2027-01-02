@@ -205,8 +205,7 @@ class HomeTransitions(private val app: HomeApplication) {
     private fun remoteOptions(endpoint: Endpoint): ActivityOptions? {
         return runCatching {
             val transition = remote(endpoint)
-            ActivityOptions::class.java.getMethod("makeRemoteTransition", transition.javaClass)
-                .invoke(null, transition) as ActivityOptions
+            requireNotNull(makeRemoteTransitionMethod).invoke(null, transition) as ActivityOptions
         }.onSuccess {
             endpoint.launch?.takeUnless { it.fromTask }?.let { it.requested(handler) }
         }.onFailure { Log.w(TAG, "App transition not available", it) }.getOrNull()
@@ -286,11 +285,8 @@ class HomeTransitions(private val app: HomeApplication) {
     }
 
     private fun remote(endpoint: Endpoint): Parcelable {
-        val stub = Class.forName("android.window.IRemoteTransition\$Stub")
-        val binder = stub.getMethod("asInterface", IBinder::class.java).invoke(null, endpoint)
-        val type = Class.forName("android.window.RemoteTransition")
-        val remote = type.getConstructor(Class.forName(REMOTE), String::class.java)
-            .newInstance(binder, "MiuiHome") as Parcelable
+        val binder = requireNotNull(remoteStubAsInterface).invoke(null, endpoint)
+        val remote = requireNotNull(remoteTransitionCtor).newInstance(binder, "MiuiHome") as Parcelable
         val swipe = gestures
         if (Build.VERSION.SDK_INT >= 37 && swipe != null && endpoint.handoff == null) {
             // HyperOS can keep a launch under one recents controller through a
@@ -298,11 +294,9 @@ class HomeTransitions(private val app: HomeApplication) {
             val launch = endpoint.launch
             val token = SystemClock.elapsedRealtimeNanos()
             runCatching {
-                type.getMethod("setExitToHome", Boolean::class.javaPrimitiveType)
-                    .invoke(remote, launch == null && !endpoint.isIslandOpen)
-                type.getMethod("setHyperToken", Long::class.javaPrimitiveType).invoke(remote, token)
-                type.getMethod("setRecentRunner", IBinder::class.java)
-                    .invoke(remote, swipe.remoteRunner(launch, token, endpoint.isIslandOpen))
+                requireNotNull(remoteSetExitToHome).invoke(remote, launch == null && !endpoint.isIslandOpen)
+                requireNotNull(remoteSetHyperToken).invoke(remote, token)
+                requireNotNull(remoteSetRecentRunner).invoke(remote, swipe.remoteRunner(launch, token, endpoint.isIslandOpen))
                 if (launch != null) {
                     launches[token] = launch
                     handler.postDelayed({ launches.remove(token) }, 2000L)
@@ -368,11 +362,6 @@ class HomeTransitions(private val app: HomeApplication) {
         val isIslandOpen: Boolean = false,
     ) : Binder() {
         val launch = source?.let { LaunchSource(it, fromTask, widget) }
-        private val methods = Class.forName("android.window.IRemoteTransition\$Stub")
-            .getMethod("getDefaultTransactionName", Integer.TYPE)
-        @Suppress("UNCHECKED_CAST")
-        private val creator = Class.forName("android.window.TransitionInfo")
-            .getField("CREATOR").get(null) as Parcelable.Creator<Parcelable>
 
         init {
             attachInterface(null, REMOTE)
@@ -381,14 +370,14 @@ class HomeTransitions(private val app: HomeApplication) {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             if (code !in FIRST_CALL_TRANSACTION..LAST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
             data.enforceInterface(REMOTE)
-            val method = methods.invoke(null, code) as? String ?: return false
+            val method = remoteStubMethodName?.invoke(null, code) as? String ?: return false
             val token = data.readStrongBinder() ?: return false
             if (method == "onTransitionConsumed") {
                 handler.post { active[token]?.finish() }
                 return true
             }
-            if (method !in setOf("startAnimation", "mergeAnimation", "takeOverAnimation")) return false
-            val info = data.readTypedObject(creator) ?: return false
+            if (method != "startAnimation" && method != "mergeAnimation" && method != "takeOverAnimation") return false
+            val info = transitionInfoCreator?.let { data.readTypedObject(it) } ?: return false
             val transaction = data.readTypedObject(SurfaceControl.Transaction.CREATOR) ?: SurfaceControl.Transaction()
             val mergedInto = if (method == "mergeAnimation") data.readStrongBinder() else null
             val callback = data.readStrongBinder()
@@ -420,22 +409,20 @@ class HomeTransitions(private val app: HomeApplication) {
     }
 
     private fun release(info: Parcelable) {
-        runCatching { info.javaClass.getMethod("releaseAllSurfaces").invoke(info) }
+        runCatching { transitionInfoReleaseAllSurfaces?.invoke(info) }
             .onFailure { Log.d(TAG, "Transition surfaces already released") }
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun readTakeover(data: Parcel): List<WindowSample?> {
-        val type = Class.forName("android.window.WindowAnimationState")
-        val creator = type.getField("CREATOR").get(null) as Parcelable.Creator<Parcelable>
-        return data.createTypedArray(creator).orEmpty().map { state ->
+        val api = windowAnimationStateApi ?: return emptyList()
+        return data.createTypedArray(api.creator).orEmpty().map { state ->
             if (state == null) return@map null
-            val bounds = type.getField("bounds").get(state) as? RectF ?: return@map null
+            val bounds = api.bounds.get(state) as? RectF ?: return@map null
             if (bounds.isEmpty) return@map null
-            val velocity = type.getField("velocityPxPerMs").get(state) as? PointF
+            val velocity = api.velocity.get(state) as? PointF
             val corners = WindowCorners(
-                type.getField("topLeftRadius").getFloat(state), type.getField("topRightRadius").getFloat(state),
-                type.getField("bottomRightRadius").getFloat(state), type.getField("bottomLeftRadius").getFloat(state),
+                api.topLeft.getFloat(state), api.topRight.getFloat(state),
+                api.bottomRight.getFloat(state), api.bottomLeft.getFloat(state),
             )
             WindowSample(WindowPose.frame(bounds, corners, 1f), 1f,
                 WindowPose.ZERO.copy(x = (velocity?.x ?: 0f) * 1000f, y = (velocity?.y ?: 0f) * 1000f))
@@ -460,24 +447,26 @@ class HomeTransitions(private val app: HomeApplication) {
     private fun targets(
         info: Parcelable, wallpapers: MutableList<SurfaceControl>, divider: DividerBackground,
     ): List<Target> {
-        val changes = info.javaClass.getMethod("getChanges").invoke(info) as List<*>
+        val changes = requireNotNull(transitionInfoGetChanges).invoke(info) as List<*>
         return changes.mapIndexedNotNull { index, change ->
-            val type = change?.javaClass ?: return@mapIndexedNotNull null
-            val surface = type.getMethod("getLeash").invoke(change) as? SurfaceControl ?: return@mapIndexedNotNull null
+            val entry = change ?: return@mapIndexedNotNull null
+            val api = changeApiFor(entry.javaClass)
+            val surface = api.getLeash.invoke(entry) as? SurfaceControl ?: return@mapIndexedNotNull null
             if (!surface.isValid) return@mapIndexedNotNull null
-            val flags = type.getMethod("getFlags").invoke(change) as Int
-            val task = type.getMethod("getTaskInfo").invoke(change) as? ActivityManager.RunningTaskInfo
+            val flags = api.getFlags.invoke(entry) as Int
+            val task = api.getTaskInfo.invoke(entry) as? ActivityManager.RunningTaskInfo
             if (task == null) {
-                if (isDividerBackground(change, flags)) divider.add(surface)
+                if (isDividerBackground(entry, flags)) divider.add(surface)
                 else if (flags and wallpaperFlag != 0) wallpapers += surface
                 return@mapIndexedNotNull null
             }
-            if (type.getMethod("getParent").invoke(change) != null) return@mapIndexedNotNull null
-            val mode = type.getMethod("getMode").invoke(change) as Int
-            val bounds = if (mode == 1 || mode == 3) "getEndAbsBounds" else "getStartAbsBounds"
-            val rotation = if (mode == 1 || mode == 3) "getEndRotation" else "getStartRotation"
-            val turn = runCatching { type.getMethod(rotation).invoke(change) as Int }.getOrDefault(-1)
-            Target(surface, task, mode, type.getMethod(bounds).invoke(change) as Rect, index, turn)
+            if (api.getParent.invoke(entry) != null) return@mapIndexedNotNull null
+            val mode = api.getMode.invoke(entry) as Int
+            val incoming = mode == 1 || mode == 3
+            val turnMethod = if (incoming) api.getEndRotation else api.getStartRotation
+            val turn = runCatching { turnMethod?.invoke(entry) as? Int }.getOrNull() ?: -1
+            val bounds = (if (incoming) api.getEndAbsBounds else api.getStartAbsBounds).invoke(entry) as Rect
+            Target(surface, task, mode, bounds, index, turn)
         }
     }
 
@@ -525,7 +514,7 @@ class HomeTransitions(private val app: HomeApplication) {
                 val destination = window.bounds
                 val pkg = window.pkg
                 if (!opening) statusTarget = app.systemUi.beginReturn(pkg, destination)
-                val user = runCatching { window.task.javaClass.getField("userId").getInt(window.task) }.getOrDefault(0)
+                val user = runCatching { taskUserIdField?.getInt(window.task) }.getOrNull() ?: 0
                 val anchor = iconTarget(window.task.taskId, pkg, user,
                     window.task.baseIntent.component ?: window.task.baseActivity, launch)
                 val icon = source ?: statusTarget?.bounds ?: anchor?.bounds
@@ -698,11 +687,8 @@ class HomeTransitions(private val app: HomeApplication) {
             handler.removeCallbacks(timeout)
             active.remove(token, this)
             try {
-                val stub = Class.forName("android.window.IRemoteTransitionFinishedCallback\$Stub")
-                val listener = stub.getMethod("asInterface", IBinder::class.java).invoke(null, callback)
-                Class.forName("android.window.IRemoteTransitionFinishedCallback").getMethod("onTransitionFinished",
-                    Class.forName("android.window.WindowContainerTransaction"), SurfaceControl.Transaction::class.java)
-                    .invoke(listener, null, transaction)
+                val listener = requireNotNull(finishedCallbackAsInterface).invoke(null, callback)
+                requireNotNull(finishedCallbackOnFinished).invoke(listener, null, transaction)
             } catch (error: Exception) {
                 Log.w(TAG, "Transition callback unavailable", error)
                 runCatching { transaction?.apply() }.onFailure { Log.d(TAG, "Transaction already closed") }
@@ -716,11 +702,115 @@ class HomeTransitions(private val app: HomeApplication) {
         }
     }
 
+    private class ChangeApi(type: Class<*>) {
+        val getLeash = type.getMethod("getLeash")
+        val getFlags = type.getMethod("getFlags")
+        val getTaskInfo = type.getMethod("getTaskInfo")
+        val getParent = type.getMethod("getParent")
+        val getMode = type.getMethod("getMode")
+        val getEndAbsBounds = type.getMethod("getEndAbsBounds")
+        val getStartAbsBounds = type.getMethod("getStartAbsBounds")
+        val getEndRotation = runCatching { type.getMethod("getEndRotation") }.getOrNull()
+        val getStartRotation = runCatching { type.getMethod("getStartRotation") }.getOrNull()
+    }
+
+    private class WindowAnimationStateApi(type: Class<*>) {
+        @Suppress("UNCHECKED_CAST")
+        val creator = type.getField("CREATOR").get(null) as Parcelable.Creator<Parcelable>
+        val bounds = type.getField("bounds")
+        val velocity = type.getField("velocityPxPerMs")
+        val topLeft = type.getField("topLeftRadius")
+        val topRight = type.getField("topRightRadius")
+        val bottomRight = type.getField("bottomRightRadius")
+        val bottomLeft = type.getField("bottomLeftRadius")
+    }
+
     private companion object {
         const val TAG = "HomeTransitions"
         const val REMOTE = "android.window.IRemoteTransition"
         const val REGISTER = 2
         const val UNREGISTER = 3
         const val FLAG_IS_ELEMENT = Int.MIN_VALUE
+
+        private val remoteTransitionClass by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { Class.forName("android.window.RemoteTransition") }.getOrNull()
+        }
+        private val makeRemoteTransitionMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching {
+                val type = requireNotNull(remoteTransitionClass)
+                ActivityOptions::class.java.getMethod("makeRemoteTransition", type)
+            }.getOrNull()
+        }
+        private val remoteStubClass by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { Class.forName("android.window.IRemoteTransition\$Stub") }.getOrNull()
+        }
+        private val remoteStubAsInterface by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { remoteStubClass?.getMethod("asInterface", IBinder::class.java) }.getOrNull()
+        }
+        private val remoteStubMethodName by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { remoteStubClass?.getMethod("getDefaultTransactionName", Integer.TYPE) }.getOrNull()
+        }
+        private val remoteTransitionCtor by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching {
+                remoteTransitionClass?.getConstructor(Class.forName(REMOTE), String::class.java)
+            }.getOrNull()
+        }
+        private val remoteSetExitToHome by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { remoteTransitionClass?.getMethod("setExitToHome", Boolean::class.javaPrimitiveType) }.getOrNull()
+        }
+        private val remoteSetHyperToken by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { remoteTransitionClass?.getMethod("setHyperToken", Long::class.javaPrimitiveType) }.getOrNull()
+        }
+        private val remoteSetRecentRunner by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { remoteTransitionClass?.getMethod("setRecentRunner", IBinder::class.java) }.getOrNull()
+        }
+        private val transitionInfoClass by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { Class.forName("android.window.TransitionInfo") }.getOrNull()
+        }
+        @Suppress("UNCHECKED_CAST")
+        private val transitionInfoCreator by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching {
+                transitionInfoClass?.getField("CREATOR")?.get(null) as? Parcelable.Creator<Parcelable>
+            }.getOrNull()
+        }
+        private val transitionInfoGetChanges by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { transitionInfoClass?.getMethod("getChanges") }.getOrNull()
+        }
+        private val transitionInfoReleaseAllSurfaces by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { transitionInfoClass?.getMethod("releaseAllSurfaces") }.getOrNull()
+        }
+        private val windowAnimationStateApi by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { WindowAnimationStateApi(Class.forName("android.window.WindowAnimationState")) }.getOrNull()
+        }
+        private val taskUserIdField by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching { android.app.TaskInfo::class.java.getField("userId") }.getOrNull()
+        }
+        private val finishedCallbackAsInterface by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching {
+                Class.forName("android.window.IRemoteTransitionFinishedCallback\$Stub")
+                    .getMethod("asInterface", IBinder::class.java)
+            }.getOrNull()
+        }
+        private val finishedCallbackOnFinished by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            runCatching {
+                Class.forName("android.window.IRemoteTransitionFinishedCallback").getMethod(
+                    "onTransitionFinished",
+                    Class.forName("android.window.WindowContainerTransaction"),
+                    SurfaceControl.Transaction::class.java,
+                )
+            }.getOrNull()
+        }
+        @Volatile
+        private var cachedChangeClass: Class<*>? = null
+        @Volatile
+        private var cachedChangeApi: ChangeApi? = null
+
+        private fun changeApiFor(type: Class<*>): ChangeApi {
+            if (cachedChangeClass === type) cachedChangeApi?.let { return it }
+            return ChangeApi(type).also {
+                cachedChangeApi = it
+                cachedChangeClass = type
+            }
+        }
     }
 }
