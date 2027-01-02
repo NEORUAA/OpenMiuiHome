@@ -147,6 +147,10 @@ class HomeApplication : Application() {
     @Volatile internal var userPresent: java.lang.ref.WeakReference<com.miui.home.launcher.UserPresentAnimation>? = null
     val visible = MutableStateFlow(false)
     var resumed = false
+    var launcherFocused = false
+    var overviewWindowFocused = false
+    var recentsResumed = false
+    val overviewFocused get() = launcherFocused || overviewWindowFocused || recentsResumed
     internal var gestureLesson: ((android.view.MotionEvent) -> Boolean)? = null
     @Volatile internal var intentBallReady: ((String) -> android.os.Bundle?)? = null
     val desktopFocused get() = (resumed || transitions.returning != null) && !transitions.launching

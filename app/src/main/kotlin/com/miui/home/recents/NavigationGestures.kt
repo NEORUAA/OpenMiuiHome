@@ -877,6 +877,19 @@ class NavigationGestures(
         return AppGestureOwners.owner(task, large, service.home.gestureOwners.value)
     }
 
+    @Suppress("DEPRECATION")
+    private fun isExternalAppForeground(): Boolean {
+        val task = runCatching { activity.getRunningTasks(1).firstOrNull() }.getOrNull() ?: return false
+        val top = task.topActivity
+        return isExternalAppTask(
+            topPackage = top?.packageName,
+            topClassName = top?.className,
+            homePackage = service.packageName,
+            activityType = task.taskActivityType(),
+            isHomeBase = task.baseIntent.hasCategory(Intent.CATEGORY_HOME),
+        )
+    }
+
     private val bottomGestureHeight get() = bottomGestureHeightPx(
         density = density,
         lineHidden = shortcuts.options.value.hidden,
@@ -1522,12 +1535,25 @@ class NavigationGestures(
                 }
             }
             val vertical = up > 12 * density && up > abs(dx)
+            val host = service.home.overviewMotion
+            val transitions = service.home.transitions
+            var externalApp = false
+            if (edge == Edge.BOTTOM && (vertical || dockGesture != null) && !trackingSwipe && deckSwipe == null &&
+                flags and 4L == 0L && (host.inline || service.home.overview.value || service.home.desktopFocused) &&
+                !service.home.overviewFocused && !swipe.active && !transitions.launching &&
+                transitions.pendingLaunch == null
+            ) {
+                externalApp = isExternalAppForeground()
+                if (externalApp && (host.inline || service.home.overview.value)) {
+                    Log.w(TAG, "Recovering stale overview state while external app is foreground")
+                    host.close(animateWallpaper = false)
+                    service.home.overview.value = false
+                }
+            }
             if (edge == Edge.BOTTOM && vertical && !trackingSwipe && deckSwipe == null && flags and 4L == 0L) {
-                val host = service.home.overviewMotion
                 // The deck remains composed behind an expanding task. Give the
                 // live window the first chance to reverse its launch.
-                val transitions = service.home.transitions
-                if (host.inline && !transitions.launching && transitions.pendingLaunch == null) {
+                if (host.inline && !externalApp && !transitions.launching && transitions.pendingLaunch == null) {
                     deckSwipe = host.beginDeckHome?.invoke(downX)
                 }
             }
@@ -1562,8 +1588,8 @@ class NavigationGestures(
                 trackingSwipe = true
                 sidebar.hide(back = false)
                 switcher.resetHistory()
-                val started = switcher.takeVertical(downX) || swipe.start(downX)
-                draggingHome = !started && service.home.desktopFocused && !service.home.overview.value
+                val started = switcher.takeVertical(downX) || swipe.start(downX, forceFromApp = externalApp)
+                draggingHome = !started && !externalApp && service.home.desktopFocused && !service.home.overview.value
             }
             if (edge == Edge.BOTTOM && trackingSwipe) {
                 // During HomeHold only the timer advances the tail. Keep all

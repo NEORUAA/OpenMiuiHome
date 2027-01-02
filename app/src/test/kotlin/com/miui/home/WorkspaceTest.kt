@@ -2142,4 +2142,68 @@ class WorkspaceTest {
             .arrange(invisible = setOf(ghost.id))
         assertEquals(listOf(1L), packed.screens)
     }
+
+    @Test
+    fun recentsTransitionStateMachineRecoversFromNonTaskMergesInterruptsAndStaleOverview() {
+        // Non-task merges while finishing must retry then force-finish instead of deadlocking Shell.
+        assertEquals(
+            com.miui.home.recents.NonTaskMergeAction.IGNORE,
+            com.miui.home.recents.nonTaskMergeAction(finishing = false, retries = 0),
+        )
+        assertEquals(
+            com.miui.home.recents.NonTaskMergeAction.RETRY_MERGE_FINISH,
+            com.miui.home.recents.nonTaskMergeAction(finishing = true, retries = 0),
+        )
+        assertEquals(
+            com.miui.home.recents.NonTaskMergeAction.RETRY_MERGE_FINISH,
+            com.miui.home.recents.nonTaskMergeAction(finishing = true, retries = 1),
+        )
+        assertEquals(
+            com.miui.home.recents.NonTaskMergeAction.FORCE_FINISH,
+            com.miui.home.recents.nonTaskMergeAction(finishing = true, retries = 2),
+        )
+
+        // Shell cancel back to app must close inline overview and must not fall back to showOverview.
+        val overviewGoal = com.miui.home.recents.SwipeUpTransition.Destination.OVERVIEW
+        val homeGoal = com.miui.home.recents.SwipeUpTransition.Destination.HOME
+        assertTrue(com.miui.home.recents.shouldCloseOverviewOnInterrupt(toHome = false, goal = overviewGoal, hadOverview = true))
+        assertTrue(com.miui.home.recents.shouldCloseOverviewOnInterrupt(toHome = true, goal = homeGoal, hadOverview = true))
+        assertFalse(com.miui.home.recents.shouldCloseOverviewOnInterrupt(toHome = true, goal = overviewGoal, hadOverview = true))
+        assertFalse(com.miui.home.recents.shouldCloseOverviewOnInterrupt(toHome = false, goal = overviewGoal, hadOverview = false))
+
+        assertFalse(
+            com.miui.home.recents.shouldFallbackOnInterrupt(
+                remote = false, wasFinishing = false, wasAttached = true, consumed = false, toHome = false, goal = overviewGoal,
+            ),
+        )
+        assertTrue(
+            com.miui.home.recents.shouldFallbackOnInterrupt(
+                remote = false, wasFinishing = false, wasAttached = false, consumed = false, toHome = false, goal = overviewGoal,
+            ),
+        )
+        assertTrue(
+            com.miui.home.recents.shouldFallbackOnInterrupt(
+                remote = false, wasFinishing = false, wasAttached = true, consumed = true, toHome = false, goal = overviewGoal,
+            ),
+        )
+        assertTrue(
+            com.miui.home.recents.shouldFallbackOnInterrupt(
+                remote = false, wasFinishing = false, wasAttached = true, consumed = false, toHome = true, goal = overviewGoal,
+            ),
+        )
+
+        // Inline overview must not be opened behind a focused external app when Launcher is transiently visible.
+        assertTrue(com.miui.home.recents.shouldUseInlineOverview(homeVisible = true, overviewFocused = true, externalAppForeground = false))
+        assertFalse(com.miui.home.recents.shouldUseInlineOverview(homeVisible = true, overviewFocused = false, externalAppForeground = true))
+        assertFalse(com.miui.home.recents.shouldUseInlineOverview(homeVisible = false, overviewFocused = false, externalAppForeground = false))
+
+        // External app detection distinguishes regular apps and home settings from Launcher/Recents/overlays.
+        val homePkg = "com.miui.home"
+        assertTrue(com.miui.home.recents.isExternalAppTask("com.miui.calculator", "com.miui.calculator.cal.CalculatorActivity", homePkg, 1, false))
+        assertTrue(com.miui.home.recents.isExternalAppTask(homePkg, "com.miui.home.settings.MiuiHomeSettingActivity", homePkg, 1, false))
+        assertFalse(com.miui.home.recents.isExternalAppTask(homePkg, "com.miui.home.launcher.Launcher", homePkg, 2, true))
+        assertFalse(com.miui.home.recents.isExternalAppTask(homePkg, "com.miui.home.recents.RecentsActivity", homePkg, 1, false))
+        assertFalse(com.miui.home.recents.isExternalAppTask("com.miui.personalassistant", "com.miui.personalassistant.Overlay", homePkg, 1, false))
+        assertFalse(com.miui.home.recents.isExternalAppTask("com.android.quicksearchbox", "com.android.quicksearchbox.SearchActivity", homePkg, 1, false))
+    }
 }

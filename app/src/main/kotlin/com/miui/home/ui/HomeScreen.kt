@@ -34,9 +34,11 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -1156,6 +1158,12 @@ private fun OverlayOverview(
         onDismissRequest = { overview.close() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        val home = LocalContext.current.home
+        val dialogFocused = LocalWindowInfo.current.isWindowFocused
+        DisposableEffect(home, dialogFocused) {
+            home.overviewWindowFocused = dialogFocused
+            onDispose { home.overviewWindowFocused = false }
+        }
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         val blurWindow = window?.takeIf { it.windowManager.isCrossWindowBlurEnabled }
         val radius = with(LocalDensity.current) { 64.dp.toPx() }

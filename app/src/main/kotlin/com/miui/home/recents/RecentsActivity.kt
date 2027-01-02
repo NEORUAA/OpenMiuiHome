@@ -191,13 +191,21 @@ class RecentsActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        home.recentsResumed = true
+        home.overview.value = true
         home.wallpaperMotion.animateTo(WallpaperMotion.OVERVIEW)
         generation++
     }
 
+    override fun onPause() {
+        home.recentsResumed = false
+        super.onPause()
+    }
+
     override fun onStop() {
+        home.recentsResumed = false
         home.recentsKeyboard.cancel()
-        home.overview.value = false
+        if (!home.overviewMotion.inline) home.overview.value = false
         super.onStop()
         if (!isChangingConfigurations) finish()
     }
