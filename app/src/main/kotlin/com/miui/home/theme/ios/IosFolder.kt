@@ -582,7 +582,8 @@ private fun IosFolderLayout.Content(
                                             }
                                             if (item != null) {
                                                 val blend = if (crossfade) Modifier.graphicsLayer { alpha = motion.plate } else Modifier
-                                                AppIcon(entry, iconDp, tap.then(blend), item, progress = downloads[entry?.packageName]?.percent)
+                                                AppIcon(entry, iconDp, tap.then(blend), item, progress = downloads[entry?.packageName]?.percent,
+                                                    retainFace = true)
                                                 if (badge > 0) IosNotificationBadge(badge, iconDp,
                                                     Modifier.graphicsLayer { alpha = motion.plate })
                                                 if (ui.editing && !closing) {

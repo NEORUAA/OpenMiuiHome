@@ -603,6 +603,10 @@ internal fun Modifier.iosSceneBlur(
             drawContent()
             return@onDrawWithContent
         }
+        if (px < 1f && alpha >= 0.996f && color == null) {
+            scale(outScale, outScale, center) { this@onDrawWithContent.drawContent() }
+            return@onDrawWithContent
+        }
         val divisor: Float
         val reduced: GraphicsLayer
         when {

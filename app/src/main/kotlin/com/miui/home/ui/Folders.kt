@@ -1,6 +1,6 @@
 package com.miui.home.ui
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -34,7 +35,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -321,7 +321,7 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
     val contentWidth = (layout.gridWidth / metrics.density).dp
     val ordered = folderPreview(folder, children, catalog)
     val scrolling = preview.size > columns * rows || rowHeight * rows > gridHeight
-    val gridAlpha by animateFloatAsState(if (zone.finishRename == null) 1f else .30f, label = "Renaming")
+    val gridAlpha = rememberLazyFloat(if (zone.finishRename == null) 1f else .30f, spring())
     val stationary by remember(zone) { derivedStateOf { zone.offset == 0f } }
     val closing = folder.id != ui.folderId
     val folding = closing || !motion.expanded
@@ -408,7 +408,7 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
                         else -> 1f
                     }
                 }.then(action), item, if (ui.editing && !metrics.ios) 0 else badge, downloads[entry?.packageName]?.percent,
-                    badgeAlpha = if (fadeBadge) ({ motion.artworkMix }) else null)
+                    badgeAlpha = if (fadeBadge) ({ motion.artworkMix }) else null, retainFace = true)
                 if (ui.editing && !closing) {
                     EditHandle(ui, item, Rect(0f, 0f, metrics.icon, metrics.icon), metrics)
                 }
@@ -439,11 +439,13 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
         }
     Box(Modifier.fillMaxSize().onPlaced { zone.surface = it }.then(input), contentAlignment = Alignment.Center) {
         if (source != null && slots != null && moving == null) {
-            val plate = Modifier.align(Alignment.TopStart).at(source, metrics).graphicsLayer {
+            val plate = Modifier.align(Alignment.TopStart).at(source, metrics).drawWithContent {
+                if (motion.plateAlpha > 0.001f) drawContent()
+            }.graphicsLayer {
                 val fraction = motion.plate
                 val zoneBounds = zone.bounds
                 alpha = motion.plateAlpha
-                if (!zoneBounds.isEmpty) {
+                if (alpha > 0.001f && !zoneBounds.isEmpty) {
                     val targetWidth = zoneBounds.width + 26.dp.toPx()
                     val targetHeight = zoneBounds.height + 64.dp.toPx()
                     scaleX = 1f + (targetWidth / source.width - 1f) * fraction
@@ -469,11 +471,13 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
         }
         val editable = ui.editing || state.simple
         val margin = if (editable) minOf(4.dp, inset) else 0.dp
+        val headerModifier = Modifier.fillMaxWidth().padding(horizontal = margin)
+            .height((layout.titleHeight / metrics.density).dp)
         Column(Modifier.align(Alignment.TopCenter).width(contentWidth)
             .offset { IntOffset(0, (layout.gridTop - header).roundToInt()) }) {
-            FolderHeader(ui, zone, title, editable, closing, inset - margin,
-                Modifier.fillMaxWidth().padding(horizontal = margin)
-                    .height((layout.titleHeight / metrics.density).dp).graphicsLayer {
+            if (editable || closing || motion.titleVisible) {
+                FolderHeader(ui, zone, title, editable, closing, inset - margin,
+                    headerModifier.graphicsLayer {
                         val amount = motion.titlePosition
                         val target = zone.bounds
                         val remaining = 1f - amount
@@ -486,6 +490,9 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
                         scaleY = scaleX
                         transformOrigin = TransformOrigin(0f, 1f)
                     })
+            } else {
+                Spacer(headerModifier)
+            }
             // MessageDecorationBox extends above the icon. Reserve that part
             // of the viewport while keeping the grid origin and scroll limits.
             val topInset = when {
@@ -494,7 +501,7 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
                 else -> (6f * unit / metrics.density).dp
             }
             Spacer(Modifier.height((((header - layout.titleHeight) / metrics.density).dp - topInset).coerceAtLeast(0.dp)))
-            val gridBounds = Modifier.fillMaxWidth().onGloballyPositioned(zone::placeGrid)
+            val gridBounds = Modifier.fillMaxWidth().onPlaced(zone::placeGrid)
             // Keep the same cells through the handoff. A second grid would
             // remount all the icons on the first frame of the closing spring.
             val firstRow by remember(zone) {
@@ -507,7 +514,7 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
             Box(Modifier.graphicsLayer {
                 // Keep the grid clipped as soon as a scroll takes over the opening flight.
                 clip = !folding || !closing && zone.offset > 0f || !traveling
-                alpha = gridAlpha
+                alpha = gridAlpha.value
             }.padding(top = topInset).then(gridBounds).height(gridHeight).then(scrollInput)) {
                 // The grid is unclipped during the flight. Transparent rows
                 // outside its viewport still receive clicks if composed here.
@@ -515,7 +522,9 @@ internal fun FolderSurface(ui: Interactions, folder: Item, state: HomeState, cat
                 val first = (if (inFlight) topRow else firstRow) * columns
                 val visibleRows = if (inFlight) rows else rows + 2
                 val last = minOf(preview.size, first + visibleRows * columns)
+                val deferExtra = inFlight && !closing && !motion.extraVisible && slots != null
                 for (index in first until last) {
+                    if (deferExtra && slots.previewIndex(index - topRow * columns, columns) == null) continue
                     val item = preview[index]
                     key(item.id) {
                         val placement = Modifier.offset {

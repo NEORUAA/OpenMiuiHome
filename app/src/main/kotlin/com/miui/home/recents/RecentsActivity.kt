@@ -71,6 +71,8 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import com.miui.home.model.toIconBitmap
 import com.miui.home.ui.IconImage
 import com.miui.home.ui.RelayBanner
@@ -1307,6 +1309,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             }
         } else Modifier
         val radiusDp = with(LocalDensity.current) { corners.radius.toDp() }
+        val stackShape = remember(radiusDp) { RoundedRectangle(radiusDp) }
         val image = Modifier.fillMaxWidth().height(height).onPlaced { coordinatesRef[0] = it }.then(shadow).graphicsLayer {
             alpha = when {
                 home.transitions.motion.openingTask == task.id -> 0f
@@ -1320,7 +1323,7 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                 if (layout.stack) {
                     val stackShadow = layout.shadowAlpha(depth())
                     shadowElevation = if (stackShadow > 0f) 18f * density * stackShadow else 0f
-                    shape = RoundedRectangle(radiusDp)
+                    shape = stackShape
                     ambientShadowColor = Color.Black.copy(alpha = .28f * stackShadow)
                     spotShadowColor = Color.Black.copy(alpha = .42f * stackShadow)
                 }
@@ -1573,6 +1576,14 @@ internal fun TaskPreviewImage(frame: TaskPreview, title: String?, blurred: Boole
     })
 }
 
+private val sharedTaskSnapshotShader by lazy(LazyThreadSafetyMode.NONE) {
+    RuntimeShader(TASK_SNAPSHOT)
+}
+
+private val taskSnapshotPaint by lazy(LazyThreadSafetyMode.NONE) {
+    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+}
+
 @Composable
 internal fun TaskImage(task: RecentTask, frame: TaskPreview?, blurred: Boolean, corners: TaskCorners,
     modifier: Modifier, depth: () -> Float = { 0f }, deckIndex: Int? = null) {
@@ -1583,16 +1594,19 @@ internal fun TaskImage(task: RecentTask, frame: TaskPreview?, blurred: Boolean, 
         else .5f * ((-depth() - .23f) * 2.5f).coerceIn(0f, 1f)
     if (frame != null && !blurred && !frame.freeform) {
         val rotation = LocalOverviewRotation.current?.rootRotation ?: LocalView.current.display?.rotation ?: 0
-        val shader = remember { RuntimeShader(TASK_SNAPSHOT) }
         Spacer(surface.drawWithCache {
-            shader.setInputShader("snapshot", frame.shader(size, rotation, corners.upright))
-            shader.setInputShader("corner", corners.mask)
-            shader.setFloatUniform("bounds", size.width, size.height)
-            shader.setColorUniform("background", background.toArgb())
-            val fill = ShaderBrush(shader)
+            val snap = frame.shader(size, rotation, corners.upright)
+            val mask = corners.mask
+            val bg = background.toArgb()
             onDrawBehind {
+                val shader = sharedTaskSnapshotShader
+                shader.setInputShader("snapshot", snap)
+                shader.setInputShader("corner", mask)
+                shader.setFloatUniform("bounds", size.width, size.height)
+                shader.setColorUniform("background", bg)
                 shader.setFloatUniform("brightness", 1f - dim())
-                drawRect(fill)
+                taskSnapshotPaint.shader = shader
+                drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, taskSnapshotPaint) }
             }
         })
         return

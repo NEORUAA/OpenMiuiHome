@@ -177,6 +177,7 @@ fun AppIcon(
     badgeAlpha: (() -> Float)? = null,
     highlight: Boolean = item != null,
     interaction: Interactions? = null,
+    retainFace: Boolean = item != null && (item.onDesktop || item.inDock),
 ) {
     val context = LocalContext.current
     val assets = context.home.apps
@@ -338,9 +339,9 @@ fun AppIcon(
             }
             image != null -> {
                 val bloom = !ios && highlight && LocalWorkspaceMaterial.current.glass
-                // Retain the full-size lit face, leaving badges and press effects live.
-                // Miniatures already share a folder layer and should not allocate one each.
-                val retain = (bloom || fusedIconHighlight) && item != null && (item.onDesktop || item.inDock)
+                // Retain the full-size lit face asynchronously in HWUI, leaving badges and
+                // press effects live. Miniatures share a folder layer and stay unlayered.
+                val retain = (bloom || fusedIconHighlight) && retainFace
                 val tintedFace = if (tintFilter != null) {
                     face.graphicsLayer { colorFilter = tintFilter }
                 } else face
@@ -375,15 +376,14 @@ fun AppIcon(
             val covered by remember(motion, entry, item?.id) {
                 derivedStateOf { item != null && motion.coversIcon(entry?.packageName, item.id) }
             }
-            val scale by animateFloatAsState(
+            val scale = rememberLazyFloat(
                 if (covered) 0f else 1f,
                 if (covered) snap() else tween(350, easing = messageEasing),
-                label = "Badge restore",
             )
             val layer = Modifier.graphicsLayer {
                 alpha = badgeAlpha?.invoke() ?: 1f
-                scaleX = scale
-                scaleY = scale
+                scaleX = scale.value
+                scaleY = scale.value
             }
             if (ios) IosNotificationBadge(badge, size, layer) else Badge(badge, size, layer)
         }
@@ -737,10 +737,9 @@ fun FolderIcon(
                     val covered by remember(motion, entry, item.id) {
                         derivedStateOf { motion?.coversIcon(entry?.packageName, item.id) == true }
                     }
-                    val badgeScale by animateFloatAsState(
+                    val badgeScale = rememberLazyFloat(
                         if (covered) 0f else 1f,
                         if (covered) snap() else tween(350, easing = messageEasing),
-                        label = "Folder icon badge restore",
                     )
                     Box(Modifier.offset((rect.left / density).dp, (rect.top / density).dp)
                         .size((rect.width / density).dp, (rect.height / density).dp)) {
@@ -748,8 +747,8 @@ fun FolderIcon(
                             count = count,
                             size = (rect.width / density).dp,
                             modifier = Modifier.graphicsLayer {
-                                scaleX = badgeScale
-                                scaleY = badgeScale
+                                scaleX = badgeScale.value
+                                scaleY = badgeScale.value
                             },
                             bubbleScale = bubbleScale,
                             overhangDp = 2.5f,

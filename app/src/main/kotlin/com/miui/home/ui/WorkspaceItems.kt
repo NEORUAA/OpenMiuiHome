@@ -4,6 +4,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.animateRectAsState
@@ -83,6 +85,53 @@ import top.yukonga.miuix.kmp.symbol.Symbol
 import kotlin.math.roundToInt
 import kotlin.math.abs
 
+private class LazyAnimGate<T>(val initial: T, var active: Boolean = false)
+
+/** Defer Animatable/Channel/coroutine allocation until the target first changes from initial. */
+@Composable
+internal fun rememberLazyFloat(
+    targetValue: Float,
+    animationSpec: AnimationSpec<Float>,
+): State<Float> {
+    val gate = remember { LazyAnimGate(targetValue) }
+    if (!gate.active) {
+        if (targetValue == gate.initial) {
+            return remember(gate) { mutableFloatStateOf(gate.initial) }
+        }
+        gate.active = true
+    }
+    val animatable = remember(gate) { Animatable(gate.initial) }
+    val latestSpec by rememberUpdatedState(animationSpec)
+    LaunchedEffect(gate, targetValue) {
+        if (animatable.value != targetValue || animatable.isRunning) {
+            animatable.animateTo(targetValue, latestSpec)
+        }
+    }
+    return animatable.asState()
+}
+
+@Composable
+internal fun rememberLazyOffset(
+    targetValue: Offset,
+    animationSpec: AnimationSpec<Offset>,
+): State<Offset> {
+    val gate = remember { LazyAnimGate(targetValue) }
+    if (!gate.active) {
+        if (targetValue == gate.initial) {
+            return remember(gate) { mutableStateOf(gate.initial) }
+        }
+        gate.active = true
+    }
+    val animatable = remember(gate) { Animatable(gate.initial, Offset.VectorConverter) }
+    val latestSpec by rememberUpdatedState(animationSpec)
+    LaunchedEffect(gate, targetValue) {
+        if (animatable.value != targetValue || animatable.isRunning) {
+            animatable.animateTo(targetValue, latestSpec)
+        }
+    }
+    return animatable.asState()
+}
+
 @Composable
 internal fun rememberVisibleChildren(state: HomeState, catalog: Catalog, container: Long) =
     remember(state.workspace.items, state.hidden, catalog, container) {
@@ -124,15 +173,14 @@ fun HomePage(
                 label = "Item bounds",
             ).value
         } else {
-            val coordinates by animateOffsetAsState(
+            val coordinates by rememberLazyOffset(
                 destination.topLeft,
                 if (dragHidden) snap() else spring(.85f, 510f),
-                label = "Icon placement",
             )
             Rect(coordinates, destination.size)
         }
         val merging = ui.mergeTarget == item.id
-        val lift by animateFloatAsState(if (merging) 1.1f else 1f, spring(.8f, 490f), label = "Merge target")
+        val lift = rememberLazyFloat(if (merging) 1.1f else 1f, spring(.8f, 490f))
         val entry = remember(catalog, item) { catalog.resolve(item) }
         val download = if (item.type == ItemType.PROGRESS || item.type == ItemType.APP) {
             val pkg = remember(item, entry) { entry?.packageName ?: item.packageName() }
@@ -175,8 +223,9 @@ fun HomePage(
             val stretch = resize?.stretch ?: Offset.Zero
             transformOrigin = if (resize == null) TransformOrigin.Center else TransformOrigin(0f, 0f)
             val scale = press?.value ?: 1f
-            scaleX = lift * (1f + stretch.x) * scale
-            scaleY = lift * (1f + stretch.y) * scale
+            val mergeLift = lift.value
+            scaleX = mergeLift * (1f + stretch.x) * scale
+            scaleY = mergeLift * (1f + stretch.y) * scale
             translationY = (cellCenter - rect.center.y) * (1f - scale)
             if (entrance != null) entrance(item, rect)
             else ui.activity.userPresent?.project(this, item.id, rect.center.y - cellCenter)
@@ -442,7 +491,7 @@ internal fun Interactions.isPressed(item: Item) = remember(this, item.id) {
 @Composable
 private fun shortcutScale(pressed: Boolean, ios: Boolean = false): State<Float> {
     val target = if (pressed) shortcutPressedScale else 1f
-    return animateFloatAsState(target, if (ios) spring(.86f, 760f) else shortcutPressSpring, label = "Shortcut press")
+    return rememberLazyFloat(target, if (ios) spring(.86f, 760f) else shortcutPressSpring)
 }
 
 @Composable
@@ -463,8 +512,8 @@ private fun Modifier.shortcutTap(ui: Interactions, item: Item, pressed: Boolean,
 fun Modifier.pressScale(onClick: () -> Unit): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .89f else 1f, spring(.76f, 760f))
-    return graphicsLayer { scaleX = scale; scaleY = scale }
+    val scale = rememberLazyFloat(if (pressed) .89f else 1f, spring(.76f, 760f))
+    return graphicsLayer { val s = scale.value; scaleX = s; scaleY = s }
         .clickable(interactionSource = interaction, indication = null, onClick = onClick)
 }
 
@@ -598,7 +647,8 @@ fun Indicator(ui: Interactions, state: HomeState, metrics: Geometry, pager: Page
     val assistant = !metrics.tablet && ui.activity.primary && state.enabled(Preference.ASSISTANT) && !edit
     if (metrics.fullSearch && !edit) DesktopSearchBar(ui, metrics)
     val showDots = if (state.simple) paging || ui.draggingId != null else edit || !metrics.capsule || paging
-    val reveal by animateFloatAsState(if (showDots) 1f else 0f, spring(.96f, 620f), label = "Page indicator")
+    val revealState = rememberLazyFloat(if (showDots) 1f else 0f, spring(.96f, 620f))
+    val renderDots by remember(showDots, revealState) { derivedStateOf { showDots || revealState.value > .001f } }
     val height = (30 * metrics.unit / metrics.density).dp
     Box(Modifier.fillMaxWidth().offset { IntOffset(0, (y - 15 * metrics.unit).roundToInt()) }
         .height(height).graphicsLayer {
@@ -610,15 +660,19 @@ fun Indicator(ui: Interactions, state: HomeState, metrics: Geometry, pager: Page
             ui.activity.userPresent?.project(this, UnlockProjection.INDICATOR)
         },
         contentAlignment = Alignment.Center) {
-        if (metrics.capsule && !edit && reveal < .999f) {
-            Box(Modifier.graphicsLayer {
+        if (metrics.capsule && !edit) {
+            Box(Modifier.drawWithContent {
+                if (revealState.value < .999f) drawContent()
+            }.graphicsLayer {
+                val reveal = revealState.value
                 alpha = 1f - reveal
                 scaleX = 1f - .18f * reveal
                 scaleY = scaleX
             }) { SearchCapsule(ui, metrics) }
         }
-        if (showDots || reveal > .001f) Row(
+        if (renderDots) Row(
             Modifier.graphicsLayer {
+                val reveal = revealState.value
                 alpha = reveal
                 scaleX = .84f + .16f * reveal
                 scaleY = scaleX

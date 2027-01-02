@@ -255,11 +255,14 @@ internal fun IosWidgetStack(
     val nextAction = stringResource(R.string.next_widget)
     val prevAction = stringResource(R.string.previous_widget)
     val expandAction = stringResource(R.string.expand_stack)
-    val pageControlAlpha by animateFloatAsState(
+    val pageControlAlphaState = animateFloatAsState(
         targetValue = if (pageControlVisible || ui.editing) 1f else 0f,
         animationSpec = tween(durationMillis = if (pageControlVisible) 180 else 280),
         label = "iOS stack page control alpha",
     )
+    val showPageControl by remember(pageControlAlphaState) {
+        derivedStateOf { pageControlAlphaState.value > 0.01f }
+    }
 
     val showNeighbor by remember(position) {
         derivedStateOf { abs(position.offset) > .5f }
@@ -351,7 +354,7 @@ internal fun IosWidgetStack(
         // Trailing vertical iOS 27.2 Smart Stack indicator: bare floating vertical dots with no
         // glass capsule (`SBHWidgetStackViewController._updatePageControl`), placed outside
         // `captureWidget` so it is never clipped to the widget silhouette.
-        if (pageControlAlpha > 0.01f) {
+        if (showPageControl) {
             val metrics = ui.geometry
             val widgetRect = metrics.desktopBounds(stack, metrics.showLabel(stack)).translate(-cell.topLeft)
             val dotSize = 5.5.dp
@@ -368,7 +371,7 @@ internal fun IosWidgetStack(
                     (indicatorCenterX - columnWidthPx * 0.5f).roundToInt(),
                     (widgetRect.center.y - columnHeightPx * 0.5f).roundToInt(),
                 )
-            }.graphicsLayer { alpha = pageControlAlpha }, dotSize, dotGap)
+            }.graphicsLayer { alpha = pageControlAlphaState.value }, dotSize, dotGap)
         }
     }
 }

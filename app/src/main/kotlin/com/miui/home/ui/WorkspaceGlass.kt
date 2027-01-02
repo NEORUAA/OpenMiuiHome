@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,12 +24,14 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.miui.home.BuildConfig
 import top.yukonga.miuix.kmp.material.GlassStyle
+import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
 /** The native filter adds a directional exponent and five press-light values
@@ -94,9 +97,36 @@ private val sceneBlurApi by lazy {
 
 internal val sceneBlurSupported get() = sceneBlurApi != null
 
-internal fun passWallpaperThrough(view: View, enabled: Boolean): Boolean = runCatching {
-    View::class.java.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
-        .invoke(view, enabled) == true
+private val getViewRootImpl by lazy {
+    runCatching { View::class.java.getMethod("getViewRootImpl") }.getOrNull()
+}
+
+private val recordBlurUsed by lazy {
+    runCatching {
+        Class.forName("android.view.ViewRootImpl").getMethod(
+            "recordMiBlurUsedStatus",
+            View::class.java,
+            Integer.TYPE,
+            Integer.TYPE,
+            java.lang.Boolean.TYPE,
+        )
+    }.getOrNull()
+}
+
+private val setPassWindowBlur by lazy {
+    runCatching {
+        View::class.java.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
+    }.getOrNull()
+}
+
+internal fun passWallpaperThrough(view: View, enabled: Boolean, passWindow: Boolean = true): Boolean = runCatching {
+    val ok = if (passWindow) setPassWindowBlur?.invoke(view, enabled) == true else true
+    val vri = getViewRootImpl?.invoke(view)
+    if (vri != null) {
+        val mode = if (enabled) 1 else 0
+        recordBlurUsed?.invoke(vri, view, mode, mode, false)
+    }
+    ok || (enabled && view.isAttachedToWindow && vri != null)
 }.getOrDefault(false)
 
 /** Reuse the workspace under the recents filter without freezing its children.
@@ -138,6 +168,12 @@ internal fun SceneBlurLayer(
 ) {
     val api = sceneBlurApi ?: return
     val node = remember(style) { RenderNode("LauncherBlur") }
+    val state = remember(style) {
+        object {
+            var radiusPx = -1
+            var alphaByte = -1
+        }
+    }
     val radius = when (style) {
         SceneFilter.Recents -> 120f
         SceneFilter.FolderAndDrawer -> 60f * unit
@@ -148,25 +184,100 @@ internal fun SceneBlurLayer(
         val canvas = drawContext.canvas.nativeCanvas
         if (progress <= 0f || !canvas.isHardwareAccelerated) return@drawBehind
         runCatching {
-            if (node.setPosition(0, 0, size.width.roundToInt(), size.height.roundToInt()) || !node.hasDisplayList()) {
+            val needsInit = node.setPosition(0, 0, size.width.roundToInt(), size.height.roundToInt()) || !node.hasDisplayList()
+            if (needsInit) {
                 node.beginRecording()
                 node.endRecording()
                 api.passWindow.invoke(node, true)
                 api.backgroundBlur.invoke(node, 1)
                 api.viewBlur.invoke(node, 1)
             }
-            // The second color encodes the lower and upper Lab L bounds.
-            val alpha = (progress * 255).roundToInt() shl 24
-            api.radius.invoke(node, (radius * progress).roundToInt())
-            api.clear.invoke(node)
-            api.blend.invoke(node, alpha or style.linear, 100)
-            api.blend.invoke(node, alpha or style.lab, 106)
+            val radiusPx = (radius * progress).roundToInt()
+            val alphaByte = (progress * 255).roundToInt()
+            if (needsInit || state.radiusPx != radiusPx || state.alphaByte != alphaByte) {
+                // The second color encodes the lower and upper Lab L bounds.
+                val alpha = alphaByte shl 24
+                api.radius.invoke(node, radiusPx)
+                api.clear.invoke(node)
+                api.blend.invoke(node, alpha or style.linear, 100)
+                api.blend.invoke(node, alpha or style.lab, 106)
+                state.radiusPx = radiusPx
+                state.alphaByte = alphaByte
+            }
             canvas.drawRenderNode(node)
         }.onFailure {
             Log.w("HomeGlass", "Scene blur unavailable", it)
             onFailure()
         }
     })
+}
+
+private class GlassNodeApi {
+    private val type = RenderNode::class.java
+    val passWindow = type.getMethod("setPassWindowBlurEnabled", java.lang.Boolean.TYPE)
+    val backgroundBlur = type.getMethod("setBackgroundBlurMode", Integer.TYPE)
+    val viewBlur = type.getMethod("setViewBlurMode", Integer.TYPE)
+    val mixEffect = type.getMethod("setMixEffectEnabled", java.lang.Boolean.TYPE)
+    val radii = type.getMethod("setMiGlassBlurRadius", Integer.TYPE, Integer.TYPE)
+    val material = type.getMethod("setMiViewMaterialType", Integer.TYPE)
+    val glass = type.getMethod("setMiGlass", FloatArray::class.java)
+}
+
+private val glassNodeApi by lazy {
+    if (BuildConfig.FLAVOR == "system") runCatching {
+        val root = Class.forName("android.view.ViewRootImpl")
+        if (root.getMethod("getSupportedBionicMaterial").invoke(null) == true) GlassNodeApi() else null
+    }.getOrNull() else null
+}
+
+private val glassParamsCache = WeakHashMap<GlassStyle, FloatArray>()
+private fun GlassStyle.cachedParameters(): FloatArray =
+    glassParamsCache[this] ?: parameters().also { glassParamsCache[this] = it }
+
+private val passWindowRefCount = WeakHashMap<View, Int>()
+private val passWindowListeners = WeakHashMap<View, View.OnAttachStateChangeListener>()
+
+internal fun acquirePassWindowBlur(view: View): Boolean {
+    val count = passWindowRefCount[view] ?: 0
+    if (count > 0) {
+        passWindowRefCount[view] = count + 1
+        return true
+    }
+    if (view.isAttachedToWindow) {
+        if (!passWallpaperThrough(view, true)) return false
+        passWindowRefCount[view] = 1
+        return true
+    }
+    passWindowRefCount[view] = 1
+    val listener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            if ((passWindowRefCount[v] ?: 0) > 0) passWallpaperThrough(v, true)
+        }
+        override fun onViewDetachedFromWindow(v: View) = Unit
+    }
+    passWindowListeners[view] = listener
+    view.addOnAttachStateChangeListener(listener)
+    return true
+}
+
+internal fun releasePassWindowBlur(view: View) {
+    val remaining = (passWindowRefCount[view] ?: 1) - 1
+    if (remaining <= 0) {
+        passWindowRefCount.remove(view)
+        passWindowListeners.remove(view)?.let(view::removeOnAttachStateChangeListener)
+        if (view.isAttachedToWindow) passWallpaperThrough(view, false)
+    } else {
+        passWindowRefCount[view] = remaining
+    }
+}
+
+@Composable
+private fun EnsurePassWindowBlur() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val enabled = acquirePassWindowBlur(view)
+        onDispose { if (enabled) releasePassWindowBlur(view) }
+    }
 }
 
 private val glassApi by lazy {
@@ -232,13 +343,68 @@ internal fun WorkspaceGlassLayer(
     token: GlassStyle,
     fallback: @Composable () -> Unit,
 ) {
+    val nodeApi = glassNodeApi
+    var useNode by remember { mutableStateOf(nodeApi != null) }
+    val corner = with(LocalDensity.current) { radius.toPx() }
+    if (useNode && nodeApi != null) {
+        EnsurePassWindowBlur()
+        val node = remember { RenderNode("WorkspaceGlass") }
+        val outline = remember { Outline() }
+        val state = remember {
+            object {
+                var style: GlassStyle? = null
+                var width = 0
+                var height = 0
+                var cornerPx = Float.NaN
+            }
+        }
+        Spacer(modifier.drawBehind {
+            val canvas = drawContext.canvas.nativeCanvas
+            if (!canvas.isHardwareAccelerated) return@drawBehind
+            val w = size.width.roundToInt()
+            val h = size.height.roundToInt()
+            if (w <= 0 || h <= 0) return@drawBehind
+            runCatching {
+                val resized = state.width != w || state.height != h
+                val cornerChanged = state.cornerPx != corner
+                val needsInit = resized || !node.hasDisplayList()
+                if (needsInit) {
+                    node.setPosition(0, 0, w, h)
+                    node.beginRecording()
+                    node.endRecording()
+                    state.width = w
+                    state.height = h
+                }
+                if (resized || cornerChanged) {
+                    outline.setRoundRect(0, 0, w, h, corner)
+                    node.setOutline(outline)
+                    node.setClipToOutline(true)
+                    state.cornerPx = corner
+                }
+                if (needsInit || state.style !== token) {
+                    nodeApi.passWindow.invoke(node, true)
+                    nodeApi.backgroundBlur.invoke(node, 1)
+                    nodeApi.viewBlur.invoke(node, 1)
+                    nodeApi.mixEffect.invoke(node, false)
+                    nodeApi.material.invoke(node, 1)
+                    nodeApi.radii.invoke(node, token.blur.small.toInt(), token.blur.big.toInt())
+                    nodeApi.glass.invoke(node, token.cachedParameters())
+                    state.style = token
+                }
+                canvas.drawRenderNode(node)
+            }.onFailure {
+                Log.w("HomeGlass", "RenderNode glass unavailable, falling back to View", it)
+                useNode = false
+            }
+        })
+        return
+    }
     val api = glassApi
     var supported by remember { mutableStateOf(api != null) }
     if (!supported || api == null) {
         fallback()
         return
     }
-    val corner = with(LocalDensity.current) { radius.toPx() }
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -246,7 +412,7 @@ internal fun WorkspaceGlassLayer(
                 api.mixEffect.invoke(this, false)
                 api.material.invoke(this, 1)
                 api.radii.invoke(this, style.blur.small.toInt(), style.blur.big.toInt())
-                api.glass.invoke(this, style.parameters())
+                api.glass.invoke(this, style.cachedParameters())
             }
         },
         update = { it.configure(token, corner) },
@@ -278,17 +444,73 @@ private val classicApi by lazy {
 internal fun ClassicBlurLayer(
     modifier: Modifier, radius: Dp, token: ClassicBlur, dark: Boolean, fallback: @Composable () -> Unit,
 ) {
+    val corner = with(LocalDensity.current) { radius.toPx() }
+    // ShortcutMenu already provides the launcher density for its entire plate.
+    val density = if (token == ClassicBlur.Popup) LocalDensity.current else launcherDensity()
+    val blur = with(density) { token.blur.roundToPx() }
+    val palette = if (dark) token.dark else token.light
+    val nodeApi = sceneBlurApi
+    var useNode by remember { mutableStateOf(nodeApi != null) }
+    if (useNode && nodeApi != null) {
+        EnsurePassWindowBlur()
+        val node = remember { RenderNode("ClassicBlur") }
+        val outline = remember { Outline() }
+        val state = remember {
+            object {
+                var colors: List<Pair<Int, Int>>? = null
+                var blurPx = -1
+                var width = 0
+                var height = 0
+                var cornerPx = Float.NaN
+            }
+        }
+        Spacer(modifier.drawBehind {
+            val canvas = drawContext.canvas.nativeCanvas
+            if (!canvas.isHardwareAccelerated) return@drawBehind
+            val w = size.width.roundToInt()
+            val h = size.height.roundToInt()
+            if (w <= 0 || h <= 0) return@drawBehind
+            runCatching {
+                val resized = state.width != w || state.height != h
+                val cornerChanged = state.cornerPx != corner
+                val needsInit = resized || !node.hasDisplayList()
+                if (needsInit) {
+                    node.setPosition(0, 0, w, h)
+                    node.beginRecording()
+                    node.endRecording()
+                    state.width = w
+                    state.height = h
+                }
+                if (resized || cornerChanged) {
+                    outline.setRoundRect(0, 0, w, h, corner)
+                    node.setOutline(outline)
+                    node.setClipToOutline(true)
+                    state.cornerPx = corner
+                }
+                if (needsInit || state.blurPx != blur || state.colors !== palette) {
+                    nodeApi.passWindow.invoke(node, true)
+                    nodeApi.backgroundBlur.invoke(node, 1)
+                    nodeApi.viewBlur.invoke(node, 1)
+                    nodeApi.radius.invoke(node, blur)
+                    nodeApi.clear.invoke(node)
+                    for ((color, mode) in palette) nodeApi.blend.invoke(node, color, mode)
+                    state.blurPx = blur
+                    state.colors = palette
+                }
+                canvas.drawRenderNode(node)
+            }.onFailure {
+                Log.w("HomeGlass", "RenderNode classic blur unavailable, falling back to View", it)
+                useNode = false
+            }
+        })
+        return
+    }
     val api = classicApi
     var supported by remember { mutableStateOf(api != null) }
     if (!supported || api == null) {
         fallback()
         return
     }
-    val corner = with(LocalDensity.current) { radius.toPx() }
-    // ShortcutMenu already provides the launcher density for its entire plate.
-    val density = if (token == ClassicBlur.Popup) LocalDensity.current else launcherDensity()
-    val blur = with(density) { token.blur.roundToPx() }
-    val palette = if (dark) token.dark else token.light
     androidx.compose.runtime.key(blur) {
         AndroidView(
             modifier = modifier,

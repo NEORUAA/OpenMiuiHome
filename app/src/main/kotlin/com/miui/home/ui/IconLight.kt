@@ -42,18 +42,26 @@ internal class WorkspaceIconPaints {
         runCatching { RuntimeShader(ICON_LIGHT) }
             .onFailure { Log.w("HomeLight", "Cannot shade icon", it) }.getOrNull()
     }
+    private val clip by lazy(LazyThreadSafetyMode.NONE) {
+        runCatching { RuntimeShader(ICON_CLIP) }
+            .onFailure { Log.w("HomeLight", "Cannot clip icon", it) }.getOrNull()
+    }
 
     fun outline(size: Size, corner: Float): android.graphics.Path {
         val key = Outline(size, corner)
         return outlines[key] ?: continuousPath(size, corner).asAndroidPath().also { outlines.put(key, it) }
     }
 
-    fun shade(image: BitmapShader, size: Size, corner: Float): Shader = light?.apply {
-        setInputShader("image", image)
-        setFloatUniform("halfSize", size.width / 2f, size.height / 2f)
-        setFloatUniform("radius", corner)
-    } ?: image
+    fun shade(image: BitmapShader, size: Size, corner: Float, bloom: Boolean): Shader? {
+        val program = (if (bloom) light else clip) ?: return null
+        program.setInputShader("image", image)
+        program.setFloatUniform("halfSize", size.width / 2f, size.height / 2f)
+        program.setFloatUniform("radius", corner)
+        return program
+    }
 }
+
+private val sharedIconPaints by lazy(LazyThreadSafetyMode.NONE) { WorkspaceIconPaints() }
 
 @Composable
 internal fun IconImage(
@@ -64,7 +72,7 @@ internal fun IconImage(
     iosHighlight: Boolean = false,
 ) {
     val programs = if (iosHighlight && !bloom) LocalIosIconPrograms.current else null
-    val paints = LocalWorkspaceIconPaints.current ?: if (bloom) remember { WorkspaceIconPaints() } else null
+    val paints = LocalWorkspaceIconPaints.current ?: sharedIconPaints
     Spacer(modifier.drawWithCache {
         val corner = minOf(radius.toPx(), size.minDimension * .5f)
         val fused = programs?.bind(bitmap, size, corner, density)
@@ -75,12 +83,20 @@ internal fun IconImage(
                 drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
             }
         } else {
-            val outline = paints?.outline(size, corner) ?: continuousPath(size, corner).asAndroidPath()
             val image = iconShader(bitmap, size)
             val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            onDrawBehind {
-                fill.shader = if (bloom && paints != null) paints.shade(image, size, corner) else image
-                drawIntoCanvas { it.nativeCanvas.drawPath(outline, fill) }
+            val gpuShaded = paints.shade(image, size, corner, bloom) != null
+            if (gpuShaded) {
+                onDrawBehind {
+                    fill.shader = paints.shade(image, size, corner, bloom) ?: image
+                    drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, fill) }
+                }
+            } else {
+                val outline = paints.outline(size, corner)
+                onDrawBehind {
+                    fill.shader = image
+                    drawIntoCanvas { it.nativeCanvas.drawPath(outline, fill) }
+                }
             }
         }
     })
@@ -108,12 +124,8 @@ internal fun iconShader(bitmap: Bitmap, size: Size? = null) =
 
 // IconPainter and the MAML bloom mask use the same continuous bevel.
 // The geometry, including the edge width, is expressed in physical pixels.
-private const val LIGHT_GEOMETRY = """
-uniform shader image;
-uniform float2 halfSize;
-uniform float radius;
-
-float distanceToEdge(float2 p) {
+internal const val CONTINUOUS_CORNER_SDF = """
+float distanceToEdge(float2 p, float2 halfSize, float radius) {
     if (radius >= .99 * (min(halfSize.x, halfSize.y) + .5)) {
         float2 q = abs(p) - halfSize - .5 + radius;
         return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
@@ -126,6 +138,16 @@ float distanceToEdge(float2 p) {
     float len = length(uv);
     float curve = (((-0.73911971 * s + 2.40349269) * s - 2.49073195) * s + 0.47687089) * s + 0.47478476;
     return k * (len - 1.0 / (1.0 - s * s * min(len, 1.0) * curve));
+}
+"""
+
+private const val LIGHT_GEOMETRY = """
+uniform shader image;
+uniform float2 halfSize;
+uniform float radius;
+""" + CONTINUOUS_CORNER_SDF + """
+float distanceToEdge(float2 p) {
+    return distanceToEdge(p, halfSize, radius);
 }
 
 float profile(float depth) {
@@ -148,12 +170,24 @@ float3 bevelNormal(float2 p) {
 }
 """
 
+private const val ICON_CLIP = """
+uniform shader image;
+uniform float2 halfSize;
+uniform float radius;
+""" + CONTINUOUS_CORNER_SDF + """
+half4 main(float2 point) {
+    float d = distanceToEdge(point - halfSize, halfSize, radius);
+    float cov = 1.0 - smoothstep(-0.5, 0.5, d);
+    if (cov <= 0.001) return half4(0.0);
+    return image.eval(point) * half(cov);
+}
+"""
+
 private const val ICON_LIGHT = """
 const float edgePx = 30.0;
 const float edgePower = 4.45;
 """ + LIGHT_GEOMETRY + """
-float lightAt(float2 p) {
-    float d = distanceToEdge(p);
+float lightAt(float2 p, float d) {
     if (d >= 1.0 || d < -25.5) return 0.0;
     float3 normal = bevelNormal(p);
     float incidence = dot(normal.xy, normalize(float2(-0.46, 0.8)));
@@ -186,12 +220,15 @@ float3 brighten(float3 rgb, float light) {
 }
 
 half4 main(float2 point) {
-    half4 pixel = image.eval(point);
-    if (pixel.a <= 0.001) return pixel;
     float2 p = point - halfSize;
-    float light = lightAt(p) * pixel.a;
-    if (light <= 0.0001) return pixel;
-    return half4(brighten(pixel.rgb / pixel.a, light) * pixel.a, pixel.a);
+    float d = distanceToEdge(p);
+    float cov = 1.0 - smoothstep(-0.5, 0.5, d);
+    if (cov <= 0.001) return half4(0.0);
+    half4 pixel = image.eval(point);
+    if (pixel.a <= 0.001) return half4(0.0);
+    float light = lightAt(p, d) * pixel.a;
+    half4 lit = light <= 0.0001 ? pixel : half4(brighten(pixel.rgb / pixel.a, light) * pixel.a, pixel.a);
+    return lit * half(cov);
 }
 """
 

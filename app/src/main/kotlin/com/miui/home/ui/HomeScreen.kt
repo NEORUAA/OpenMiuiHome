@@ -536,18 +536,23 @@ private fun WorkspaceSurface(
         }
     }
 
-    val normal = activity.primary && !gridPreview && !showTasks && !ui.canGoBack &&
-        overlay?.active != true && !pager.isScrollInProgress && page in space.screens
-    val previewable = normal && page == space.defaultScreen
+    val baseNormal = activity.primary && !gridPreview && !showTasks && !ui.canGoBack &&
+        overlay?.active != true && page in space.screens
+    val previewable by remember(baseNormal, page, space.defaultScreen, pager) {
+        derivedStateOf { baseNormal && !pager.isScrollInProgress && page == space.defaultScreen }
+    }
     DisposableEffect(activity, previewable) {
         if (previewable) ui.home.previewWindow = java.lang.ref.WeakReference(activity.window)
         onDispose {
             if (ui.home.previewWindow?.get() === activity.window) ui.home.previewWindow = null
         }
     }
+    val presentNormal by remember(baseNormal, showingFolder, pager) {
+        derivedStateOf { baseNormal && !pager.isScrollInProgress && showingFolder == null }
+    }
     SideEffect {
         ui.activePage = page
-        activity.userPresent?.workspace(metrics, page, normal && showingFolder == null)
+        activity.userPresent?.workspace(metrics, page, presentNormal)
         activity.assistantWidgets.geometry = metrics
         activity.assistantWidgets.editing = ui.editing
         if (activity.primary && page in space.screens) ui.home.activeScreen.value = page
@@ -776,9 +781,9 @@ private fun WorkspaceSurface(
     if (sceneBlur && ui.home.trial == null) {
         val view = LocalView.current
         DisposableEffect(view) {
-            val enabled = passWallpaperThrough(view, true)
+            val enabled = acquirePassWindowBlur(view)
             if (!enabled) nativeBlur = false
-            onDispose { if (enabled) passWallpaperThrough(view, false) }
+            onDispose { if (enabled) releasePassWindowBlur(view) }
         }
     }
     val folderFilter = sceneBlur && showingFolder != null
@@ -855,10 +860,19 @@ private fun WorkspaceSurface(
     val showingSearch = spotlight != null && (spotlight.visible || ui.panel == Panel.SEARCH)
     val editBar = metrics.ios && (ui.editing || showIosPages) && stackPanel == null &&
         ui.panel != Panel.WIDGETS && ui.panel != Panel.CUSTOMIZE && showingFolder == null
-    // Keep the scene full-height whenever iOS edit mode is active so GlasmioMenu's liquid morph
-    // samples a single stable desktop backdrop across open, drag-select, and reverse-collapse.
+    var editMenuSceneActive by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.editMenuOpen) {
+        if (ui.editMenuOpen) {
+            editMenuSceneActive = true
+        } else if (editMenuSceneActive) {
+            delay(450L)
+            editMenuSceneActive = false
+        }
+    }
+    // Keep the scene full-height only while GlasmioMenu (or ShortcutMenu/Customize) is open or
+    // animating closed, avoiding full-desktop SharedGlassBackdrop captures on every 120Hz jiggle frame.
     val samplingFullDesktop = ui.menuAnchor != null || ui.editMenuOpen ||
-        (editBar && !showIosPages) || ui.panel == Panel.CUSTOMIZE
+        editMenuSceneActive || ui.panel == Panel.CUSTOMIZE
     val fullScene = metrics.ios && (samplingFullDesktop || showingFolder != null ||
         stackPanel != null || showingSearch || ui.pendingRemoval != null)
     LaunchedEffect(pager.isScrollInProgress, ui.settlingDrop) {
@@ -923,17 +937,23 @@ private fun WorkspaceSurface(
     val fixedBackdrop = showingFolder != null || showEditPanel
     // Isolate the blurred scene inside its own RenderNode so sibling animations (Recents
     // card panning, Folder interior, Spotlight results) do not re-record the stationary 0.25x blur.
-    val switcherActive = if (deckOpacity != null) remember(deckOpacity, layer, overview, activity.userPresent) {
+    val switcherActive = if (deckOpacity != null) remember(deckOpacity, deckScale, layer, overview, activity.userPresent) {
         derivedStateOf {
             iosBackdropRadius() > 0f || deckOpacity.value > 0f || layer.blur > 0f ||
-                overview.homePull > 0f || (activity.userPresent?.opacity ?: 1f) < 0.996f
+                overview.homePull > 0f || (activity.userPresent?.opacity ?: 1f) < 0.996f ||
+                (!fixedBackdrop && sceneScale() != 1f)
         }
     } else null
-    val switcherFilter = if (deckOpacity != null) Modifier.graphicsLayer {}.iosSceneBlur(iosBackdropRadius, opacity = {
-        val weight = switcherWeight(deckOpacity.value)
-        val opacity = 1f - .4f * weight - .05f * layer.blur * (1f - weight)
-        opacity * (activity.userPresent?.opacity ?: 1f)
-    }, active = switcherActive) else Modifier
+    val switcherFilter = if (deckOpacity != null) Modifier.graphicsLayer {}.iosSceneBlur(
+        radius = iosBackdropRadius,
+        opacity = {
+            val weight = switcherWeight(deckOpacity.value)
+            val opacity = 1f - .4f * weight - .05f * layer.blur * (1f - weight)
+            opacity * (activity.userPresent?.opacity ?: 1f)
+        },
+        outputScale = { if (fixedBackdrop) 1f else sceneScale() },
+        active = switcherActive,
+    ) else Modifier
     val homeSlice = if (assistantPage && overlay != null && !showTasks) {
         Modifier.iosAssistantHomeSlice(activity, overlay)
     } else Modifier
@@ -943,9 +963,9 @@ private fun WorkspaceSurface(
             val progress = if (sceneBlur) 0f else backgroundBlur()
             setHomeBlur(22f * progress)
             alpha = (1f - .55f * progress) * (activity.userPresent?.opacity ?: 1f)
+            scaleX = if (fixedBackdrop) 1f else sceneScale()
+            scaleY = scaleX
         }
-        scaleX = if (fixedBackdrop) 1f else sceneScale()
-        scaleY = scaleX
     }.sceneSource(sceneBlur) { !folderFilter && backgroundBlur() >= .25f }) {
         val editDim = if (!metrics.ios && LocalWorkspaceMaterial.current.glass) .20f else .13f
         Spacer(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(editDim * zoom.shade)) })

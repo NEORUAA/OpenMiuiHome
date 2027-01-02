@@ -202,11 +202,13 @@ internal enum class StackLayout(
 }
 
 // Map the launcher blur value through the Miuix blur scale, then convert the
-// Gaussian sigma to the radius consumed by HWUI. Allow a three-sigma fringe.
+// Gaussian sigma to the radius consumed by HWUI. Use a fixed max outset while
+// blurred so HWUI never reallocates the offscreen layer texture mid-swipe.
 internal fun GraphicsLayerScope.stackBlur(blur: Float, unit: Float) {
     val sigma = blur * unit * .45f
     if (sigma <= .5f) return
-    outsets = LayerOutsets(((3f * sigma + 1f) / density).dp)
+    val maxSigma = 5f * unit * .45f
+    outsets = LayerOutsets((kotlin.math.ceil(3f * maxSigma + 1f) / density).dp)
     setHomeBlur((sigma - .5f) * sqrt(3f) / density)
 }
 
@@ -384,7 +386,7 @@ internal fun WidgetStack(
         return
     }
     if (members.isEmpty()) return
-    val ids = members.map { it.id }
+    val ids = remember(members) { members.map { it.id } }
     val scope = rememberCoroutineScope()
     val swipe = remember(stack.id, ids) {
         StackSwipe(ids, front.id, scope) { id -> ui.home.edit { it.selectStackWidget(stack.id, id) } }
@@ -417,7 +419,8 @@ internal fun WidgetStack(
         spring(.85f, 450f), label = "Stack spread",
     )
     val dots by animateFloatAsState(if (onArrival || swipe.exposed || ui.editing) 1f else 0f, label = "Stack indicator")
-    val shape = RoundedRectangle(workspaceRadius(stack, width, height))
+    val radius = workspaceRadius(stack, width, height)
+    val shape = remember(radius) { RoundedRectangle(radius) }
     val input = Modifier.pointerInput(swipe, ui.editing, ui.menu?.id, cardWidth, cardHeight,
         unit, screenWidth, screenHeight, expandDistance, layout) {
         if (ui.editing || ui.menu != null) return@pointerInput

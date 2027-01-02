@@ -54,6 +54,10 @@ internal class FolderMotion(private val ios: Boolean = false) {
     private var extraStart = FloatArray(10)
     var expanded by mutableStateOf(false)
         private set
+    var extraVisible by mutableStateOf(false)
+        private set
+    var titleVisible by mutableStateOf(false)
+        private set
 
     val backdrop get() = blur.value
     val plate get() = glass.value
@@ -98,6 +102,8 @@ internal class FolderMotion(private val ios: Boolean = false) {
             val remaining = (1f - progress).coerceIn(.12f, 1f)
             playback++
             expanded = false
+            extraVisible = true
+            titleVisible = true
             open = false
             tracks.forEachIndexed { index, track -> track.snap(values[index] * remaining) }
             titleStart = title * remaining
@@ -113,6 +119,8 @@ internal class FolderMotion(private val ios: Boolean = false) {
     fun seek(amount: Float) {
         playback++
         expanded = amount == 1f
+        extraVisible = amount > 0f
+        titleVisible = amount > 0f
         tracks.forEach { it.snap(amount) }
         titleStart = amount
         labelStart = amount
@@ -132,6 +140,8 @@ internal class FolderMotion(private val ios: Boolean = false) {
         extraStart = FloatArray(extraStart.size) { extraAlpha(it) }
         open = expand
         expanded = false
+        extraVisible = !expand || extraStart.any { it > 0f }
+        titleVisible = !expand || titleStart > 0f
         elapsed = 0f
     }
 
@@ -139,6 +149,8 @@ internal class FolderMotion(private val ios: Boolean = false) {
         if (seconds <= 0f) return
         tracks.forEach { it.update(seconds, open) }
         elapsed += seconds
+        if (!extraVisible && elapsed >= 0.010f) extraVisible = true
+        if (!titleVisible && elapsed >= 0.020f) titleVisible = true
     }
 
     private suspend fun nextRenderDeadline(): Long = suspendCancellableCoroutine { frame ->

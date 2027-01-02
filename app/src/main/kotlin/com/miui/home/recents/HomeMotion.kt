@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Matrix
+import android.graphics.RuntimeShader
 import android.view.Choreographer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.nativeCanvas
 import com.miui.home.ui.AppIcon
+import com.miui.home.ui.CONTINUOUS_CORNER_SDF
 import com.miui.home.ui.continuousPath
 import com.miui.home.ui.iconShader
 import androidx.compose.ui.platform.LocalContext
@@ -634,7 +636,10 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
             icon = iconSource, defaultIcon = defaultIcon, irregular = widget?.largeIconMasked == false,
             sparse = widget?.extendBottom == false) == IconTile.Top
         val shader = remember(image) { iconShader(image) }
-        val paint = remember(shader) { Paint(Paint.ANTI_ALIAS_FLAG).also { it.shader = shader } }
+        val flightShader = remember { flightIconShader }
+        val paint = remember(shader, flightShader) {
+            Paint(Paint.ANTI_ALIAS_FLAG).also { it.shader = flightShader ?: shader }
+        }
         val matrix = remember { Matrix() }
         Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
             Canvas(Modifier.size(size).graphicsLayer {
@@ -654,7 +659,6 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
                 val pose = layer.pose
                 if (pose != null && pose.alpha < 1f && pose.width >= 1f && pose.height >= 1f) {
                     val bounds = Size(pose.width, pose.height)
-                    val mask = continuousPath(bounds, pose.radius)
                     // Match the compositor when Home takes over the last frames.
                     val fitWidth = bounds.width / image.width
                     matrix.setScale(fitWidth, fitWidth)
@@ -662,10 +666,17 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
                     scale(this.size.width / bounds.width, this.size.height / bounds.height, Offset.Zero) {
                         drawIntoCanvas {
                             val canvas = it.nativeCanvas
-                            // _paintCutting keeps the image at the top, without repeating the last row.
                             val save = canvas.save()
                             if (cutAtBottom) canvas.clipRect(0f, 0f, bounds.width, image.height * fitWidth)
-                            canvas.drawPath(mask.asAndroidPath(), paint)
+                            if (flightShader != null) {
+                                flightShader.setInputShader("image", shader)
+                                flightShader.setFloatUniform("halfSize", bounds.width * 0.5f, bounds.height * 0.5f)
+                                flightShader.setFloatUniform("radius", pose.radius.coerceIn(0f, bounds.minDimension * 0.5f))
+                                canvas.drawRect(0f, 0f, bounds.width, bounds.height, paint)
+                            } else {
+                                val mask = continuousPath(bounds, pose.radius)
+                                canvas.drawPath(mask.asAndroidPath(), paint)
+                            }
                             canvas.restoreToCount(save)
                         }
                     }
@@ -675,6 +686,21 @@ class HomeMotion(private val app: com.miui.home.HomeApplication? = null) {
     }
 
     private companion object {
+        private const val FLIGHT_ICON_SHADER = """
+uniform shader image;
+uniform float2 halfSize;
+uniform float radius;
+""" + CONTINUOUS_CORNER_SDF + """
+half4 main(float2 point) {
+    float d = distanceToEdge(point - halfSize, halfSize, radius);
+    float cov = 1.0 - smoothstep(-0.5, 0.5, d);
+    if (cov <= 0.0) return half4(0.0);
+    return image.eval(point) * cov;
+}
+"""
+        private val flightIconShader by lazy(LazyThreadSafetyMode.NONE) {
+            runCatching { RuntimeShader(FLIGHT_ICON_SHADER) }.getOrNull()
+        }
         // Anchor to System.nanoTime() so Choreographer matches the scrim's dim release window
         // without double-emitting frame 0 like ValueAnimator does.
         // Fallback delays for hook builds that do not broadcast return_home_dim_release.

@@ -3,6 +3,7 @@ package com.miui.home.ui
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.RuntimeShader
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asAndroidPath
@@ -81,6 +83,42 @@ internal fun workspaceRadius(
         else -> 20f
     }
     return minOf(side * .5f, radius * unit)
+}
+
+private const val SMOOTH_MASK_SHADER = """
+uniform float2 halfSize;
+uniform float radius;
+""" + CONTINUOUS_CORNER_SDF + """
+half4 main(float2 point) {
+    float d = distanceToEdge(point - halfSize, halfSize, radius);
+    if (d <= -1.75) return half4(0.0);
+    // Match the 2.5 px outer soft fade and crisp exterior clip in one GPU pass.
+    float outer = smoothstep(-0.5, 0.5, d);
+    float ring = 0.5 * smoothstep(-1.75, -0.75, d);
+    float erase = max(outer, ring);
+    return half4(0.0, 0.0, 0.0, erase);
+}
+"""
+
+private val smoothMaskShader by lazy(LazyThreadSafetyMode.NONE) {
+    runCatching { RuntimeShader(SMOOTH_MASK_SHADER) }.getOrNull()
+}
+
+/** Cut the edge once at display resolution on GPU without software Bezier path masks. */
+internal fun Modifier.smoothMask(radius: Dp, capsule: Boolean = false): Modifier {
+    val shader = smoothMaskShader ?: return smoothMask(if (capsule) ContinuousCapsule else RoundedRectangle(radius))
+    return graphicsLayer {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }.drawWithCache {
+        val r = if (capsule) size.minDimension * 0.5f else minOf(radius.toPx(), size.minDimension * 0.5f)
+        val brush = ShaderBrush(shader)
+        onDrawWithContent {
+            drawContent()
+            shader.setFloatUniform("halfSize", size.width * 0.5f, size.height * 0.5f)
+            shader.setFloatUniform("radius", r)
+            drawRect(brush, blendMode = BlendMode.DstOut)
+        }
+    }
 }
 
 /** Cut the edge once at display resolution. A hardware clip on the blur

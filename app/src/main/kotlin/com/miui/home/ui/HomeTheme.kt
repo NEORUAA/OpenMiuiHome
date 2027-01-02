@@ -386,9 +386,10 @@ internal fun WorkspaceGlass(
         Box(modifier.background(tint, shape), content = content)
         return
     }
+    val capsule = shape == ContinuousCapsule
     if (!material.glass) {
         Box(modifier) {
-            ClassicBlurLayer(Modifier.matchParentSize().smoothMask(shape), radius, classic, dark) {
+            ClassicBlurLayer(Modifier.matchParentSize().smoothMask(radius, capsule), radius, classic, dark) {
                 Glass(Modifier.matchParentSize(), radius, shape, opacity = .24f, light = !dark, blur = classic.blur) {}
             }
             content()
@@ -397,7 +398,7 @@ internal fun WorkspaceGlass(
     }
     val silhouette = remember(radius) { GlassShape(radius) }
     Box(modifier) {
-        WorkspaceGlassLayer(Modifier.matchParentSize().smoothMask(shape), radius, token) {
+        WorkspaceGlassLayer(Modifier.matchParentSize().smoothMask(radius, capsule), radius, token) {
             val backdrop = wallpaperBackdrop()
             if (backdrop == null) {
                 Glass(Modifier.matchParentSize(), radius, shape, opacity = .27f, blur = 12.dp) {}
