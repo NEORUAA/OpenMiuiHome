@@ -478,6 +478,9 @@
     <string name="ios_remove_page_title">Remove This Page?</string>
     <string name="ios_remove_page_body">Apps on this page will continue to be available in your App Library.</string>
     <string name="ios_remove_page_button">Remove</string>
+    <string name="ios_close_locked_task_title">Close “%1$s”?</string>
+    <string name="ios_close_locked_task_message">This app is locked in Recent Tasks.</string>
+    <string name="ios_close_locked_task_confirm">Close</string>
     <string name="ios_delete_app">Delete App</string>
     <string name="ios_remove_named_item">Remove “%1$s”?</string>
     <string name="ios_badge_overflow" translatable="false">%1$s+</string>

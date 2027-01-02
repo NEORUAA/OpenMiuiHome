@@ -1933,6 +1933,20 @@ class WorkspaceTest {
         assertEquals(1f, stack.shadowAlpha(-0.23f, highLevel = false), 0.0001f)
         assertEquals(0.6f, stack.shadowAlpha(-0.28f, highLevel = false), 0.001f)
         assertEquals(0f, stack.shadowAlpha(-0.36f, highLevel = false), 0.0001f)
+
+        // Miuix swipe dismiss & pull-down lock align with stock velocity and reversal checks.
+        val density = 3f
+        assertTrue(com.miui.home.recents.miuixVerticalSwipeDismisses(-30f * density, -900f * density, density))
+        assertTrue(com.miui.home.recents.miuixVerticalSwipeDismisses(-80f * density, 0f, density))
+        assertFalse(com.miui.home.recents.miuixVerticalSwipeDismisses(-80f * density, 500f * density, density))
+        assertFalse(com.miui.home.recents.miuixVerticalSwipeDismisses(-30f * density, 0f, density))
+        assertTrue(com.miui.home.recents.miuixVerticalSwipeTogglesLock(70f * density, 0f, density, canLock = true))
+        assertFalse(com.miui.home.recents.miuixVerticalSwipeTogglesLock(70f * density, -400f * density, density, canLock = true))
+        assertFalse(com.miui.home.recents.miuixVerticalSwipeTogglesLock(70f * density, 0f, density, canLock = false))
+        assertTrue(com.miui.home.recents.miuixHorizontalSwipeDismisses(-25f * density, -950f * density, density))
+        assertTrue(com.miui.home.recents.miuixHorizontalSwipeDismisses(70f * density, 0f, density))
+        assertFalse(com.miui.home.recents.miuixHorizontalSwipeDismisses(70f * density, -500f * density, density))
+        assertFalse(com.miui.home.recents.miuixHorizontalSwipeDismisses(-25f * density, 950f * density, density))
     }
 
     @Test

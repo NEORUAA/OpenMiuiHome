@@ -118,8 +118,12 @@ import com.miui.home.theme.ios.IosHomeGestureBar
 import com.miui.home.theme.ios.iosDeckDimming
 import com.miui.home.theme.ios.iosDeckDismisses
 import com.miui.home.theme.ios.iosDeckHeaderOpacity
+import com.miui.home.theme.ios.iosDeckLockThreshold
 import com.miui.home.theme.ios.iosDeckPagingSpring
+import com.miui.home.theme.ios.iosDeckTogglesLock
 import com.miui.home.theme.ios.iosFreeformBackdrop
+import com.miui.home.theme.ios.iosLockedDeckDismisses
+import com.miui.home.theme.ios.iosLockedDeckSlowThreshold
 import com.miui.home.theme.ios.iosRubberBand
 import com.miui.home.theme.ios.iosRubberBandTravel
 import com.miui.home.theme.ios.IOS_DECK_HEADER_SNAPSHOT_GAP_DP
@@ -143,9 +147,21 @@ import com.miui.home.theme.ios.IOS_ICON_CORNER_RATIO
 import com.miui.home.theme.ios.IOS_SWITCHER_DIMMING_ALPHA
 import com.miui.home.theme.ios.LocalIosAppearance
 import com.miui.home.ui.*
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop as GlasmioGlassBackdrop
+import io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop
+import io.github.neoruaa.glasmio.glass.rememberSharedGlassBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop as GlasmioBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop as rememberGlasmioLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonLayout
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -305,12 +321,32 @@ private fun ComponentActivity.OverviewContent(
     var tasks by remember { mutableStateOf(drag?.initialTasks) }
     var leaving by remember(visit) { mutableStateOf(emptySet<Int>()) }
     var cleaning by remember(visit) { mutableStateOf(false) }
-    var draggedCard by remember { mutableStateOf<Pair<Int, Float>?>(null) }
     val cleanProgress = remember(visit) { Animatable(0f) }
     var selected by remember { mutableStateOf<SelectedTask?>(null) }
+    var pendingLockedDismiss by remember(visit) { mutableStateOf<RecentTask?>(null) }
+    var retainedLockedDismiss by remember(visit) { mutableStateOf<RecentTask?>(null) }
+    var confirmedLockedDismissId by remember(visit) { mutableStateOf<Int?>(null) }
+    var alertAnimatingCards by remember(visit) { mutableStateOf(emptySet<Int>()) }
+    var alertDamageFrame by remember(visit) { mutableIntStateOf(0) }
     var focusTask by remember { mutableStateOf<Int?>(null) }
     val carouselAnimation = remember { mutableStateOf<Job?>(null) }
     var pairing by remember { mutableStateOf<RecentTask?>(null) }
+    LaunchedEffect(pendingLockedDismiss) {
+        if (pendingLockedDismiss != null) {
+            retainedLockedDismiss = pendingLockedDismiss
+        } else if (retainedLockedDismiss != null) {
+            delay(450L)
+            retainedLockedDismiss = null
+        }
+    }
+    LaunchedEffect(visible) {
+        if (!visible) {
+            pendingLockedDismiss = null
+            retainedLockedDismiss = null
+            confirmedLockedDismissId = null
+            alertAnimatingCards = emptySet()
+        }
+    }
     val blurred = state.entries(Preference.BLURRED)
     val scope = rememberCoroutineScope()
     val iosPhone = state.iosHome && !tablet
@@ -401,7 +437,35 @@ private fun ComponentActivity.OverviewContent(
         Modifier.absolutePadding((free.left - root.left).toDp(), (free.top - root.top).toDp(),
             (root.right - free.right).toDp(), (root.bottom - free.bottom).toDp())
     }
-    BoxWithConstraints(Modifier.overviewOrientation(LocalOverviewRotation.current).then(backdrop).then(pane),
+    val alertCaptureActive = state.iosHome && (pendingLockedDismiss != null || retainedLockedDismiss != null)
+    val cardsBackdrop = if (state.iosHome) rememberGlasmioLayerBackdrop() else null
+    val alertBackdrop = if (cardsBackdrop != null) {
+        val base = rememberCrossWindowBackdrop(GlasmioGlassBackdrop.current)
+        rememberSharedGlassBackdrop(base, cardsBackdrop)
+    } else null
+    val captureCards = if (cardsBackdrop != null) {
+        Modifier.conditionalLayerBackdrop(cardsBackdrop, captureEnabled = alertCaptureActive, reuseContent = true)
+            .trackBackdropPosition(cardsBackdrop)
+    } else Modifier
+    if (alertCaptureActive && alertAnimatingCards.isNotEmpty()) {
+        LaunchedEffect(Unit) {
+            while (true) {
+                withFrameNanos { alertDamageFrame++ }
+            }
+        }
+    }
+    val hostDamage = if (cardsBackdrop != null) {
+        Modifier.graphicsLayer {}.drawBehind {
+            // The cross-window alert dialog shares cardsBackdrop's RenderNode tree on
+            // RenderThread. While the dialog animates, its tree walk can consume child
+            // RenderNode dirty bits before Launcher draws; re-recording this unshared host
+            // node keeps Launcher's damage rect non-empty so cards spring smoothly.
+            if (alertDamageFrame == Int.MIN_VALUE) drawRect(Color.Transparent)
+        }
+    } else Modifier
+    Box(Modifier.fillMaxSize().then(hostDamage)) {
+    Box(Modifier.fillMaxSize().then(captureCards)) {
+    BoxWithConstraints(Modifier.fillMaxSize().overviewOrientation(LocalOverviewRotation.current).then(backdrop).then(pane),
         contentAlignment = Alignment.Center) {
         val loaded = tasks ?: return@BoxWithConstraints
         val entries = remember(loaded, splitStage) {
@@ -410,6 +474,14 @@ private fun ComponentActivity.OverviewContent(
                 if (entry.contains(occupied)) entry.panes.map { it.task }.filterNot { it.id == occupied }
                 else listOf(entry)
             }.distinctBy { it.id }
+        }
+        LaunchedEffect(entries) {
+            if (pendingLockedDismiss != null && entries.none { it.id == pendingLockedDismiss?.id }) {
+                pendingLockedDismiss = null
+            }
+            if (confirmedLockedDismissId != null && entries.none { it.id == confirmedLockedDismissId }) {
+                confirmedLockedDismissId = null
+            }
         }
         val pageHeight = maxHeight
         val density = LocalDensity.current
@@ -497,21 +569,12 @@ private fun ComponentActivity.OverviewContent(
         val inset = layout.waterfallInset(entries.size)
         val fillStiffness = RecentLayout.FILL_STIFFNESS / (durationScale * durationScale)
         val lifts = if (layout.iosDeck) remember(layout) { mutableStateMapOf<Int, Float>() } else null
-        val onDragProgress: (Int, Float) -> Unit = { id, fraction ->
-            draggedCard = when {
-                fraction > .001f -> id to fraction
-                draggedCard?.first == id -> null
-                else -> draggedCard
-            }
+        val onAlertAnimating: (Int, Boolean) -> Unit = { id, active ->
+            alertAnimatingCards = if (active) alertAnimatingCards + id else alertAnimatingCards - id
         }
         val sourcePosition = remember(generation, source) { arrayOfNulls<LayoutCoordinates>(1) }
         val drawTask: @Composable (RecentTask, Int, Modifier, () -> Float) -> Unit = { entry, index, modifier, depth ->
             val locked = entry.locked(state)
-            val neighborFade = {
-                val active = draggedCard
-                if (active == null || active.first == entry.id) 1f
-                else (1f - active.second * 2f).coerceIn(0f, 1f)
-            }
             val cleaningModifier = if (entry.contains(source)) {
                 modifier.onPlaced { sourcePosition[0] = it }
             } else if (!cleaning || entry.id !in leaving) modifier else modifier.graphicsLayer {
@@ -540,8 +603,13 @@ private fun ComponentActivity.OverviewContent(
                     focusTask = null
                     selected = it
                 }, scope, { dismiss(entry) },
-                { protect(entry) }, depth, layout, corners, visible && !cleaning,
-                splitStage != null && !entry.dockable, lifts, durationScale, neighborFade, onDragProgress) { departing ->
+                { protect(entry) },
+                { pendingLockedDismiss = entry },
+                confirmedLockedDismissId == entry.id,
+                { if (confirmedLockedDismissId == entry.id) confirmedLockedDismissId = null },
+                depth, layout, corners, visible && !cleaning && pendingLockedDismiss == null,
+                splitStage != null && !entry.dockable, lifts, durationScale,
+                onAlertAnimating) { departing ->
                 leaving = if (departing) leaving + entry.id else leaving - entry.id
             }
         }
@@ -675,8 +743,9 @@ private fun ComponentActivity.OverviewContent(
                 layout.firstPage(embedded && source == null, entries.size)
             }
             val initialPage = if (embedded && !visible && drag != null) 0 else startPage
-            RecentCarousel(entries, layout, initialPage, keyboardFocus?.taskId ?: focusTask, drag, visible && !cleaning, carouselAnimation,
-                home, embedded && selected == null, corners.radius, leaving, durationScale, cards, progress, lifts, drawTask)
+            RecentCarousel(entries, layout, initialPage, keyboardFocus?.taskId ?: focusTask, drag,
+                visible && !cleaning && pendingLockedDismiss == null, carouselAnimation,
+                home, embedded && selected == null && pendingLockedDismiss == null, corners.radius, leaving, durationScale, cards, progress, lifts, drawTask)
         }
         if (!state.iosHome && selected == null && (visible || hideStatus && !tablet)) {
             val reveal = Modifier.graphicsLayer {
@@ -692,7 +761,6 @@ private fun ComponentActivity.OverviewContent(
                         } == true
                         val targetIds = plan.targets.mapTo(mutableSetOf()) { it.id }
                         cleaning = true
-                        draggedCard = null
                         leaving = leaving + targetIds
                         scope.launch {
                             val scene = MotionScene.ClearTasks.start()
@@ -790,15 +858,61 @@ private fun ComponentActivity.OverviewContent(
             }
         }
     }
+    }
+    if (state.iosHome && alertBackdrop != null) {
+        IosLockedTaskDismissDialog(
+            task = pendingLockedDismiss,
+            retained = retainedLockedDismiss,
+            backdrop = alertBackdrop,
+            onDismiss = { pendingLockedDismiss = null },
+            onConfirm = { target ->
+                pendingLockedDismiss = null
+                confirmedLockedDismissId = target.id
+            },
+        )
+    }
+    }
+}
+
+@Composable
+private fun IosLockedTaskDismissDialog(
+    task: RecentTask?,
+    retained: RecentTask?,
+    backdrop: GlasmioBackdrop,
+    onDismiss: () -> Unit,
+    onConfirm: (RecentTask) -> Unit,
+) {
+    val active = task ?: retained ?: return
+    GlasmioAlertDialog(
+        visible = task != null,
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.ios_close_locked_task_title, active.title),
+        message = stringResource(R.string.ios_close_locked_task_message),
+        backdrop = backdrop,
+        buttonLayout = GlasmioAlertButtonLayout.Automatic,
+        buttons = listOf(
+            GlasmioAlertButtonSpec(
+                label = stringResource(R.string.cancel),
+                onClick = onDismiss,
+                role = GlasmioAlertButtonRole.Cancel,
+            ),
+            GlasmioAlertButtonSpec(
+                label = stringResource(R.string.ios_close_locked_task_confirm),
+                onClick = { onConfirm(active) },
+                role = GlasmioAlertButtonRole.Destructive,
+            ),
+        ),
+    )
 }
 
 @Composable
 private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentTask, index: Int, locked: Boolean, blurred: Boolean, height: Dp, modifier: Modifier,
     open: (Rect) -> Unit, details: (RecentTask) -> Unit, options: (SelectedTask) -> Unit,
     overviewScope: CoroutineScope, dismiss: suspend () -> Boolean, lock: () -> Unit,
+    requestLockedDismiss: () -> Unit, confirmLockedDismiss: Boolean, onConfirmLockedDismissHandled: () -> Unit,
     depth: () -> Float, layout: RecentLayout, corners: TaskCorners, interactive: Boolean,
     unsupported: Boolean, lifts: MutableMap<Int, Float>?, durationScale: Float,
-    neighborHeaderAlpha: () -> Float, onDragProgress: (Int, Float) -> Unit, onLeaving: (Boolean) -> Unit) {
+    onAlertAnimating: (Int, Boolean) -> Unit, onLeaving: (Boolean) -> Unit) {
     val verticalGrid = layout.vertical
     val iosDeck = layout.iosDeck
     val iosCard = iosDeck || layout.iosGrid
@@ -823,11 +937,20 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
     }
     val privacy = stringResource(R.string.hide_preview)
     var displacement by remember(task.id) { mutableFloatStateOf(0f) }
-    var cardExtent by remember(task.id) { mutableFloatStateOf(1f) }
     var leaving by remember { mutableStateOf(false) }
+    var returning by remember(task.id) { mutableStateOf(false) }
+    var restoreGeneration by remember(task.id) { mutableIntStateOf(0) }
     var restoring by remember { mutableStateOf<Job?>(null) }
+    val alertMotionActive = iosCard && (returning || leaving)
+    DisposableEffect(task.id, alertMotionActive) {
+        if (alertMotionActive) onAlertAnimating(task.id, true)
+        onDispose {
+            if (alertMotionActive) onAlertAnimating(task.id, false)
+        }
+    }
     val scope = rememberCoroutineScope()
     val velocity = remember(task.id) { VelocityTracker() }
+    val rawVelocity = remember(task.id) { VelocityTracker() }
     var killDistance by remember(task.id) { mutableFloatStateOf(0f) }
     var tracking by remember(task.id) { mutableStateOf(false) }
     val paging = if (iosCard) remember(layout) { iosDeckPagingSpring(layout.width / layout.unit) } else null
@@ -841,52 +964,59 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
     DisposableEffect(lifts, task.id) {
         onDispose {
             lifts?.remove(task.id)
-            onDragProgress(task.id, 0f)
         }
     }
     fun place(value: Float) {
         displacement = value
-        if (lifts != null && !locked) {
+        if (lifts != null && (!locked || leaving)) {
             if (value >= 0f) lifts.remove(task.id)
             else lifts[task.id] = (-value / killDistance.coerceAtLeast(1f)).coerceAtMost(1f)
         }
     }
     fun startDrag() {
         restoring?.cancel()
+        restoreGeneration++
+        returning = false
+        tracking = true
         motion.takeCards()
         velocity.resetTracking()
+        rawVelocity.resetTracking()
         if (iosCard) {
-            tracking = true
             killDistance = if (layout.iosGrid) (cardBounds()?.bottom ?: layout.height)
                 else layout.centerY / layout.magnification(depth()) + layout.cardHeight * .5f
         }
     }
-    fun reportDrag(value: Float) {
-        val fraction = if (cardExtent > 1f) (abs(value) / cardExtent).coerceIn(0f, 1f) else 0f
-        onDragProgress(task.id, fraction)
-    }
     fun updateDisplacement(delta: Float, threshold: Float) {
         val previous = displacement
         displacement += delta
-        reportDrag(displacement)
         if (abs(previous) < threshold && abs(displacement) >= threshold) {
             home.haptics.play(HomeHaptics.Effect.LIGHT)
         }
     }
-    fun restore(speed: Float = 0f) {
+    fun restore(speed: Float = 0f, waitForAlertFrame: Boolean = false) {
         restoring?.cancel()
         tracking = false
+        val generation = ++restoreGeneration
+        returning = true
         restoring = scope.launch {
-            val spec = paging ?: spring(.85f, 510f / (durationScale * durationScale))
-            animate(displacement, 0f, speed, spec) { value, _ ->
-                place(value)
-                if (!iosCard) reportDrag(value)
+            try {
+                // Let the confirmation Dialog finish its first-frame window setup before
+                // starting the return spring so the initial curve isn't skipped by a hitch.
+                if (waitForAlertFrame) withFrameNanos {}
+                val spec = paging ?: spring(.85f, 510f / (durationScale * durationScale))
+                animate(displacement, 0f, speed, spec) { value, _ ->
+                    place(value)
+                }
+            } finally {
+                if (restoreGeneration == generation) returning = false
             }
-            if (!iosCard) onDragProgress(task.id, 0f)
         }
     }
     fun glideOut(target: Float, speed: Float) {
         if (leaving) return
+        restoring?.cancel()
+        restoreGeneration++
+        returning = false
         leaving = true
         tracking = false
         if (!iosDeck) onLeaving(true)
@@ -902,27 +1032,33 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                 val exitSpec = paging ?: spring(.87f, 540f / (durationScale * durationScale))
                 exit.animateTo(if (iosCard) target else target * 1.25f, exitSpec, initialVelocity = carry) {
                     place(value)
-                    if (!iosCard) reportDrag(value)
                 }
                 removed = dismiss()
             } finally {
                 scene.close()
-                if (!iosCard) onDragProgress(task.id, 0f)
                 if (!iosDeck) onLeaving(false)
                 if (!removed) {
                     leaving = false
+                    lifts?.remove(task.id)
                     restore()
                 }
             }
         }
     }
+    LaunchedEffect(confirmLockedDismiss) {
+        if (confirmLockedDismiss && iosCard) {
+            onConfirmLockedDismissHandled()
+            val travel = if (layout.iosGrid) (cardBounds()?.bottom ?: layout.height)
+                else layout.centerY / layout.magnification(depth()) + layout.cardHeight * .5f
+            killDistance = travel.coerceAtLeast(1f)
+            glideOut(-killDistance, speed = 0f)
+        }
+    }
     val position = modifier.graphicsLayer {
         compositingStrategy = CompositingStrategy.ModulateAlpha
-        cardExtent = (if (verticalGrid) size.width else size.height).coerceAtLeast(1f)
         if (verticalGrid) {
-            val amount = if (locked) afterFrictionValue(displacement, size.width) else displacement
-            translationX = amount
-            alpha = (1f - abs(amount) / size.width).coerceIn(0f, 1f)
+            translationX = displacement
+            alpha = (1f - abs(displacement) / size.width).coerceIn(0f, 1f)
         } else {
             if (iosCard) {
                 translationY = displacement
@@ -941,6 +1077,8 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
     val card = if (!interactive) position else position.pointerInput(locked, task.id, layout, leaving) {
         if (leaving) return@pointerInput
         var rawOffset = 0f
+        var lockedHapticFired = false
+        var lockToggleHapticFired = false
         var lastMove = 0L
         // VelocityTracker retains the last moving samples while the finger is stationary.
         fun releaseSpeed(): Float {
@@ -948,20 +1086,24 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
             val speed = velocity.calculateVelocity()
             return if (verticalGrid) speed.x else speed.y
         }
+        fun releaseRawSpeed(): Float {
+            if (SystemClock.uptimeMillis() - lastMove > 60L) return 0f
+            return rawVelocity.calculateVelocity().y
+        }
         if (verticalGrid) {
             detectHorizontalDragGestures(
                 onDragStart = { startDrag() },
                 onDragCancel = { restore() },
                 onDragEnd = {
                     val speed = releaseSpeed()
-                    if (abs(displacement) > 60.dp.toPx() && !locked) {
+                    if (miuixHorizontalSwipeDismisses(displacement, speed, density)) {
                         glideOut(if (displacement < 0) -size.width.toFloat() else size.width.toFloat(), speed)
                     } else restore(speed)
                 }
             ) { change, amount ->
                 change.consume()
                 lastMove = change.uptimeMillis
-                updateDisplacement(if (locked) amount * .24f else amount, 60.dp.toPx())
+                updateDisplacement(amount, 60.dp.toPx())
                 velocity.addPosition(change.uptimeMillis, Offset(displacement, 0f))
             }
         } else detectVerticalDragGestures(
@@ -973,25 +1115,51 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                     locked -> -iosRubberBandTravel(-displacement, layout.cardHeight)
                     else -> displacement
                 }
+                lockedHapticFired = false
+                lockToggleHapticFired = false
                 lastMove = SystemClock.uptimeMillis()
             },
             onDragCancel = { restore() },
             onDragEnd = {
                 val speed = releaseSpeed()
-                val remove = if (iosCard) {
-                    iosDeckDismisses(-displacement, -speed, killDistance, layout.unit * layout.scale)
-                } else displacement < -68.dp.toPx()
-                if (remove && !locked) {
-                    glideOut(if (iosCard) -killDistance else -size.height.toFloat(), speed)
+                if (iosCard) {
+                    val rawSpeed = releaseRawSpeed()
+                    val point = layout.unit * layout.scale
+                    when {
+                        iosDeckTogglesLock(rawOffset, rawSpeed, point, layout.unit) -> {
+                            lock()
+                            restore(speed)
+                        }
+                        locked -> {
+                            val prompt = iosLockedDeckDismisses(
+                                rawUp = -rawOffset,
+                                rawUpSpeed = -rawSpeed,
+                                travel = killDistance,
+                                point = point,
+                                unit = layout.unit,
+                            )
+                            restore(speed, waitForAlertFrame = prompt)
+                            if (prompt) requestLockedDismiss()
+                        }
+                        iosDeckDismisses(-displacement, -speed, killDistance, point) -> {
+                            glideOut(-killDistance, speed)
+                        }
+                        else -> restore(speed)
+                    }
                 } else {
-                    if (!iosCard && displacement > 65.dp.toPx()) lock()
-                    restore(speed)
+                    if (miuixVerticalSwipeDismisses(displacement, speed, density)) {
+                        glideOut(-size.height.toFloat(), speed)
+                    } else {
+                        if (miuixVerticalSwipeTogglesLock(displacement, speed, density, canLock = task.id >= 0)) lock()
+                        restore(speed)
+                    }
                 }
             }
         ) { change, amount ->
             change.consume()
             lastMove = change.uptimeMillis
             if (iosCard) {
+                val previousRaw = rawOffset
                 rawOffset += amount
                 val offset = when {
                     rawOffset > 0f -> iosRubberBand(rawOffset, layout.cardHeight)
@@ -999,8 +1167,25 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                     else -> rawOffset.coerceAtLeast(-killDistance)
                 }
                 place(offset)
+                rawVelocity.addPosition(change.uptimeMillis, Offset(0f, rawOffset))
+                val lockThreshold = iosDeckLockThreshold(layout.unit)
+                if (!lockToggleHapticFired && previousRaw < lockThreshold && rawOffset >= lockThreshold) {
+                    lockToggleHapticFired = true
+                    home.haptics.play(HomeHaptics.Effect.LIGHT)
+                } else if (rawOffset < lockThreshold * .85f) {
+                    lockToggleHapticFired = false
+                }
+                if (locked) {
+                    val slowThreshold = iosLockedDeckSlowThreshold(killDistance, layout.unit * layout.scale, layout.unit)
+                    if (!lockedHapticFired && -previousRaw < slowThreshold && -rawOffset >= slowThreshold) {
+                        lockedHapticFired = true
+                        home.haptics.play(HomeHaptics.Effect.LIGHT)
+                    } else if (-rawOffset < slowThreshold * .85f) {
+                        lockedHapticFired = false
+                    }
+                }
             } else {
-                updateDisplacement(if (locked && amount < 0f) amount * .24f else amount,
+                updateDisplacement(amount,
                     if (displacement < 0f) 68.dp.toPx() else 65.dp.toPx())
             }
             velocity.addPosition(change.uptimeMillis, Offset(0f, displacement))
@@ -1008,10 +1193,14 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
     }
     val highlighted = iosCard && (pressed || tracking)
     val titleVisibility = if (iosCard) animateFloatAsState(
-        if (tracking || leaving) 0f else 1f,
+        if ((tracking && displacement < 0f) || leaving) 0f else 1f,
         spring(1f, IOS_DECK_KILL_STIFFNESS),
         label = "Card title visibility",
-    ) else null
+    ) else animateFloatAsState(
+        if ((tracking && (if (verticalGrid) abs(displacement) > 0f else displacement < 0f)) || leaving) 0f else 1f,
+        tween((150 * durationScale).roundToInt()),
+        label = "Miuix card header visibility",
+    )
     val touchScale = if (iosCard) animateFloatAsState(
         targetValue = when {
             !highlighted -> 1f
@@ -1058,11 +1247,11 @@ private fun ComponentActivity.TaskCard(repository: TaskRepository, task: RecentT
                 val reveal = motion.drag?.settling?.let { (it * 2f).coerceIn(0f, 1f) } ?: 1f
                 alpha = reveal * iosDeckHeaderOpacity(depth()) * (motion.deckHome?.headerAlpha ?: 1f) *
                     (1f - home.transitions.motion.taskExpansion) *
-                    (titleVisibility?.value ?: 1f)
+                    titleVisibility.value
             } else {
                 val distance = ((-depth() - .35f) * 6f).coerceIn(0f, 1f)
                 val reveal = motion.drag?.settling?.let { (it * 1.6f - .1f).coerceIn(0f, 1f) } ?: 1f
-                alpha = reveal * (1f - distance) * neighborHeaderAlpha()
+                alpha = reveal * (1f - distance) * titleVisibility.value
             }
         }, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(iconGap)) {

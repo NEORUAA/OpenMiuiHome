@@ -164,6 +164,36 @@ internal fun iosDeckDismisses(up: Float, upSpeed: Float, travel: Float, point: F
     return upSpeed > threshold || upSpeed >= -threshold && up >= travel * .5f
 }
 
+/** Downward finger travel needed to toggle lock on an iOS recents card. */
+internal fun iosDeckLockThreshold(unit: Float): Float = 65f * unit
+
+/** Pull-down trigger for locking/unlocking an iOS recents card without firing on upward reversal. */
+internal fun iosDeckTogglesLock(rawDown: Float, rawDownSpeed: Float, point: Float, unit: Float): Boolean =
+    rawDown >= iosDeckLockThreshold(unit) && rawDownSpeed >= -300f * point
+
+/** Slow-pull distance (in finger pixels) needed to prompt dismissal of a locked iOS card. */
+internal fun iosLockedDeckSlowThreshold(travel: Float, point: Float, unit: Float): Float =
+    minOf(travel * .5f, 150f * unit).coerceAtLeast(62f * point)
+
+/**
+ * Confirmation trigger for swiping up a locked card in iOS recents.
+ * Evaluates raw finger travel and speed before rubber-band resistance so quick flicks match
+ * [iosDeckDismisses] while deliberate slow pulls prompt at a comfortable distance.
+ */
+internal fun iosLockedDeckDismisses(
+    rawUp: Float,
+    rawUpSpeed: Float,
+    travel: Float,
+    point: Float,
+    unit: Float,
+): Boolean {
+    val minUp = 62f * point
+    if (rawUp < minUp) return false
+    val speedThreshold = 300f * point
+    if (rawUpSpeed > speedThreshold) return true
+    return rawUpSpeed >= -speedThreshold && rawUp >= iosLockedDeckSlowThreshold(travel, point, unit)
+}
+
 internal fun iosDeckPagingSpring(widthDp: Float): SpringSpec<Float> {
     // UIScrollView applies pull and then friction once per ms. Match its decay
     // and spring frequency in the host's continuous-time integrator.

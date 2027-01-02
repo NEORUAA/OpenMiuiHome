@@ -59,6 +59,10 @@ import com.miui.home.theme.ios.iosClosePositionResponse
 import com.miui.home.theme.ios.iosDeckMagnification
 import com.miui.home.theme.ios.iosDeckDimming
 import com.miui.home.theme.ios.iosDeckDismisses
+import com.miui.home.theme.ios.iosDeckLockThreshold
+import com.miui.home.theme.ios.iosDeckTogglesLock
+import com.miui.home.theme.ios.iosLockedDeckDismisses
+import com.miui.home.theme.ios.iosLockedDeckSlowThreshold
 import com.miui.home.theme.ios.iosRubberBand
 import com.miui.home.theme.ios.iosRubberBandTravel
 import com.miui.home.theme.ios.iosDeckHeaderOpacity
@@ -728,6 +732,21 @@ class IosThemeTest {
         assertTrue(iosDeckDismisses(155f, 900f, 676f, .7f))
         assertTrue(iosDeckDismisses(349f, 0f, 676f, .7f))
         assertFalse(iosDeckDismisses(349f, -800f, 676f, .7f))
+
+        // Locked iOS cards prompt confirmation on flick up or steady pull, ignoring short nudges or downward cancels.
+        assertEquals(150f, iosLockedDeckSlowThreshold(676f, .7f, 1f), .001f)
+        assertFalse(iosLockedDeckDismisses(40f, 1250f, 676f, .7f, 1f))
+        assertFalse(iosLockedDeckDismisses(110f, 0f, 676f, .7f, 1f))
+        assertTrue(iosLockedDeckDismisses(110f, 400f, 676f, .7f, 1f))
+        assertTrue(iosLockedDeckDismisses(160f, 0f, 676f, .7f, 1f))
+        assertFalse(iosLockedDeckDismisses(200f, -400f, 676f, .7f, 1f))
+        assertTrue(iosLockedDeckDismisses(120f, 0f, 220f, .3f, 1f))
+
+        // Pulling down an iOS card toggles lock/unlock past 65dp unless reversed upward.
+        assertEquals(65f, iosDeckLockThreshold(1f), .001f)
+        assertFalse(iosDeckTogglesLock(50f, 0f, .7f, 1f))
+        assertTrue(iosDeckTogglesLock(70f, 0f, .7f, 1f))
+        assertFalse(iosDeckTogglesLock(90f, -400f, .7f, 1f))
         for (travel in listOf(0f, 5f, 120f, 900f)) {
             val shown = iosRubberBand(travel, 676f)
             assertEquals(travel, iosRubberBandTravel(shown, 676f), .001f)

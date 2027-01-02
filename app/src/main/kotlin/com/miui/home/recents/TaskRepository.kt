@@ -580,9 +580,11 @@ class TaskRepository(private val context: Context) {
 
     fun dismiss(task: RecentTask, clearAll: Boolean = false): Boolean {
         context.home.trial?.let { return !it.liveTasks && it.dismiss(task.id) }
-        if (task.locked(context.home.load())) return false
-        val packageLocked = task.packageName in systemLocks(task.userId)
-        if (SiblingLocks.locked(task.id, task.lockKey, packageLocked)) return false
+        if (clearAll) {
+            val locked = task.locked(context.home.load()) ||
+                SiblingLocks.locked(task.id, task.lockKey, task.packageName in systemLocks(task.userId))
+            if (locked) return false
+        }
         if (task.panes.isNotEmpty()) return task.panes.all { dismiss(it.task, clearAll) }
         if (task.id < 0) {
             val key = task.app?.key?.key ?: return false

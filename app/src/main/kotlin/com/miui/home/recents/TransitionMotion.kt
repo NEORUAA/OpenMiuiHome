@@ -101,6 +101,35 @@ internal fun cardSwipeTransform(
     }
 }
 
+private const val MIUIX_SWIPE_ESCAPE_DP_PER_SEC = 800f
+private const val MIUIX_SWIPE_REVERSE_DP_PER_SEC = 150f
+
+/** Matches SwipeHelperForRecents.isDismissGesture for horizontal/stack cards (vertical drag). */
+internal fun miuixVerticalSwipeDismisses(displacement: Float, speed: Float, density: Float): Boolean {
+    if (displacement >= 0f) return false
+    val escape = MIUIX_SWIPE_ESCAPE_DP_PER_SEC * density
+    if (speed < -escape) return true
+    return displacement < -68f * density && speed <= MIUIX_SWIPE_REVERSE_DP_PER_SEC * density
+}
+
+/** Pull-down lock/unlock gesture on horizontal/stack cards, guarding against upward reversal. */
+internal fun miuixVerticalSwipeTogglesLock(
+    displacement: Float,
+    speed: Float,
+    density: Float,
+    canLock: Boolean,
+): Boolean = canLock && displacement > 65f * density && speed >= -MIUIX_SWIPE_REVERSE_DP_PER_SEC * density
+
+/** Matches SwipeHelperForRecents.isDismissGesture for vertical-grid cards (horizontal drag). */
+internal fun miuixHorizontalSwipeDismisses(displacement: Float, speed: Float, density: Float): Boolean {
+    if (displacement == 0f) return false
+    val escape = MIUIX_SWIPE_ESCAPE_DP_PER_SEC * density
+    if (abs(speed) > escape && speed * displacement > 0f) return true
+    if (abs(displacement) <= 60f * density) return false
+    val reverse = MIUIX_SWIPE_REVERSE_DP_PER_SEC * density
+    return if (displacement > 0f) speed >= -reverse else speed <= reverse
+}
+
 internal fun backPull(distanceDp: Float): Float {
     val amount = distanceDp.coerceAtLeast(0f) / 110f
     if (amount <= .8f) return amount

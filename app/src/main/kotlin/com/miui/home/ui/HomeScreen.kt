@@ -1246,8 +1246,10 @@ private fun WorkspaceSurface(
             val cards: @Composable () -> Unit = {
                 activity.Overview(state, 0, drag, { overviewProgress }, sceneBlur) { overview.close() }
             }
-            if (pane == null) cards()
-            else OverlayOverview(pane, overview, { overviewProgress }, cards)
+            WithIosScene(if (metrics.ios) filteredWallpaper else null) {
+                if (pane == null) cards()
+                else OverlayOverview(pane, overview, { overviewProgress }, cards)
+            }
             if (overviewDock && !externalDock && overview.inline) {
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = overviewProgress.coerceIn(0f, 1f) }) {
                     Hotseat(ui, state, catalog, metrics, null)

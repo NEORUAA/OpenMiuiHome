@@ -472,6 +472,9 @@
     <string name="ios_remove_page_title">要移除此頁面嗎？</string>
     <string name="ios_remove_page_body">此頁面上的App在你的「App資料庫」中將仍可使用。</string>
     <string name="ios_remove_page_button">移除</string>
+    <string name="ios_close_locked_task_title">關閉「%1$s」？</string>
+    <string name="ios_close_locked_task_message">此 App 已在最近使用的任務中鎖定。</string>
+    <string name="ios_close_locked_task_confirm">關閉</string>
     <string name="ios_delete_app">刪除 App</string>
     <string name="ios_remove_named_item">移除「%1$s」？</string>
     <string name="home_switch_personal_assistant">選擇資訊助手</string>

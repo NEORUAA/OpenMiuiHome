@@ -472,6 +472,9 @@
     <string name="ios_remove_page_title">このページを削除しますか?</string>
     <string name="ios_remove_page_body">このページのアプリは、引き続きアプリライブラリで使用できます。</string>
     <string name="ios_remove_page_button">削除</string>
+    <string name="ios_close_locked_task_title">「%1$s」を終了しますか？</string>
+    <string name="ios_close_locked_task_message">このAppは最近使った項目でロックされています。</string>
+    <string name="ios_close_locked_task_confirm">終了</string>
     <string name="ios_delete_app">Appを削除</string>
     <string name="ios_remove_named_item">「%1$s」を取り除きますか？</string>
     <string name="home_switch_personal_assistant">-1 画面</string>
