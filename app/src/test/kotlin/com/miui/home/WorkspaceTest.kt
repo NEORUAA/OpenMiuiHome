@@ -2083,4 +2083,63 @@ class WorkspaceTest {
         assertEquals(slot.width * .85f, scaled.width, .001f)
         assertEquals(slot.height * .85f, scaled.height, .001f)
     }
+
+    @Test
+    fun invisibleGhostItemsNeverMergeIntoFoldersOrDisplaceVisibleIcons() {
+        val coolapk = item(1, 0, 0).copy(type = ItemType.DEEP_SHORTCUT)
+        val ghost = item(2, 1, 0) // Unavailable APP row occupying (1, 0)
+        val neighbor = item(3, 2, 0).copy(type = ItemType.DEEP_SHORTCUT)
+        val base = Workspace(phone, listOf(1L), listOf(coolapk, ghost, neighbor))
+        val state = HomeState(base)
+        val catalog = Catalog(emptyList())
+        val invisible = catalog.invisibleIds(state)
+        assertTrue(ghost.id in invisible)
+        assertFalse(coolapk.id in invisible)
+
+        // Moving Coolapk onto the ghost's cell must NOT create a folder or swap the ghost back into (0, 0).
+        val moved = base.move(coolapk.id, Cell(1, 1, 0), combine = true, invisible = invisible)
+        assertTrue(moved.items.none { it.isFolder })
+        assertEquals(Cell(1, 1, 0), moved.items.single { it.id == coolapk.id }.cell)
+        assertEquals(Cell(1, 2, 0), moved.items.single { it.id == neighbor.id }.cell)
+
+        // Extracting Coolapk from a legacy [Coolapk, Ghost] folder dissolves it; moving Coolapk back must stay a plain icon.
+        val folder = Item(10, "Folder", type = ItemType.FOLDER, cell = Cell(1, 1, 0))
+        val legacy = Workspace(
+            phone,
+            listOf(1L),
+            listOf(
+                folder,
+                coolapk.copy(cell = Cell(-1, 0, 0, folder.id)),
+                ghost.copy(cell = Cell(-1, 1, 0, folder.id)),
+            ),
+        )
+        val legacyState = HomeState(legacy)
+        assertTrue(catalog.isItemVisible(legacyState, folder))
+        val extracted = legacy.move(coolapk.id, Cell(1, 0, 0), combine = true, invisible = catalog.invisibleIds(legacyState))
+        assertTrue(extracted.items.none { it.isFolder })
+        assertEquals(Cell(1, 1, 0), extracted.items.single { it.id == ghost.id }.cell)
+        val movedBack = extracted.move(coolapk.id, Cell(1, 1, 0), combine = true, invisible = catalog.invisibleIds(HomeState(extracted)))
+        assertTrue(movedBack.items.none { it.isFolder })
+        assertEquals(Cell(1, 1, 0), movedBack.items.single { it.id == coolapk.id }.cell)
+
+        // A folder whose children are all invisible is hidden itself.
+        val ghostOnlyFolder = Workspace(
+            phone,
+            listOf(1L),
+            listOf(
+                folder,
+                item(20, 0).copy(cell = Cell(-1, 0, 0, folder.id)),
+                item(21, 1).copy(cell = Cell(-1, 1, 0, folder.id)),
+            ),
+        )
+        assertFalse(catalog.isItemVisible(HomeState(ghostOnlyFolder), folder))
+
+        // On a full single page, placing a visible icon over a retained ghost must not spawn an empty extra page.
+        val fullVisible = (0 until phone.columns * phone.rows).map { idx ->
+            item(100L + idx, idx % phone.columns, idx / phone.columns).copy(type = ItemType.DEEP_SHORTCUT)
+        }
+        val packed = Workspace(phone, listOf(1L), fullVisible + ghost.copy(cell = Cell(1, 0, 0)))
+            .arrange(invisible = setOf(ghost.id))
+        assertEquals(listOf(1L), packed.screens)
+    }
 }

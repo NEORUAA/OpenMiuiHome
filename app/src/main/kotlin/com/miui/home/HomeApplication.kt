@@ -542,7 +542,11 @@ class HomeApplication : Application() {
         // Repair existing rows before the tablet inventory or an install
         // callback can append the new component as a second icon.
         if (current.value == null) installed.value = catalog
-        change(catalog::rebindApplications)
+        val unlocked = getSystemService<UserManager>()?.isUserUnlocked == true
+        change { state ->
+            val rebound = catalog.rebindApplications(state)
+            if (unlocked) catalog.pruneUnavailableApplications(rebound, apps::isRetainedActivity) else rebound
+        }
         installed.value = catalog
         if (catalog.storedGames.isNotEmpty() || isLauncherTablet()) change { state ->
             val next = if (state.laptop) state else state.syncGameSpace(catalog)

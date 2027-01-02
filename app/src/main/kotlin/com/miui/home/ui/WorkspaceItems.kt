@@ -94,7 +94,7 @@ fun HomePage(
     val items = remember(space.items, page, state.hidden, catalog) {
         val hidden = catalog.hidden(state)
         space.items.filter {
-            it.onDesktop && !it.isWidgetPlaceholder && it.cell.screen == page && catalog.isVisible(it, hidden)
+            it.onDesktop && it.cell.screen == page && catalog.isItemVisible(state, it, hidden)
         }
     }
     if (state.simple && page == space.quickCallPage) QuickCallActions(ui, space, metrics)

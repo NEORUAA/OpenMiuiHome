@@ -115,13 +115,13 @@ internal fun desktopRectInRoot(
 }
 
 data class DropTarget(val cell: Cell, val partner: Long? = null) {
-    fun place(space: Workspace, source: Drag, selection: Set<Long>): Workspace {
-        if (source.source != null) return space.place(source.item, cell, partner != null)
+    fun place(space: Workspace, source: Drag, selection: Set<Long>, invisible: Set<Long> = emptySet()): Workspace {
+        if (source.source != null) return space.place(source.item, cell, partner != null, invisible)
         if (cell.container == HOTSEAT && partner != null) {
             val ids = if (source.item.id in selection) selection else setOf(source.item.id)
             return space.makeFolder(ids + partner, partner)
         }
-        return space.moveSelection(source.item.id, selection, cell, partner != null)
+        return space.moveSelection(source.item.id, selection, cell, partner != null, invisible)
     }
 }
 
@@ -588,7 +588,9 @@ class Interactions internal constructor(
         if (overRemoveArea(point)) return null
         val state = launcherState
         val space = state.workspace
-        val dockCount = space.items.count { it.inDock && it.id != item.id }
+        val catalog = home.catalog.value
+        val hidden = catalog.hidden(state)
+        val dockCount = space.items.count { it.inDock && it.id != item.id && catalog.isItemVisible(state, it, hidden) }
         val hovered = geometry.target(point, page, dockCount, editing) ?: return null
         val calls = space.quickCallPage
         if (calls != null && (item.cell.screen == calls || hovered.screen == calls)) {
@@ -596,8 +598,13 @@ class Interactions internal constructor(
             return DropTarget(hovered, null)
         }
         val hit = if (hovered.container == HOTSEAT) {
-            space.items.firstOrNull { it.inDock && it.id != item.id && currentBounds(it.id)?.contains(point) == true }
-        } else space.items.firstOrNull { it.id != item.id && it.covers(hovered) }
+            space.items.firstOrNull {
+                it.inDock && it.id != item.id && catalog.isItemVisible(state, it, hidden) &&
+                    currentBounds(it.id)?.contains(point) == true
+            }
+        } else space.items.firstOrNull {
+            it.id != item.id && catalog.isItemVisible(state, it, hidden) && it.covers(hovered)
+        }
         // Use the original grid slot for hit testing while other icons make room.
         if (hit != null) {
             val rect = if (hit.inDock) currentBounds(hit.id) else geometry.slotBounds(hit, editing)
@@ -628,12 +635,14 @@ class Interactions internal constructor(
             displacement = emptyMap()
             return
         }
-        val layout = launcherState.workspace
-        val moved = target.place(layout, source, selected)
+        val state = launcherState
+        val layout = state.workspace
+        val invisible = home.catalog.value.invisibleIds(state)
+        val moved = target.place(layout, source, selected, invisible)
         val positions = moved.items.associate { it.id to it.cell }
         displacement = buildMap {
             for (item in layout.items) {
-                if (!item.onDesktop || item.id == source.item.id) continue
+                if (!item.onDesktop || item.id == source.item.id || item.id in invisible) continue
                 val next = positions[item.id] ?: continue
                 if (next.container == DESKTOP && next.screen == item.cell.screen && next != item.cell) put(item.id, next)
             }
@@ -727,6 +736,7 @@ class Interactions internal constructor(
         }
         val state = launcherState
         val currentSpace = state.workspace
+        val invisible = home.catalog.value.invisibleIds(state)
         val rtl = activity.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
         val hiddenIds = if (last.source != null) emptySet()
             else if (last.item.id in batch) batch else setOf(last.item.id)
@@ -738,12 +748,12 @@ class Interactions internal constructor(
             state.locked -> currentSpace
             desktop != null && target.cell.container == HOTSEAT -> currentSpace
             shortcut != null -> currentSpace
-            else -> target.place(currentSpace, last, batch)
+            else -> target.place(currentSpace, last, batch, invisible)
         }
         val movedPositions = predicted.items.associate { it.id to it.cell }
         val predictedDisplacement = if (target.partner != null && !insideOpenFolder) emptyMap() else buildMap {
             for (item in currentSpace.items) {
-                if (!item.onDesktop || item.id in hiddenIds) continue
+                if (!item.onDesktop || item.id in hiddenIds || item.id in invisible) continue
                 val next = movedPositions[item.id] ?: continue
                 if (next.container == DESKTOP && next.screen == item.cell.screen && next != item.cell) put(item.id, next)
             }
@@ -797,9 +807,9 @@ class Interactions internal constructor(
             if (target.cell.container == HOTSEAT) {
                 if (!last.item.isFolder) home.layout { workspace ->
                     if (workspace.items.any { it.inDock && it.intent == last.item.intent && it.profile == last.item.profile }) workspace
-                    else workspace.place(last.item, target.cell, false)
+                    else workspace.place(last.item, target.cell, false, invisible)
                 }
-            } else layout { target.place(it, last, batch) }
+            } else layout { target.place(it, last, batch, invisible) }
             return
         }
         val newPage = target.cell.screen.takeIf {
@@ -809,11 +819,12 @@ class Interactions internal constructor(
         else if (target.partner != null && last.item.isWidget) {
             home.edit { current ->
                 if (current.locked) return@edit current
-                val layout = target.place(current.workspace, last, batch)
+                val currentInvisible = home.catalog.value.invisibleIds(current)
+                val layout = target.place(current.workspace, last, batch, currentInvisible)
                 val member = layout.items.firstOrNull { it.id == last.item.id } ?: return@edit current
                 current.copy(workspace = layout).selectStackWidget(member.cell.container, member.id)
             }
-        } else home.layout { target.place(it, last, batch) }
+        } else home.layout { target.place(it, last, batch, invisible) }
         if (newPage != null) home.scope.launch {
             if (newPage in home.load().workspace.screens) home.openPage.value = newPage
         }
@@ -865,12 +876,16 @@ class Interactions internal constructor(
             if (geometry.ios) return zone.memberAt(point)
             if (!zone.bounds.contains(zone.localPoint(point))) return null
         }
-        return launcherState.workspace.items.lastOrNull { item ->
+        val state = launcherState
+        val catalog = home.catalog.value
+        val hidden = catalog.hidden(state)
+        return state.workspace.items.lastOrNull { item ->
             val current = if (folder != null) item.cell.container == folder
                 else (item.inDock && (!editing || geometry.ios)) || item.onDesktop && item.cell.screen == activePage
-            current && (currentBounds(item.id)?.contains(point) == true ||
-                labels[item.id]?.takeIf { it.isAttached }?.boundsInRoot()?.contains(point) == true ||
-                item.isStack && item.onDesktop && !editing && geometry.cellBounds(item).contains(point))
+            current && catalog.isItemVisible(state, item, hidden) &&
+                (currentBounds(item.id)?.contains(point) == true ||
+                    labels[item.id]?.takeIf { it.isAttached }?.boundsInRoot()?.contains(point) == true ||
+                    item.isStack && item.onDesktop && !editing && geometry.cellBounds(item).contains(point))
         }
     }
 
