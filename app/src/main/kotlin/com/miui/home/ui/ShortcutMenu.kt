@@ -38,8 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -349,7 +348,7 @@ fun ShortcutMenu(ui: Interactions, item: Item, catalog: Catalog) {
                                     if (source != null) ui.externalIcons.add(source)
                                     onDispose { if (source != null) ui.externalIcons.remove(source) }
                                 }
-                                MenuOption(ink, Modifier.onGloballyPositioned { source?.bounds = it.boundsInRoot() }, onClick = {
+                                MenuOption(ink, Modifier.onPlaced { source?.coordinates = it }, onClick = {
                                     ui.menu = null
                                     if (fromDrawer) ui.homePressed()
                                     runCatching { apps.launchShortcut(shortcut, ui.bounds(item.id)) }

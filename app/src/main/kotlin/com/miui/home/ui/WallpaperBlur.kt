@@ -133,9 +133,10 @@ internal fun wallpaperImage(): ImageBitmap? = wallpaperSample(fullSize = false)
 
 /** A bounded sample for refraction. Live wallpapers stay on the compositor path. */
 @Composable
-internal fun wallpaperSample(fullSize: Boolean): ImageBitmap? {
+internal fun wallpaperSample(fullSize: Boolean, blurOnly: Boolean = false, enabled: Boolean = true): ImageBitmap? {
     val context = LocalContext.current
     context.home.trial?.let { return it.wallpaper }
+    if (!enabled) return null
     val manager = remember(context) { context.getSystemService(WallpaperManager::class.java) }
     val palette = context.home.wallpaperPalette
     val previewRevision by palette.previewRevision.collectAsStateWithLifecycle()
@@ -149,14 +150,14 @@ internal fun wallpaperSample(fullSize: Boolean): ImageBitmap? {
         manager.addOnColorsChangedListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
         onDispose { manager.removeOnColorsChangedListener(listener) }
     }
-    val image by produceState<ImageBitmap?>(null, context, which, revision, previewRevision, fullSize) {
+    val image by produceState<ImageBitmap?>(null, context, which, revision, previewRevision, fullSize, blurOnly) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 if (manager.wallpaperInfo != null) return@runCatching null
                 // Personalization can update the MIUI image without replacing Android's cropped file.
                 palette.openPreview(which)?.use { file ->
                     val staticHome = fullSize && palette.isStaticImage(which)
-                    decodeWallpaper(file, staticHome)?.let { return@runCatching it }
+                    decodeWallpaper(file, staticHome, blurOnly)?.let { return@runCatching it }
                 }
                 if (context.checkSelfPermission(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE) !=
                     android.content.pm.PackageManager.PERMISSION_GRANTED &&
@@ -165,23 +166,30 @@ internal fun wallpaperSample(fullSize: Boolean): ImageBitmap? {
                 // Standalone has neither system permission and uses the live backdrop above.
                 @android.annotation.SuppressLint("MissingPermission")
                 val wallpaper = manager.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)
-                wallpaper?.use { decodeWallpaper(it, false) }
+                wallpaper?.use { decodeWallpaper(it, false, blurOnly) }
             }.getOrNull()
         }
     }
     return image
 }
 
-private fun decodeWallpaper(file: ParcelFileDescriptor, fullSize: Boolean): ImageBitmap? {
+private fun decodeWallpaper(file: ParcelFileDescriptor, fullSize: Boolean, blurOnly: Boolean = false): ImageBitmap? {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, options)
     if (options.outHeight < 1 || options.outWidth < 1) return null
     options.inJustDecodeBounds = false
     options.inSampleSize = 1
-    val limit = if (fullSize) 4096 else 1792
+    // Miuix system mode only samples this bitmap for heavily blurred panels/backdrops;
+    // the live system wallpaper surface renders the sharp background.
+    val limit = when {
+        blurOnly -> 640
+        fullSize -> 4096
+        else -> 1792
+    }
+    val maxPixels = if (blurOnly) 450_000L else 5_000_000L
     val pixels = options.outWidth.toLong() * options.outHeight
     while (maxOf(options.outHeight, options.outWidth) / options.inSampleSize > limit ||
-        pixels / options.inSampleSize / options.inSampleSize > 5_000_000L) {
+        pixels / options.inSampleSize / options.inSampleSize > maxPixels) {
         options.inSampleSize *= 2
     }
     return BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, options)?.asImageBitmap()

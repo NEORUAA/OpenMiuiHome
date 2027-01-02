@@ -289,7 +289,8 @@ class HomeDatabase(private val storage: Context) : SQLiteOpenHelper(storage, "op
         val file = stockFile(mode, grid) ?: return emptyList()
         return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             db.query("favorites", null, "itemType=?", arrayOf(type.toString()), null, null, null).use { rows ->
-                buildList { while (rows.moveToNext()) add(rows.item()) }
+                val cols = ItemColumns(rows)
+                buildList { while (rows.moveToNext()) add(rows.item(cols)) }
             }
         }
     }
@@ -335,8 +336,9 @@ class HomeDatabase(private val storage: Context) : SQLiteOpenHelper(storage, "op
         }
         val rawItems = buildList {
             db.rawQuery("SELECT * FROM ${prefix}favorites$where ORDER BY _id", args).use { cursor ->
+                val cols = ItemColumns(cursor)
                 while (cursor.moveToNext()) {
-                    val item = cursor.item()
+                    val item = cursor.item(cols)
                     add(if (mode == LAPTOP_APPS && item.cell.container == LAPTOP_CONTAINER)
                         item.copy(cell = item.cell.copy(container = DESKTOP)) else item)
                 }
@@ -352,22 +354,50 @@ class HomeDatabase(private val storage: Context) : SQLiteOpenHelper(storage, "op
         return if (normalize) workspace.arrange() else workspace
     }
 
-    private fun Cursor.item(): Item {
-        fun number(key: String, fallback: Long = 0L): Long {
-            val index = getColumnIndex(key)
-            return if (index < 0 || isNull(index)) fallback else getLong(index)
+    private class ItemColumns(cursor: Cursor) {
+        val id = cursor.getColumnIndex("_id")
+        val title = cursor.getColumnIndex("title")
+        val intent = cursor.getColumnIndex("intent")
+        val itemType = cursor.getColumnIndex("itemType")
+        val screen = cursor.getColumnIndex("screen")
+        val cellX = cursor.getColumnIndex("cellX")
+        val cellY = cursor.getColumnIndex("cellY")
+        val container = cursor.getColumnIndex("container")
+        val spanX = cursor.getColumnIndex("spanX")
+        val spanY = cursor.getColumnIndex("spanY")
+        val profileId = cursor.getColumnIndex("profileId")
+        val appWidgetId = cursor.getColumnIndex("appWidgetId")
+        val appWidgetProvider = cursor.getColumnIndex("appWidgetProvider")
+        val itemFlags = cursor.getColumnIndex("itemFlags")
+        val label = cursor.getColumnIndex("label")
+        val icon = cursor.getColumnIndex("icon")
+        val extras = EXTRA_COLUMNS_LIST.mapNotNull { name ->
+            val index = cursor.getColumnIndex(name)
+            if (index >= 0) name to index else null
         }
-        fun text(key: String) = getColumnIndex(key).takeIf { it >= 0 }?.let(::getStringOrNull)
+    }
+
+    private fun Cursor.item(cols: ItemColumns): Item {
+        fun number(index: Int, fallback: Long = 0L): Long =
+            if (index < 0 || isNull(index)) fallback else getLong(index)
+        fun text(index: Int) = if (index < 0) null else getStringOrNull(index)
+        val attributes = if (cols.extras.isEmpty()) emptyMap() else {
+            val map = LinkedHashMap<String, String>(cols.extras.size)
+            for ((name, index) in cols.extras) {
+                getStringOrNull(index)?.let { map[name] = it }
+            }
+            map
+        }
         return Item(
-            id = number("_id"), title = text("title").orEmpty(),
-            intent = text("intent"), type = number("itemType").toInt(),
-            cell = Cell(number("screen"), number("cellX").toInt(), number("cellY").toInt(), number("container", DESKTOP)),
-            spanX = number("spanX", 1).toInt().coerceIn(1, 16),
-            spanY = number("spanY", 1).toInt().coerceIn(1, 24),
-            profile = number("profileId"), widgetId = number("appWidgetId", -1).toInt(),
-            provider = text("appWidgetProvider"), flags = number("itemFlags").toInt(),
-            label = text("label"), icon = getColumnIndex("icon").takeIf { it >= 0 }?.let(::getBlobOrNull),
-            attributes = buildMap { for (name in EXTRA_COLUMNS) text(name)?.let { put(name, it) } }
+            id = number(cols.id), title = text(cols.title).orEmpty(),
+            intent = text(cols.intent), type = number(cols.itemType).toInt(),
+            cell = Cell(number(cols.screen), number(cols.cellX).toInt(), number(cols.cellY).toInt(), number(cols.container, DESKTOP)),
+            spanX = number(cols.spanX, 1).toInt().coerceIn(1, 16),
+            spanY = number(cols.spanY, 1).toInt().coerceIn(1, 24),
+            profile = number(cols.profileId), widgetId = number(cols.appWidgetId, -1).toInt(),
+            provider = text(cols.appWidgetProvider), flags = number(cols.itemFlags).toInt(),
+            label = text(cols.label), icon = if (cols.icon < 0) null else getBlobOrNull(cols.icon),
+            attributes = attributes,
         )
     }
 
@@ -575,11 +605,12 @@ class HomeDatabase(private val storage: Context) : SQLiteOpenHelper(storage, "op
 
         private val REQUIRED_EXTRAS = setOf("originWidgetId", "widgetConfigSpanX", "widgetConfigSpanY", "extendContainer")
 
-        private val EXTRA_COLUMNS = setOf(
+        private val EXTRA_COLUMNS_LIST = listOf(
             "isShortcut", "iconType", "iconPackage", "iconResource", "uri", "displayMode",
             "launchCount", "sortMode", "originWidgetId", "product_id", "widgetConfigSpanX",
             "widgetConfigSpanY", "extendContainer", "isOnlySupportExtend"
         )
+        private val EXTRA_COLUMNS = EXTRA_COLUMNS_LIST.toSet()
 
         internal fun repairMissingIds(items: List<Item>): List<Item> {
             if (items.none { it.id <= 0L }) return items

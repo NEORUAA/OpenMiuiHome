@@ -40,8 +40,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -121,8 +120,8 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
     val columns = ui.geometry.drawerColumns
     val colorsEnabled = !searching && current == 0 && state.enabled(Preference.COLOR_FILTER)
     val barHeight = if (colorsEnabled) drawerFilterHeight else drawerSearchHeight
-    val colors by produceState<Map<AppKey, Int>>(emptyMap(), apps, colorsEnabled) {
-        if (colorsEnabled && value.keys != apps.mapTo(mutableSetOf()) { it.key }) {
+    val colors by produceState<Map<AppKey, Int>>(emptyMap(), apps, colorsEnabled, visible) {
+        if (visible && colorsEnabled && value.keys != apps.mapTo(mutableSetOf()) { it.key }) {
             value = withContext(Dispatchers.Default) {
                 val now = LocalDateTime.now()
                 apps.associate { it.key to ui.home.apps.colorIndex(it, now) }
@@ -147,7 +146,7 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
         SearchWindowAdjustment(ui.activity.window, WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         DisposableEffect(ui) {
             onDispose {
-                ui.drawerIndex = androidx.compose.ui.geometry.Rect.Zero
+                ui.drawerIndexCoordinates = null
                 ui.drawerScrolled = { false }
                 ui.drawerMenu = null
                 ui.drawerEditing = false
@@ -231,7 +230,7 @@ private fun DrawerContent(ui: Interactions, state: HomeState, catalog: Catalog, 
             CategoryEditor(groupToEdit, groups, catalog, drawerInk = ink) { editing = null }
             return@Box
         }
-        Box(Modifier.fillMaxSize().layerBackdrop(panel)) {
+        Box(if (visible) Modifier.fillMaxSize().layerBackdrop(panel) else Modifier.fillMaxSize()) {
             if (searching) {
                 SideEffect { ui.drawerScrolled = { true } }
                 val results = if (query.isEmpty()) suggested else filtered
@@ -425,9 +424,9 @@ private fun BoxScope.DrawerIndex(
     val totalItems = start + entries.size
     Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = railInset),
         contentAlignment = Alignment.CenterEnd) {
-        DisposableEffect(ui) { onDispose { ui.drawerIndex = androidx.compose.ui.geometry.Rect.Zero } }
+        DisposableEffect(ui) { onDispose { ui.drawerIndexCoordinates = null } }
         Box(Modifier.then(trackHeight).fillMaxHeight().width(28.dp)
-            .onGloballyPositioned { ui.drawerIndex = it.boundsInRoot() }
+            .onPlaced { ui.drawerIndexCoordinates = it }
             .pointerInput(sections, letters, columns, totalItems, start) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -530,7 +529,7 @@ private fun DrawerIcon(
     Column(Modifier.fillMaxWidth().height(height).then(action)
         .padding(top = ((height - icon - label) / 2).coerceAtLeast(0.dp)),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val artwork = Modifier.onGloballyPositioned { target.bounds = it.boundsInRoot() }
+        val artwork = Modifier.onPlaced { target.coordinates = it }
         AppIcon(entry, icon, if (menuSource) artwork.graphicsLayer { alpha = 0f } else artwork,
             badge = count, progress = progress, highlight = true)
         if (!iconOnly) {

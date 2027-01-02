@@ -29,7 +29,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.miui.home.R
@@ -447,7 +447,7 @@ private fun IosShortcutMenuContent(
                 onDispose { if (source != null) ui.externalIcons.remove(source) }
             }
             val rowModifier = if (source != null) {
-                Modifier.onGloballyPositioned { source.bounds = it.boundsInRoot() }
+                Modifier.onPlaced { source.coordinates = it }
             } else Modifier
             GlasmioMenuItem(
                 title = action.title,

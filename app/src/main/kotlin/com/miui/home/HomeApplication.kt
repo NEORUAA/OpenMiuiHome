@@ -77,6 +77,7 @@ import com.miui.home.theme.ios.withIosLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -199,16 +200,26 @@ class HomeApplication : Application() {
 
     internal fun initialize(changedPackages: Set<String>) {
         apps.marketIcons.refresh()
+        val cold = current.value == null
+        // Preload the persisted workspace and MAML runtime off the single-threaded
+        // catalog queue so DB I/O and class loading overlap with LauncherApps scanning.
+        val preloaded = if (cold) scope.async(Dispatchers.IO) { runCatching { database.load() }.getOrNull() } else null
+        if (cold && BuildConfig.FLAVOR == "system" && !mamlRuntime.isInitialized()) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    mamlRuntime.value
+                } catch (_: Throwable) {
+                }
+            }
+        }
         scope.launch {
             runCatching {
-                refresh(changedPackages)
-                val loaded = change { state ->
-                    restoreHostBindings(state).updateLayouts { _, space -> space.resolveInstallations(installed.value.entries) }
-                }
+                val persisted = preloaded?.await()
+                val loaded = refresh(changedPackages, persisted, restoreBindings = true)
+                lastFailure.value = false
                 restoreDownloads(loaded)
                 restoreMissingWidgets(loaded)
                 if (BuildConfig.FLAVOR == "system") mirror.start()
-                lastFailure.value = false
             }.onFailure {
                 Log.e("OpenHome", "Failed to load the workspace", it)
                 lastFailure.value = true
@@ -289,8 +300,8 @@ class HomeApplication : Application() {
         }
     }
 
-    fun load(): HomeState = synchronized(lock) {
-        current.value ?: (database.load()?.let { persisted ->
+    fun load(preloaded: HomeState? = null): HomeState = synchronized(lock) {
+        current.value ?: ((preloaded ?: database.load())?.let { persisted ->
             val synced = restoreMamlBindings(systemPreferences.initial(persisted)).launcherLayout()
             if (synced.primaryLayout() != persisted) database.save(persisted, synced)
             synced
@@ -540,32 +551,51 @@ class HomeApplication : Application() {
         }
     }
 
-    private fun refresh(changedPackages: Set<String> = emptySet()) {
+    private fun refresh(
+        changedPackages: Set<String> = emptySet(),
+        preloaded: HomeState? = null,
+        restoreBindings: Boolean = false,
+    ): HomeState {
         val previous = installed.value.takeIf { changedPackages.isNotEmpty() }
         val catalog = apps.scan(previous, changedPackages)
         if (previous == null) apps.invalidate()
         // Repair existing rows before the tablet inventory or an install
         // callback can append the new component as a second icon.
-        if (current.value == null) installed.value = catalog
+        if (current.value == null) {
+            installed.value = catalog
+            if (preloaded != null) load(preloaded)
+        }
         val unlocked = getSystemService<UserManager>()?.isUserUnlocked == true
-        change { state ->
+        val tablet = isLauncherTablet()
+        val rtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+        val result = change { state ->
             val rebound = catalog.rebindApplications(state)
-            if (unlocked) catalog.pruneUnavailableApplications(rebound, apps::isRetainedActivity) else rebound
+            var next = if (unlocked) catalog.pruneUnavailableApplications(rebound, apps::isRetainedActivity) else rebound
+            if (catalog.storedGames.isNotEmpty() || tablet) {
+                next = if (next.laptop) next else next.syncGameSpace(catalog)
+                val inventory = next.savedLayouts[com.miui.home.model.LAPTOP_APPS]
+                val filtered = inventory?.items.orEmpty().filter {
+                    it.type == ItemType.APP && it.appKey()?.component?.let(apps::excludes) == true
+                }.mapTo(mutableSetOf()) { it.id }
+                if (inventory != null && filtered.isNotEmpty()) {
+                    next = next.copy(
+                        savedLayouts = next.savedLayouts + (com.miui.home.model.LAPTOP_APPS to inventory.remove(filtered, true)),
+                    )
+                }
+                next = next.populateLaptop(catalog, rtl)
+            }
+            if (restoreBindings) {
+                next = restoreHostBindings(next).updateLayouts { _, space ->
+                    space.resolveInstallations(catalog.entries)
+                }
+            }
+            next
         }
         installed.value = catalog
-        if (catalog.storedGames.isNotEmpty() || isLauncherTablet()) change { state ->
-            val next = if (state.laptop) state else state.syncGameSpace(catalog)
-            val inventory = next.savedLayouts[com.miui.home.model.LAPTOP_APPS]
-            val filtered = inventory?.items.orEmpty().filter {
-                it.type == ItemType.APP && it.appKey()?.component?.let(apps::excludes) == true
-            }.mapTo(mutableSetOf()) { it.id }
-            val clean = if (inventory == null || filtered.isEmpty()) next else next.copy(
-                savedLayouts = next.savedLayouts + (com.miui.home.model.LAPTOP_APPS to inventory.remove(filtered, true)))
-            clean.populateLaptop(catalog, resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL)
-        }
         if (BuildConfig.DEBUG) {
             Log.d("OpenHome", "Storage profiles=${catalog.storedGames.size} games=${catalog.storedGames.values.sumOf { it.size }}")
         }
+        return result
     }
 
     private val changes = object : BroadcastReceiver() {

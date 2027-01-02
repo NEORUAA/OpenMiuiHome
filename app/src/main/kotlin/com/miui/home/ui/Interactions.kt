@@ -98,7 +98,14 @@ internal fun combineTopActions(actions: Iterable<TopAction>): TopAction {
 }
 
 class DragSource(val entry: AppEntry, val shortcut: ShortcutInfo? = null, val icon: Bitmap? = null) {
-    var bounds = Rect.Zero
+    private var storedBounds = Rect.Zero
+    internal var coordinates: LayoutCoordinates? = null
+    var bounds: Rect
+        get() = coordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: storedBounds
+        set(value) {
+            coordinates = null
+            storedBounds = value
+        }
     var hitArea: Rect? = null
 }
 
@@ -252,7 +259,9 @@ class Interactions internal constructor(
     var drawerProgress by mutableFloatStateOf(0f)
     val showingDrawer by derivedStateOf { drawerProgress > 0f || panel == Panel.DRAWER }
     var drawerScrolled: () -> Boolean = { false }
-    internal var drawerIndex = Rect.Zero
+    internal var drawerIndexCoordinates: LayoutCoordinates? = null
+    internal val drawerIndex: Rect
+        get() = drawerIndexCoordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero
     var inAppLibrary by mutableStateOf(false)
     internal var libraryLaunch: LibraryIcon? = null
     var libraryOverlay by mutableStateOf(false)

@@ -668,7 +668,9 @@ internal fun SystemMamlWidget(
         val pixels = ui.geometry.mamlViewport(constraints.maxWidth, constraints.maxHeight)
         val radius = corner ?: workspaceRadius(item, maxWidth, maxHeight)
         val radiusPx = radius.value * ui.geometry.density * ui.geometry.density / ui.geometry.unit
-        key(item.id, item.widgetId, item.intent, item.mamlLocalId, item.attributes["product_id"], pixels, config,
+        val nightMode = config.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        key(item.id, item.widgetId, item.intent, item.mamlLocalId, item.attributes["product_id"], pixels,
+            nightMode, config.densityDpi, config.fontScale, config.orientation,
             scale, radiusPx, preview, clockRevision, revision, config.locales) {
             var host by remember { mutableStateOf<SystemMaml.Host?>(null) }
             var loading by remember { mutableStateOf(true) }

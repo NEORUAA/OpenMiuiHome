@@ -759,6 +759,11 @@ private fun WorkspaceSurface(
     }
 
     val wallpaper = LocalGlassBackdrop.current
+    val needWallpaper = LocalNeedWallpaperSample.current
+    val needsPanelSample = !metrics.ios && (ui.inModal || ui.menuAnchor != null || ui.showingDrawer || stackPanel != null || ui.editing)
+    if (needsPanelSample && wallpaper == null && needWallpaper != null) {
+        SideEffect { needWallpaper() }
+    }
     val iosWallpaper = LocalIosWallpaper.current
     val wallpaperLayer = if (metrics.ios) iosWallpaper?.layer else wallpaper?.graphicsLayer
     val wallpaperState by ui.home.wallpaperPalette.colors.collectAsStateWithLifecycle()
@@ -989,6 +994,11 @@ private fun WorkspaceSurface(
         }) {
             val effect = if (metrics.ios) "slide" else ui.previewEffect ?: state.get(Preference.EFFECT)
             val sliding = effect == "slide"
+            var pagesReady by remember(pager) { mutableStateOf(false) }
+            LaunchedEffect(pager) {
+                withFrameNanos { }
+                pagesReady = true
+            }
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize().then(resize).then(editBoundary).then(fling.observe()).then(
@@ -1031,7 +1041,7 @@ private fun WorkspaceSurface(
             ) { index ->
                 // The first pixel of a swipe adds a new prefetch page two
                 // screens away. Keep its heavy subtree out of that input frame.
-                if (sliding && !pager.pageReady(index)) {
+                if (sliding && !pager.pageReady(index, pagesReady)) {
                     Spacer(Modifier.fillMaxSize())
                     return@HorizontalPager
                 }
@@ -1161,7 +1171,9 @@ private fun WorkspaceSurface(
                 }
             }
             val semantics = if (activeDrawer) Modifier else Modifier.clearAndSetSemantics {}
-            Box(Modifier.fillMaxSize().then(semantics).graphicsLayer {
+            Box(Modifier.fillMaxSize().then(semantics).drawWithContent {
+                if (activeDrawer || ui.drawerProgress > 0f) drawContent()
+            }.graphicsLayer {
                 val progress = if (search) 1f else ui.drawerProgress
                 alpha = if (progress > 0f) 1f else 0f
                 translationY = (1f - progress) * size.height
@@ -1327,13 +1339,13 @@ fun Launcher.isDefaultHome(): Boolean =
 private fun PagerState.assistantProgress() = (1f - currentPage - currentPageOffsetFraction).coerceIn(0f, 1f)
 
 @Composable
-private fun PagerState.pageReady(index: Int): Boolean {
+private fun PagerState.pageReady(index: Int, preloadNeighbors: Boolean): Boolean {
     var mounted by remember(this, index) { mutableStateOf(false) }
     if (mounted) return true
-    val ready by remember(this, index) {
+    val ready by remember(this, index, preloadNeighbors) {
         derivedStateOf {
             val distance = abs(currentPage - index + currentPageOffsetFraction)
-            distance < 1f || !isScrollInProgress && distance <= 1f
+            distance < 0.5f || preloadNeighbors && (distance < 1f || !isScrollInProgress && distance <= 1f)
         }
     }
     if (ready) SideEffect { mounted = true }

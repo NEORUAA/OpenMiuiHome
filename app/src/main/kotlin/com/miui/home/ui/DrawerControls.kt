@@ -38,8 +38,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -244,10 +245,13 @@ internal fun DrawerFilters(
                     val index = visibleIndices[pos]
                     val chosen = selected == index
                     val label = stringResource(names[index])
-                    var center by remember { mutableStateOf(Offset.Zero) }
-                    Box(Modifier.width(48.dp).fillMaxHeight().onGloballyPositioned { center = it.boundsInRoot().center }
+                    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                    Box(Modifier.width(48.dp).fillMaxHeight().onPlaced { coords = it }
                         .semantics { contentDescription = label }
-                        .selectable(chosen, role = Role.RadioButton, onClick = { onSelect(if (chosen) 0 else index, center) }),
+                        .selectable(chosen, role = Role.RadioButton, onClick = {
+                            val center = coords?.takeIf { it.isAttached }?.boundsInRoot()?.center ?: Offset.Zero
+                            onSelect(if (chosen) 0 else index, center)
+                        }),
                         contentAlignment = Alignment.Center) {
                         val amount by animateFloatAsState(if (chosen) 1f else 0f, spring(.85f, 500f), label = "Filter")
                         val selectionFill = if (light) Color.Black.copy(.12f * amount) else Color.White.copy(.93f * amount)

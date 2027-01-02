@@ -35,6 +35,46 @@ data class AppKey(val component: ComponentName, val profile: Long) {
     val key = "${component.flattenToShortString()}@$profile"
 }
 
+@Volatile
+private var cachedAlphabetLocale: Locale? = null
+@Volatile
+private var cachedAlphabet: AlphabeticIndex.ImmutableIndex<String>? = null
+
+private fun alphabetFor(locale: Locale): AlphabeticIndex.ImmutableIndex<String> {
+    if (cachedAlphabetLocale == locale) cachedAlphabet?.let { return it }
+    return AlphabeticIndex<String>(locale).addLabels(Locale.ENGLISH).buildImmutableIndex().also {
+        cachedAlphabet = it
+        cachedAlphabetLocale = locale
+    }
+}
+
+private fun leadingBucket(text: String, alphabet: AlphabeticIndex.ImmutableIndex<String>): Char {
+    if (text.isEmpty()) return '#'
+    val first = text[0]
+    if (first in 'A'..'Z') return first
+    if (first in 'a'..'z') return first.uppercaseChar()
+    if (first.code < 128) return '#'
+    val bucket = alphabet.getBucket(alphabet.getBucketIndex(text))
+    return bucket?.label?.firstOrNull()?.uppercaseChar()?.takeIf(Char::isLetter) ?: '#'
+}
+
+private fun computeInitials(label: String): String {
+    if (label.isEmpty()) return ""
+    var alphabet: AlphabeticIndex.ImmutableIndex<String>? = null
+    return buildString(label.length) {
+        for (ch in label) {
+            if (ch.isLetterOrDigit()) {
+                if (ch.code < 128) append(ch.uppercaseChar())
+                else {
+                    val index = alphabet ?: alphabetFor(Locale.getDefault()).also { alphabet = it }
+                    val bucket = index.getBucket(index.getBucketIndex(ch.toString()))
+                    append(bucket?.label?.firstOrNull()?.uppercaseChar()?.takeIf(Char::isLetter) ?: '#')
+                }
+            }
+        }
+    }
+}
+
 data class AppEntry(
     val key: AppKey,
     val title: String,
@@ -46,6 +86,7 @@ data class AppEntry(
     val packageName get() = key.packageName
     // LauncherActivityInfo may query PackageManager on every read. A new scan replaces the entry.
     internal val firstInstallTime by lazy { info.firstInstallTime }
+    private val resolvedInitials by lazy { initials.ifEmpty { computeInitials(title) } }
     val user get() = info.user
     val userId get() = info.applicationInfo.uid / 100000
     val isDualApp get() = userId == 999
@@ -53,7 +94,7 @@ data class AppEntry(
     val categoryKey = key.component.flattenToString() + "#" + userId
 
     fun matches(query: String): Boolean = query.isEmpty() || title.contains(query, ignoreCase = true) ||
-        packageName.contains(query, ignoreCase = true) || initials.contains(query, ignoreCase = true)
+        packageName.contains(query, ignoreCase = true) || resolvedInitials.contains(query, ignoreCase = true)
 
     fun item(id: Long = 0) = Item(
         id, title, Intent.makeMainActivity(key.component).apply {
@@ -256,10 +297,15 @@ class AppCatalog(private val context: Context) {
     internal fun scan(previous: Catalog?, changedPackages: Set<String>): Catalog {
         val locale = Locale.getDefault()
         val collator = Collator.getInstance(locale)
-        val alphabet = AlphabeticIndex<String>(locale).addLabels(Locale.ENGLISH).buildImmutableIndex()
+        val alphabet = alphabetFor(locale)
+        val charBuckets = HashMap<Char, Char>(64)
         fun firstLetter(label: String): Char {
-            val bucket = alphabet.getBucket(alphabet.getBucketIndex(label))
-            return bucket?.label?.firstOrNull()?.uppercaseChar()?.takeIf(Char::isLetter) ?: '#'
+            if (label.isEmpty()) return '#'
+            val first = label[0]
+            if (first in 'A'..'Z') return first
+            if (first in 'a'..'z') return first.uppercaseChar()
+            if (first.code < 128) return '#'
+            return charBuckets.getOrPut(first) { leadingBucket(label, alphabet) }
         }
         val suppressed = mutableSetOf<String>()
         val storedGames = mutableMapOf<Long, Set<String>>()
@@ -288,12 +334,7 @@ class AppCatalog(private val context: Context) {
                     return@mapIndexed if (old.launcherOrder == index) old else old.copy(launcherOrder = index)
                 }
                 val label = info.label.toString()
-                val initials = buildString {
-                    for (ch in label) {
-                        if (ch.isLetterOrDigit()) append(if (ch.code < 128) ch.uppercaseChar() else firstLetter(ch.toString()))
-                    }
-                }
-                AppEntry(AppKey(info.componentName, profile), label, info, firstLetter(label), initials, index)
+                AppEntry(AppKey(info.componentName, profile), label, info, firstLetter(label), "", index)
             }
         }.distinctBy { it.key }.sortedWith(compareBy<AppEntry> { it.initial }.thenComparator { a, b -> collator.compare(a.title, b.title) })
         return Catalog(entries, suppressed, storedGames)

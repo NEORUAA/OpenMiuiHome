@@ -26,6 +26,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +85,7 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 internal val LocalGlassBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 internal val LocalWorkspaceMaterial = staticCompositionLocalOf { WidgetMaterial.Glass }
 internal val LocalPanelBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
+internal val LocalNeedWallpaperSample = staticCompositionLocalOf<(() -> Unit)?> { null }
 val LocalHomeInk = staticCompositionLocalOf { Color.White }
 internal val LocalDrawerBarInk = staticCompositionLocalOf<MutableState<Boolean?>> { error("Missing HomeTheme") }
 
@@ -131,7 +133,15 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                 val material by context.home.widgetMaterials.material.collectAsStateWithLifecycle()
                 val wallpaperMotion = context.home.wallpaperMotion
                 val systemBackdrop = BuildConfig.FLAVOR == "system" && trial == null
-                val image = wallpaperSample(fullSize = true)
+                val nativeMiuix = !iosActive && systemBackdrop && sceneBlurSupported && !canRecordWorkspace
+                var sampleRequested by remember { mutableStateOf(false) }
+                val requestSample = remember { { sampleRequested = true } }
+                val loadWallpaper = !nativeMiuix || sampleRequested
+                val image = wallpaperSample(
+                    fullSize = iosActive || !systemBackdrop,
+                    blurOnly = !iosActive && systemBackdrop,
+                    enabled = loadWallpaper,
+                )
                 // In iOS mode, IosWallpaperBackdropHost owns the single static wallpaper layer
                 // (`SharedStaticMipPyramid`), eliminating 3x full-screen wallpaper overdraw and
                 // avoiding miuix's full-screen `panel` double-recording of all Glasmio glass layers.
@@ -143,6 +153,7 @@ fun HomeTheme(wallpaper: Boolean = true, content: @Composable () -> Unit) {
                 } else null
                 val icons = if (iosActive) null else remember { WorkspaceIconPaints() }
                 CompositionLocalProvider(LocalPanelBackdrop provides (panelCapture ?: sampled), LocalGlassBackdrop provides sampled,
+                    LocalNeedWallpaperSample provides requestSample,
                     LocalWorkspaceMaterial provides material, LocalIosAppearance provides iosActive,
                     LocalWorkspaceIconPaints provides icons) {
                     Scaffold(containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0)) {
@@ -325,6 +336,8 @@ internal val recentsGlass = editButtonGlass.run {
 
 @Composable
 private fun wallpaperBackdrop(): Backdrop? {
+    val request = LocalNeedWallpaperSample.current
+    if (request != null && LocalGlassBackdrop.current == null) SideEffect { request() }
     val source = LocalGlassBackdrop.current
     val motion = LocalContext.current.home.transitions.motion
     // A workspace transition moves the glass and its sample together.
@@ -382,10 +395,10 @@ internal fun WorkspaceGlass(
         }
         return
     }
-    val backdrop = wallpaperBackdrop()
     val silhouette = remember(radius) { GlassShape(radius) }
     Box(modifier) {
         WorkspaceGlassLayer(Modifier.matchParentSize().smoothMask(shape), radius, token) {
+            val backdrop = wallpaperBackdrop()
             if (backdrop == null) {
                 Glass(Modifier.matchParentSize(), radius, shape, opacity = .27f, blur = 12.dp) {}
             } else {
