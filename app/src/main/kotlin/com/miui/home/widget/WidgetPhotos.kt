@@ -2,9 +2,11 @@ package com.miui.home.widget
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import com.miui.home.BuildConfig
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,17 +29,76 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 private const val ALBUM = "open_home.photoAlbum"
 private const val INDEX = "open_home.photoIndex"
 private const val COVER = "stock.png"
+private const val GALLERY_PACKAGE = "com.miui.gallery"
+private const val GALLERY_QUERY_IMAGE = "content://com.miui.gallery.widget/maml/queryImage"
+private val galleryAccessCache = ConcurrentHashMap<String, Boolean>()
 
 internal val Item.photoIndex get() = parsedIntent()?.getIntExtra(INDEX, 0) ?: 0
 
 internal val ThemeEditorAction.editsPhotos: Boolean
     get() = action == "com.miui.gallery.action.WIDGET_EDIT" &&
         uri?.let(Uri::parse)?.takeIf { it.isHierarchical }?.getQueryParameter("widgetType") == "custom"
+
+internal fun preferNativeGalleryWidget(
+    signatureMatches: Boolean,
+    providerOpenAllowed: Boolean?,
+): Boolean = signatureMatches || providerOpenAllowed == true
+
+/** Check through official Android/Gallery APIs whether com.miui.gallery authorizes
+ * this launcher to read and edit custom photo widgets natively. Falls back to the
+ * local photo album only when Gallery rejects a non-platform signing key.
+ */
+internal fun Item.canUseNativeGalleryWidget(context: Context): Boolean {
+    if (BuildConfig.FLAVOR != "system") return false
+    val signatureMatches = runCatching {
+        context.packageManager.checkSignatures(context.packageName, GALLERY_PACKAGE) ==
+            PackageManager.SIGNATURE_MATCH
+    }.getOrDefault(false)
+    if (signatureMatches) return true
+    val key = "$profile-$mamlLocalId"
+    galleryAccessCache[key]?.let { return it }
+    val size = parsedIntent()?.let { mamlSize(it) } ?: MamlSize(spanX, spanY)
+    val widgetSize = "SIZE_${size.x}_${size.y}"
+    val providerOpenAllowed = runCatching {
+        val queryUri = Uri.parse(GALLERY_QUERY_IMAGE).buildUpon()
+            .appendQueryParameter("widgetId", mamlLocalId)
+            .appendQueryParameter("widgetType", "custom")
+            .appendQueryParameter("widgetSize", widgetSize)
+            .appendQueryParameter("inPicker", "0")
+            .appendQueryParameter("forceRefreshNotified", "0")
+            .appendQueryParameter("isFirstRequest", "1")
+            .appendQueryParameter("queryId", "0")
+            .build()
+        val imageUri = context.contentResolver.query(
+            queryUri, arrayOf("widgetImageInfo"), null, null, null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) null else {
+                val col = cursor.getColumnIndex("widgetImageInfo")
+                if (col >= 0) cursor.getString(col)?.takeIf(String::isNotBlank) else null
+            }
+        } ?: return@runCatching null
+        val parsed = Uri.parse(imageUri)
+        if (parsed.scheme != "content" || parsed.authority != "com.miui.gallery.widget") return@runCatching null
+        val openUri = parsed.buildUpon()
+            .appendQueryParameter("widgetId", mamlLocalId)
+            .appendQueryParameter("w", "0")
+            .appendQueryParameter("h", "0")
+            .appendQueryParameter("widgetSize", widgetSize)
+            .appendQueryParameter("inPicker", "0")
+            .appendQueryParameter("widgetType", "custom")
+            .build()
+        context.contentResolver.openAssetFileDescriptor(openUri, "r")?.use { true } ?: false
+    }.getOrElse { false }
+    val allowed = preferNativeGalleryWidget(signatureMatches = false, providerOpenAllowed = providerOpenAllowed)
+    if (providerOpenAllowed != null) galleryAccessCache[key] = allowed
+    return allowed
+}
 
 internal fun Item.photoDirectory(context: Context) = File(context.filesDir, "widget_photos/$profile-$widgetId")
 

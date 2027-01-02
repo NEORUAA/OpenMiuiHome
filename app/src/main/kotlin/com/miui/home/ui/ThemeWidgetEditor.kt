@@ -42,6 +42,7 @@ import com.miui.home.widget.ThemeOption
 import com.miui.home.widget.ThemeWidget
 import com.miui.home.widget.SystemMamlWidget
 import com.miui.home.widget.WidgetPhotos
+import com.miui.home.widget.canUseNativeGalleryWidget
 import com.miui.home.widget.editsPhotos
 import com.miui.home.widget.photoIndex
 import com.miui.home.widget.widgetPhoto
@@ -82,7 +83,12 @@ internal fun ThemeWidgetEditor(
     var values by remember(item, fields) { mutableStateOf(item.readVariables(fields)) }
     var previewRevision by remember { mutableIntStateOf(0) }
     val instance = item.profile to item.widgetId
-    val local = fields.any { it.editor?.editsPhotos == true }
+    val isPhotoWidget = fields.any { it.editor?.editsPhotos == true }
+    val nativeGallery by produceState<Boolean?>(if (isPhotoWidget) null else false, instance, isPhotoWidget) {
+        value = if (isPhotoWidget) withContext(Dispatchers.IO) { item.canUseNativeGalleryWidget(ui.activity) } else false
+    }
+    val useNativeGallery = nativeGallery ?: return
+    val local = isPhotoWidget && !useNativeGallery
     val available by produceState<List<Uri>?>(if (local) ui.mamlHosts[item.id]?.photos else emptyList(), instance, local) {
         if (value == null) value = withContext(Dispatchers.IO) { item.widgetPhotos(ui.activity) }
     }
@@ -188,7 +194,7 @@ internal fun ThemeWidgetEditor(
                         val editor = field.editor
                         if (editor != null) {
                             PreferenceRow(field.title) {
-                                if (editor.editsPhotos) {
+                                if (editor.editsPhotos && local) {
                                     addPhotos()
                                     return@PreferenceRow
                                 }
@@ -202,11 +208,15 @@ internal fun ThemeWidgetEditor(
                                     val data = if (uri.endsWith("localId=", ignoreCase = true)) uri + item.mamlLocalId else uri
                                     request.data = Uri.parse(data)
                                 }
+                                request.putExtra("appWidgetId", item.widgetId)
                                 request.putExtra("isLargeScreenMode", ui.activity.assistant.overlap ||
                                     ui.activity.resources.configuration.smallestScreenWidthDp >= 600)
                                 request.putExtra("openSource", "home")
                                 runCatching { chooseContent.launch(request) }
-                                    .onFailure { ui.home.toast(R.string.not_available) }
+                                    .onFailure {
+                                        if (editor.editsPhotos) addPhotos()
+                                        else ui.home.toast(R.string.not_available)
+                                    }
                             }
                         } else {
                             val index = field.choices.indexOfFirst { it.first == values[field.name] }

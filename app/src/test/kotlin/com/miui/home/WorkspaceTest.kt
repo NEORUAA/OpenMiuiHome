@@ -77,6 +77,8 @@ import com.miui.home.recents.BackRelease
 import com.miui.home.widget.MamlExpression
 import com.miui.home.widget.MamlSize
 import com.miui.home.widget.WidgetRetry
+import com.miui.home.widget.acceptDrmResult
+import com.miui.home.widget.preferNativeGalleryWidget
 import com.miui.home.widget.DeliveryData
 import com.miui.home.widget.Suggestion
 import com.miui.home.widget.Keyframe
@@ -1388,6 +1390,29 @@ class WorkspaceTest {
         assertEquals(listOf(65_000L, 185_000L, 305_000L, null),
             (0..3).map { WidgetRetry.after(it, 5_000L, authorization = false).next })
         assertNull(WidgetRetry.after(0, 5_000L, authorization = true).next)
+        assertTrue(acceptDrmResult(paid = true, hasRights = true, supportsRights = true, result = "DRM_SUCCESS"))
+        assertFalse(acceptDrmResult(paid = true, hasRights = true, supportsRights = true, result = "DRM_ERROR_IMEI_NOT_MATCH"))
+        assertFalse(acceptDrmResult(paid = true, hasRights = true, supportsRights = true, result = "DRM_ERROR_RIGHT_OBJECT_IS_NULL"))
+        assertFalse(acceptDrmResult(paid = true, hasRights = true, supportsRights = true, result = "DRM_ERROR_ASSET_NOT_MATCH"))
+        assertFalse(acceptDrmResult(paid = true, hasRights = true, supportsRights = true, result = null))
+        assertFalse(acceptDrmResult(paid = true, hasRights = false, supportsRights = true, result = "DRM_SUCCESS"))
+        assertFalse(acceptDrmResult(paid = true, hasRights = true, supportsRights = false, result = "DRM_SUCCESS"))
+        assertTrue(acceptDrmResult(paid = false, hasRights = false, supportsRights = true, result = null))
+        assertTrue(acceptDrmResult(paid = false, hasRights = true, supportsRights = false, result = "DRM_ERROR_ASSET_NOT_MATCH"))
+        assertTrue(acceptDrmResult(paid = false, hasRights = true, supportsRights = true, result = "DRM_SUCCESS"))
+        assertTrue(acceptDrmResult(paid = false, hasRights = true, supportsRights = true, result = "DRM_ERROR_IMEI_NOT_MATCH"))
+        assertTrue(acceptDrmResult(paid = false, hasRights = true, supportsRights = true, result = "DRM_ERROR_RIGHT_OBJECT_IS_NULL"))
+        assertTrue(acceptDrmResult(paid = false, hasRights = true, supportsRights = true, result = null))
+        assertFalse(acceptDrmResult(paid = false, hasRights = true, supportsRights = true, result = "DRM_ERROR_ASSET_NOT_MATCH"))
+        assertFalse(acceptDrmResult(
+            paid = false, hasRights = true, supportsRights = true,
+            result = "DRM_ERROR_IMEI_NOT_MATCH", removeResults = setOf("DRM_ERROR_IMEI_NOT_MATCH"),
+        ))
+        assertTrue(preferNativeGalleryWidget(signatureMatches = true, providerOpenAllowed = null))
+        assertTrue(preferNativeGalleryWidget(signatureMatches = true, providerOpenAllowed = false))
+        assertTrue(preferNativeGalleryWidget(signatureMatches = false, providerOpenAllowed = true))
+        assertFalse(preferNativeGalleryWidget(signatureMatches = false, providerOpenAllowed = false))
+        assertFalse(preferNativeGalleryWidget(signatureMatches = false, providerOpenAllowed = null))
         assertEquals(.78f, tabletWidgetScale(797f))
         assertEquals(.7875f, tabletWidgetScale(800f))
         assertEquals(.6125f, tabletWidgetScale(653f))
