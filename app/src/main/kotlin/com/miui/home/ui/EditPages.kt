@@ -86,7 +86,7 @@ internal fun EditThumbnails(ui: Interactions, state: HomeState, catalog: Catalog
 }
 
 @Composable
-private fun PageContents(
+internal fun PageContents(
     ui: Interactions, state: HomeState, catalog: Catalog, page: Long, modifier: Modifier, onPick: () -> Unit,
 ) {
     val space = state.workspace

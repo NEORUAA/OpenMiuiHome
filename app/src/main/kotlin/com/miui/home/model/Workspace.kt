@@ -845,6 +845,15 @@ data class Workspace(
     internal fun deleteEmptyPage(id: Long): Workspace =
         if (canDeletePage(id)) keepPages(screens - id) else this
 
+    internal fun deletePage(id: Long): Workspace {
+        if (screens.size <= 1 || id !in screens || pageType(id) == QUICK_CALL_SCREEN) return this
+        val type = pageType(id)
+        if (screens.none { it != id && pageType(it) == type }) return this
+        val pageItems = items.filter { it.onDesktop && it.cell.screen == id }.mapTo(mutableSetOf()) { it.id }
+        val remaining = if (pageItems.isEmpty()) items else items.filterNot { it.id in pageItems || it.cell.container in pageItems }
+        return copy(items = remaining).keepPages(screens - id)
+    }
+
     // A default page may be deleted. Keep one page per screen type and
     // promote the first ordinary page, as Workspace.onDefaultScreenDelete does.
     internal fun trimPages(): Workspace {

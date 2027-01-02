@@ -55,13 +55,16 @@ import com.kyant.shapes.RoundedRectangle
 import com.miui.home.R
 import com.miui.home.launcher.badgeKey
 import com.miui.home.model.*
+import com.miui.home.theme.ios.IosDesktopGlass
 import com.miui.home.theme.ios.IosDockPlatter
+import com.miui.home.theme.ios.IosGlass
 import com.miui.home.theme.ios.IosLibraryDockIcon
 import com.miui.home.theme.ios.IosEditRemoveBadge
 import com.miui.home.theme.ios.IosSearchAndPageIndicator
 import com.miui.home.theme.ios.iosGlassHighlight
 import com.miui.home.theme.ios.iosJiggle
 import com.miui.home.theme.ios.iosLabelOutsets
+import com.miui.home.theme.ios.rememberIosWidgetStyle
 import com.miui.home.widget.*
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
@@ -294,36 +297,72 @@ internal fun WidgetSurface(
     ui: Interactions, item: Item, width: Dp, height: Dp, now: LocalDateTime, weather: Weather?, modifier: Modifier,
     visible: Boolean = true,
 ) {
-    val face = if (ui.geometry.ios && !item.isClock()) {
-        val radius = workspaceRadius(item, width, height)
-        val widgetShape = remember(radius) { ContinuousRoundedRectangle(radius) }
-        modifier.iosGlassHighlight(widgetShape)
-    } else modifier
-    when {
-        ui.home.trial != null -> ui.home.trial?.Widget(ui, item, face, visible)
-        ui.launcherState.simple && item.isClock() -> SimpleClock(now, weather, face, ui.activity::openPackage)
-        item.gadget?.clearButton == true -> MemoryGadget(ui, item, face)
-        item.gadget?.searchBar == true -> SearchGadget(ui, item, face)
-        item.type == ItemType.SERVICE_DELIVERY -> SuggestionWidget(ui, item, now, weather, face)
-        item.type == ItemType.MAML || item.gadget?.clockSize != null || item.gadget == Gadget.Theme -> {
-            SystemMamlWidget(ui, item, face, pageVisible = visible) { surface, loading ->
-                if (item.gadget == Gadget.FlipClock) {
-                    // Legacy "flip" archives have no MAML scene. Keep the clock's touch target.
-                    Spacer(surface.pressScale { ui.open(item) })
-                } else if (item.gadget == null || !loading) {
-                    ThemeSurface(ui, item, now, weather, surface, loading, visible)
+    val widgetStyle = if (ui.geometry.ios) rememberIosWidgetStyle() else null
+    val radius = if (ui.geometry.ios) workspaceRadius(item, width, height) else 0.dp
+    val widgetShape = if (ui.geometry.ios) remember(radius) { ContinuousRoundedRectangle(radius) } else null
+    @Composable
+    fun RenderWidgetContent(face: Modifier) {
+        when {
+            ui.home.trial != null -> ui.home.trial?.Widget(ui, item, face, visible)
+            ui.launcherState.simple && item.isClock() -> SimpleClock(now, weather, face, ui.activity::openPackage)
+            item.gadget?.clearButton == true -> MemoryGadget(ui, item, face)
+            item.gadget?.searchBar == true -> SearchGadget(ui, item, face)
+            item.type == ItemType.SERVICE_DELIVERY -> SuggestionWidget(ui, item, now, weather, face)
+            item.type == ItemType.MAML || item.gadget?.clockSize != null || item.gadget == Gadget.Theme -> {
+                SystemMamlWidget(ui, item, face, pageVisible = visible) { surface, loading ->
+                    if (item.gadget == Gadget.FlipClock) {
+                        // Legacy "flip" archives have no MAML scene. Keep the clock's touch target.
+                        Spacer(surface.pressScale { ui.open(item) })
+                    } else if (item.gadget == null || !loading) {
+                        ThemeSurface(ui, item, now, weather, surface, loading, visible)
+                    }
                 }
             }
-        }
-        item.type == ItemType.WIDGET -> {
-            val page = if (item.onDesktop) item.cell.screen else {
-                ui.launcherState.workspace.items.firstOrNull { it.id == item.cell.container }?.cell?.screen
+            item.type == ItemType.WIDGET -> {
+                val page = if (item.onDesktop) item.cell.screen else {
+                    ui.launcherState.workspace.items.firstOrNull { it.id == item.cell.container }?.cell?.screen
+                }
+                HostedWidget(item, ui.activity.widgets, width, height, face, visible && page == ui.activePage && !ui.editing,
+                    geometry = ui.geometry)
             }
-            HostedWidget(item, ui.activity.widgets, width, height, face, visible && page == ui.activePage && !ui.editing,
-                geometry = ui.geometry)
+            else -> ThemeSurface(ui, item, now, weather, face)
         }
-        else -> ThemeSurface(ui, item, now, weather, face)
     }
+    if (widgetStyle != null && widgetShape != null) {
+        val plate = widgetStyle.glassPlate
+        val contentModifier = Modifier
+            .fillMaxSize()
+            .clip(widgetShape)
+            .graphicsLayer {
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                colorFilter = widgetStyle.colorFilter
+                alpha = widgetStyle.contentAlpha
+            }
+        if (plate != null) {
+            IosDesktopGlass(
+                modifier = modifier,
+                shape = widgetShape,
+                kind = if (plate.dark) IosGlass.IconGlassDark else IosGlass.IconGlass,
+                contentAlignment = Alignment.Center,
+                clipForeground = false,
+            ) {
+                if (plate.tintWash.alpha > 0f) {
+                    Spacer(Modifier.matchParentSize().background(plate.tintWash, widgetShape))
+                }
+                RenderWidgetContent(contentModifier)
+            }
+        } else {
+            val container = if (!item.isClock()) modifier.iosGlassHighlight(widgetShape) else modifier
+            Box(container) {
+                RenderWidgetContent(contentModifier)
+            }
+        }
+        return
+    }
+    val face = if (ui.geometry.ios && !item.isClock() && widgetShape != null) {
+        modifier.iosGlassHighlight(widgetShape)
+    } else modifier
+    RenderWidgetContent(face)
 }
 
 @Composable
@@ -498,7 +537,7 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
 @Composable
 fun Indicator(ui: Interactions, state: HomeState, metrics: Geometry, pager: PagerState, pageOffset: Int) {
     if (metrics.ios) {
-        val homeCount = state.workspace.screens.size + if (ui.showsSparePage) 1 else 0
+        val homeCount = state.iosVisibleScreens().size + if (ui.showsSparePage) 1 else 0
         IosSearchAndPageIndicator(ui, state, metrics, pager, pageOffset, homeCount)
         return
     }

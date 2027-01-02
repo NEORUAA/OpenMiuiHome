@@ -69,7 +69,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class Panel { NONE, SETTINGS, WIDGETS, PAGES, EFFECTS, DRAWER, SEARCH, SEARCH_MENU }
+enum class Panel { NONE, SETTINGS, WIDGETS, PAGES, EFFECTS, DRAWER, SEARCH, SEARCH_MENU, CUSTOMIZE }
 
 class DragSource(val entry: AppEntry, val shortcut: ShortcutInfo? = null, val icon: Bitmap? = null) {
     var bounds = Rect.Zero
@@ -142,6 +142,8 @@ class Interactions internal constructor(
     internal val mamlHosts = mutableMapOf<Long, SystemMaml.Host>()
     internal val displayedPhotos = mutableMapOf<Pair<Long, Int>, Pair<String?, Int>>()
     var editing by mutableStateOf(false)
+    internal var editMenuOpen by mutableStateOf(false)
+    internal var iosStylePreview by mutableStateOf<com.miui.home.theme.ios.IosIconStyleState?>(null)
     internal var dismissedSparePage by mutableStateOf(false)
     internal val showsSparePage get() = draggingId != null || settlingDrop != null || editing && !dismissedSparePage
     internal val editZoom = EditZoom()
@@ -229,7 +231,7 @@ class Interactions internal constructor(
     internal var externalDock = false
     lateinit var geometry: Geometry
     val inModal get() = stackPanel != null || menu != null || pendingRemoval != null || customize != null ||
-        panel != Panel.NONE || libraryOverlay
+        panel != Panel.NONE || libraryOverlay || editMenuOpen
     val canGoBack get() = drag != null || inModal || folderId != null || editing
     val launcherState get() = requireNotNull(home.state.value).let { state ->
         val apps = if (desktop != null) state.savedLayouts[LAPTOP_APPS] else null
@@ -405,12 +407,15 @@ class Interactions internal constructor(
         widgetFilter = null
         selected = emptySet()
         editing = false
+        editMenuOpen = false
+        iosStylePreview = null
         workOnly = false
     }
 
     fun back() {
         when {
             pendingRemoval != null -> pendingRemoval = null
+            editMenuOpen -> editMenuOpen = false
             resizing != null -> resizing = null
             drag != null -> drag = null
             settlingDrop != null -> settlingDrop = null
@@ -557,6 +562,7 @@ class Interactions internal constructor(
         val rect = currentBounds(item.id) ?: return
         menu = null
         menuAnchor = null
+        editMenuOpen = false
         settlingDrop = null
         if (geometry.ios && !editing) edit(keepFolder = true)
         drag = Drag(item, current, down - rect.center, rect)
