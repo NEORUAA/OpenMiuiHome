@@ -441,9 +441,9 @@ private fun WorkspaceSurface(
         ui.drawerProgress = target
     }
     val gridPreview = activity.pickingGrid
-    LaunchedEffect(ui.editing, ui.draggingId, gridPreview, space) {
+    LaunchedEffect(ui.editing, ui.draggingId, ui.settlingDrop, gridPreview, space) {
         if (!ui.editing) ui.dismissedSparePage = false
-        if (ui.editing || ui.draggingId != null || gridPreview || !activity.primary) return@LaunchedEffect
+        if (ui.editing || ui.draggingId != null || ui.settlingDrop != null || gridPreview || !activity.primary) return@LaunchedEffect
         if (space.screens.none(space::canDeletePage)) return@LaunchedEffect
         // Let a provider finish inserting the items of a newly created page.
         delay(500L)
@@ -787,7 +787,15 @@ private fun WorkspaceSurface(
         ui.panel != Panel.WIDGETS && showingFolder == null
     val fullScene = metrics.ios && (ui.menuAnchor != null || showingFolder != null ||
         stackPanel != null || showingSearch || ui.pendingRemoval != null)
-    val editCapture = editBar && (ui.draggingId != null || ui.resizing != null || iosEditSamplesWorkspace(metrics))
+    LaunchedEffect(pager.isScrollInProgress, ui.settlingDrop) {
+        if (pager.isScrollInProgress) {
+            val settling = ui.settlingDrop
+            if (settling != null && (!settling.expectsWorkspaceChange || space !== settling.baselineWorkspace)) {
+                ui.settlingDrop = null
+            }
+        }
+    }
+    val editCapture = editBar && (ui.draggingId != null || ui.settlingDrop != null || ui.resizing != null || iosEditSamplesWorkspace(metrics))
     val scene = if (editCapture || fullScene) {
         // Avoid replaying every animated icon and widget into the two small toolbar lenses.
         // Skip the intermediate 0.5x SharedGlassBackdrop raster when only 1-2 modal surfaces
@@ -1100,7 +1108,7 @@ private fun WorkspaceSurface(
                 ThemeWidgetEditor(ui, item, fields.orEmpty(), now, weather)
             } else CustomizeItem(ui, item, catalog)
         }
-        if (ui.draggingId != null) DragSurface(ui, catalog)
+        if (ui.drag != null || ui.settlingDrop != null) DragSurface(ui, catalog)
         if (activity.primary) layer.ReturningIcons(catalog, space, iconSize, aboveDock = true)
     }
     if (activity.primary) {

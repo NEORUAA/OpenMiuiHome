@@ -2066,4 +2066,21 @@ class WorkspaceTest {
         val s4 = state.begin(0f, 1500f, 320f, 1500f, sessionId = "sess-4")
         assertEquals(com.miui.home.recents.NavigationActions.INTENT_BALL_CANCEL to s4, state.end(isUp = false))
     }
+
+    @Test
+    fun dropProjectionMatchesEditModePageScaleShiftAndRtl() {
+        val viewport = androidx.compose.ui.unit.IntSize(1224, 2912)
+        val slot = androidx.compose.ui.geometry.Rect(100f, 400f, 286f, 586f)
+        assertEquals(slot, com.miui.home.ui.desktopRectInRoot(slot, viewport, 1f, 0f, rtl = false))
+        val mirrored = com.miui.home.ui.desktopRectInRoot(slot, viewport, 1f, 0f, rtl = true)
+        assertEquals(1224f - 286f, mirrored.left, .001f)
+        assertEquals(1224f - 100f, mirrored.right, .001f)
+        assertEquals(slot.top, mirrored.top, .001f)
+
+        val scaled = com.miui.home.ui.desktopRectInRoot(slot, viewport, .85f, -120f, rtl = false)
+        assertEquals(612f + (100f - 612f) * .85f, scaled.left, .001f)
+        assertEquals(1456f + (400f - 1456f) * .85f - 120f, scaled.top, .001f)
+        assertEquals(slot.width * .85f, scaled.width, .001f)
+        assertEquals(slot.height * .85f, scaled.height, .001f)
+    }
 }

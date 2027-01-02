@@ -3,9 +3,11 @@ package com.miui.home.ui
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.animateRectAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -18,6 +20,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,6 +65,8 @@ import com.miui.home.theme.ios.iosLabelOutsets
 import com.miui.home.widget.*
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Ai
@@ -97,17 +102,27 @@ fun HomePage(
     val badges by ui.home.badges.collectAsStateWithLifecycle()
     val downloads by ui.home.downloads.collectAsStateWithLifecycle()
     val badgeEnabled = state.enabled(Preference.BADGES)
+    val activeDisplacement = ui.activeDisplacement(space)
     for (item in items) key(item.id) {
         val showTitle = metrics.showLabel(item)
-        val slot = ui.displacement[item.id]?.let { item.copy(cell = it) } ?: item
+        val dragHidden = ui.isDragHidden(item.id)
+        val slot = activeDisplacement[item.id]?.let { item.copy(cell = it) } ?: item
         val destination = metrics.desktopBounds(slot, showTitle)
         val resize = ui.resizing?.takeIf { it.source.id == item.id }
         val rect = if (ui.activity.pickingGrid) {
             destination
         } else if (ui.editing && (item.isFolder || item.isWidget)) {
-            animateRectAsState(destination, spring(.85f, 510f), label = "Item bounds").value
+            animateRectAsState(
+                destination,
+                if (dragHidden) snap() else spring(.85f, 510f),
+                label = "Item bounds",
+            ).value
         } else {
-            val coordinates by animateOffsetAsState(destination.topLeft, spring(.85f, 510f), label = "Icon placement")
+            val coordinates by animateOffsetAsState(
+                destination.topLeft,
+                if (dragHidden) snap() else spring(.85f, 510f),
+                label = "Icon placement",
+            )
             Rect(coordinates, destination.size)
         }
         val merging = ui.mergeTarget == item.id
@@ -133,10 +148,8 @@ fun HomePage(
             if (showTitle) remember(front, widgets.revision) { widgets.title(front) }
             else itemTitle(front, entry)
         } else itemTitle(front, entry)
-        val dragging = ui.draggingId
         val expanded = expandedFolder == item.id
-        val hidden = ui.stackPanel?.id == item.id || dragging == item.id || ui.menuAnchor?.id == item.id ||
-            dragging != null && dragging in ui.selected && item.id in ui.selected
+        val hidden = ui.stackPanel?.id == item.id || dragHidden || ui.menuAnchor?.id == item.id
         val faded = hidden || expanded
         val width = (rect.width / metrics.density).dp
         val height = (rect.height / metrics.density).dp
@@ -244,7 +257,7 @@ private fun Modifier.captureWidget(ui: Interactions, item: Item): Modifier {
 fun FloatingWidget(ui: Interactions, item: Item, modifier: Modifier) {
     val layer = ui.widgetLayers[item.id]
     var saved by remember(item.id) { mutableStateOf<ImageBitmap?>(null) }
-    val dragging = ui.draggingId == item.id
+    val dragging = ui.isDragHidden(item.id)
     LaunchedEffect(dragging, item.id) {
         // The pager disposes the source layer once a second page has passed.
         // Hold one copy for the duration of a multi-finger move.
@@ -454,14 +467,15 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
             val rect = Rect(cx - size / 2, metrics.dockY - size / 2, cx + size / 2, metrics.dockY + size / 2)
             val side = (size / metrics.density).dp
             val title = itemTitle(item, entry)
-            val jiggle = if (metrics.ios && ui.draggingId != item.id) Modifier.iosJiggle(item) else Modifier
+            val dragHidden = ui.isDragHidden(item.id)
+            val jiggle = if (metrics.ios && !dragHidden) Modifier.iosJiggle(item) else Modifier
             val press = if (item.isFolder && !metrics.ios) shortcutScale(ui.isPressed(item)) else null
             val modifier = Modifier.at(rect, metrics).itemBounds(ui, item).then(jiggle)
                 .graphicsLayer {
                     scaleX = press?.value ?: 1f
                     scaleY = scaleX
                     val covered = ui.home.transitions.motion.coversIcon(entry?.packageName, item.id)
-                    alpha = if (covered || ui.draggingId == item.id || ui.menuAnchor?.id == item.id || expandedFolder == item.id) 0f else 1f
+                    alpha = if (covered || dragHidden || ui.menuAnchor?.id == item.id || expandedFolder == item.id) 0f else 1f
                     ui.activity.userPresent?.project(this, item.id)
                 }
                 .semantics { contentDescription = title; onLongClick { ui.longPress(item); true } }
@@ -472,7 +486,7 @@ fun Hotseat(ui: Interactions, state: HomeState, catalog: Catalog, metrics: Geome
                 .dockDrag(ui.appDock, entry?.takeIf { item.type == ItemType.APP && !item.isAppPair }, cx), item,
                 badge = if (state.enabled(Preference.BADGES) && entry != null) badges[badgeKey(entry.packageName, item.profile)] ?: 0 else 0,
                 progress = downloads[entry?.packageName ?: item.packageName()]?.percent)
-            if (metrics.ios && ui.editing && ui.draggingId != item.id && expandedFolder != item.id && item.isShortcut) {
+            if (metrics.ios && ui.editing && !dragHidden && expandedFolder != item.id && item.isShortcut) {
                 IosEditRemoveBadge(Modifier.offset {
                     IntOffset((rect.left - 10f * metrics.density).roundToInt(), (rect.top - 10f * metrics.density).roundToInt())
                 }) { ui.requestRemoval(item) }
@@ -584,44 +598,88 @@ private fun AssistantMark(modifier: Modifier, ink: Color) {
 
 @Composable
 fun DragSurface(ui: Interactions, catalog: Catalog) {
-    val drag = ui.drag ?: return
+    val active = ui.drag
+    val settling = if (active == null) ui.settlingDrop else null
+    val drag = active ?: settling?.drag ?: return
     val item = drag.item
     val width = with(LocalDensity.current) { drag.bounds.width.toDp() }
     val height = with(LocalDensity.current) { drag.bounds.height.toDp() }
-    val removing = ui.overRemoveArea(drag.center)
-    val scale by animateFloatAsState(if (removing) .81f else 1.08f, spring(.79f, 490f), label = "Dragged item")
-    val position = Modifier.offset { IntOffset((drag.center.x - drag.bounds.width / 2).roundToInt(),
-        (drag.center.y - drag.bounds.height / 2).roundToInt()) }.graphicsLayer { scaleX = scale; scaleY = scale }
-    Box(Modifier.fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
-        if (!ui.geometry.ios && !ui.editing && !item.isFolder) {
-            val color = if (removing) Color(0xFFEE3D36) else Color.White
-            Glass(Modifier.padding(top = 16.dp).size(78.dp, 34.dp), 17.dp, ContinuousCapsule) {
-                Symbol(MiuixIcons.Symbol.Delete, stringResource(if (drag.source == null) R.string.remove else R.string.cancel),
-                    Modifier.align(Alignment.Center).size(22.dp), tint = color)
+    val removing = active != null && ui.overRemoveArea(active.center)
+    val dragScale by animateFloatAsState(if (removing) .81f else 1.08f, spring(.79f, 490f), label = "Dragged item")
+    val settleProgress = remember(settling) { Animatable(0f) }
+    val speed = ui.launcherState.durationScale.coerceAtLeast(.01f)
+    if (settling != null) {
+        LaunchedEffect(settling) {
+            settleProgress.animateTo(
+                1f,
+                spring(dampingRatio = .86f, stiffness = 520f / (speed * speed)),
+            )
+            if (settling.expectsWorkspaceChange && ui.launcherState.workspace === settling.baselineWorkspace) {
+                withTimeoutOrNull(450L) {
+                    snapshotFlow { ui.launcherState.workspace !== settling.baselineWorkspace }.first { it }
+                }
+            }
+            // Allow two frames with dragHidden == true so HomePage snaps its animated slot before reveal.
+            withFrameNanos { }
+            withFrameNanos { }
+            if (ui.settlingDrop === settling) ui.settlingDrop = null
+        }
+    }
+    val position = Modifier.graphicsLayer {
+        val w = drag.bounds.width.coerceAtLeast(1f)
+        val h = drag.bounds.height.coerceAtLeast(1f)
+        if (active != null) {
+            translationX = active.center.x - w * .5f
+            translationY = active.center.y - h * .5f
+            scaleX = dragScale
+            scaleY = dragScale
+            alpha = 1f
+        } else if (settling != null) {
+            val p = settleProgress.value
+            val dest = settling.targetRect
+            val cx = drag.center.x + (dest.center.x - drag.center.x) * p
+            val cy = drag.center.y + (dest.center.y - drag.center.y) * p
+            val endScaleX = if (settling.mergeInto) .55f else dest.width / w
+            val endScaleY = if (settling.mergeInto) .55f else dest.height / h
+            translationX = cx - w * .5f
+            translationY = cy - h * .5f
+            scaleX = settling.startScale + (endScaleX - settling.startScale) * p
+            scaleY = settling.startScale + (endScaleY - settling.startScale) * p
+            alpha = if (settling.mergeInto) (1f - ((p - .55f) / .45f).coerceIn(0f, 1f)) else 1f
+        }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
+        if (active != null && !ui.geometry.ios && !ui.editing && !item.isFolder) {
+            Box(Modifier.fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+                val color = if (removing) Color(0xFFEE3D36) else Color.White
+                Glass(Modifier.padding(top = 16.dp).size(78.dp, 34.dp), 17.dp, ContinuousCapsule) {
+                    Symbol(MiuixIcons.Symbol.Delete, stringResource(if (drag.source == null) R.string.remove else R.string.cancel),
+                        Modifier.align(Alignment.Center).size(22.dp), tint = color)
+                }
             }
         }
-    }
-    val batch = ui.selected
-    if (item.id in batch && batch.size > 1) {
-        val stack = remember(batch, item.id) {
-            ui.launcherState.workspace.items.filter { it.id in batch && it.id != item.id }.take(2)
+        val batch = settling?.batch ?: ui.selected
+        if (item.id in batch && batch.size > 1) {
+            val stack = remember(batch, item.id) {
+                ui.launcherState.workspace.items.filter { it.id in batch && it.id != item.id }.take(2)
+            }
+            stack.asReversed().forEachIndexed { index, extra ->
+                val offset = 5.dp * (stack.size - index)
+                AppIcon(catalog.resolve(extra), width, position.offset(offset, -offset).alpha(.85f), extra)
+            }
         }
-        stack.asReversed().forEachIndexed { index, extra ->
-            val offset = 5.dp * (stack.size - index)
-            AppIcon(catalog.resolve(extra), width, position.offset(offset, -offset).alpha(.85f), extra)
+        when {
+            item.isFolder -> FolderIcon(item, rememberVisibleChildren(ui.launcherState, catalog, item.id), catalog, width, height,
+                ui.geometry, position) {}
+            item.isWidget -> FloatingWidget(ui, item, position.size(width, height))
+            drag.source?.icon != null -> Image(drag.source.icon.asImageBitmap(), null, position.size(width))
+            else -> AppIcon(catalog.resolve(item), width, position, item)
         }
-    }
-    when {
-        item.isFolder -> FolderIcon(item, rememberVisibleChildren(ui.launcherState, catalog, item.id), catalog, width, height,
-            ui.geometry, position) {}
-        item.isWidget -> FloatingWidget(ui, item, position.size(width, height))
-        drag.source?.icon != null -> Image(drag.source.icon.asImageBitmap(), null, position.size(width))
-        else -> AppIcon(catalog.resolve(item), width, position, item)
-    }
-    if (item.id in batch && batch.size > 1) {
-        Box(position.offset(width - 12.dp, (-12).dp).size(24.dp).background(Color(0xFF3287FF), ContinuousCapsule),
-            contentAlignment = Alignment.Center) {
-            Text(batch.size.toString(), color = Color.White, fontSize = 13.sp)
+        if (item.id in batch && batch.size > 1) {
+            Box(position.offset(width - 12.dp, (-12).dp).size(24.dp).background(Color(0xFF3287FF), ContinuousCapsule),
+                contentAlignment = Alignment.Center) {
+                Text(batch.size.toString(), color = Color.White, fontSize = 13.sp)
+            }
         }
     }
 }
